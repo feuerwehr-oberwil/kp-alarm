@@ -1,0 +1,7 @@
+/Generated/
+/build/
+.build/
+.swiftpm/
+xcuserdata/
+/Config/local.xcconfig
+GoogleService-Info.plist

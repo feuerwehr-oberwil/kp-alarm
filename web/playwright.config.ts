@@ -7,5 +7,5 @@ export default defineConfig({
   timeout: 30_000,
   expect: { timeout: 8_000 },
   use: { baseURL: 'http://localhost:8190', locale: 'de-CH', actionTimeout: 8_000, trace: 'retain-on-failure' },
-  webServer: { command: 'node e2e/server.mjs', url: 'http://localhost:8190/api/health', timeout: 60_000, gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 } },
+  webServer: { command: 'node e2e/server.mjs', url: 'http://localhost:8190/api/config', timeout: 60_000, gracefulShutdown: { signal: 'SIGTERM', timeout: 5_000 } },
 })

@@ -35,7 +35,9 @@ data class CrewAlarm(
     val receivedAt: Long, val rangAt: Long? = null, val answer: String? = null, val rung: Long = -1, val refused: Boolean = false,
 ) {
     /** The answer that counts. */
-    val given get() = answer.takeUnless { refused }
+    val given get() = answer.takeUnless { refused && !test }
+    /** Rings like an alarm and asks for nothing but «Gehört»: that the station refuses a late one is no matter. */
+    val test get() = kind == "test"
 
     fun json(): JSONObject = JSONObject().put("id", id).put("rev", rev).put("kind", kind).put("title", title).put("address", address)
         .put("text", text).put("group", group).put("lat", lat).put("lng", lng).put("receivedAt", receivedAt).put("rangAt", rangAt).put("answer", answer).put("rung", rung).put("refused", refused)
@@ -138,7 +140,7 @@ object CrewStore {
     fun alarm(context: Context, id: String) = alarms(context).firstOrNull { it.id == id }
     /** Without an answer, as long as the station takes one: 6 hours, a test 10 minutes (server/app/crew/alarms.py). None before the first unlock. */
     fun open(context: Context, now: Long): List<CrewAlarm> = if (!unlocked(context)) emptyList() else alarms(context).filter {
-        it.given == null && now - it.receivedAt < if (it.kind == "test") 10 * 60_000L else 6 * 3600_000L
+        it.given == null && now - it.receivedAt < if (it.test) 10 * 60_000L else 6 * 3600_000L
     }
     /** In its old place when the phone knows it, else on top. */
     @Synchronized fun keep(context: Context, alarm: CrewAlarm) {

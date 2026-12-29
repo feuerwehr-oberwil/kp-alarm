@@ -77,6 +77,9 @@ class IntakeOut(BaseModel):
 
 Number = Annotated[str, Path(pattern=r"^[A-Za-z0-9._:-]{1,90}$")]
 
+#: the number, or the ``alarm_id`` that the intake answered
+NumberOrId = Annotated[str, Path(pattern=r"^[A-Za-z0-9._:-]{1,90}(~[0-9a-f]{1,16})?$")]
+
 _off = HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Sending is off, nothing was stored")
 _no_database = HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The database does not answer, send it again")
 
@@ -118,9 +121,10 @@ class CompareOut(BaseModel):
 
 
 @router.post("/alarms/{number}/compare", response_model=CompareOut)
-async def compare(number: Number, body: CompareIn, _source: Source, sending: Sending, db: Db) -> CompareOut:
+async def compare(number: NumberOrId, body: CompareIn, _source: Source, sending: Sending, db: Db) -> CompareOut:
     """Whom another system addressed for the same alarm, against what was decided here at the time. Ids only,
-    no names. The last one stays with the alarm, for the admin page. 404 = this alarm never came here."""
+    no names. The last one stays with the alarm, for the admin page. ``number`` can be the ``alarm_id`` of the
+    intake's answer: a number alone means its last alarm. 404 = this alarm never came here."""
     if sending.mode == "off":
         raise _off
     try:

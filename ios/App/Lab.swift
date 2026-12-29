@@ -1,0 +1,90 @@
+// For the tests on the simulator (AppTests, UITests). No part of it is in a Release build.
+#if DEBUG
+import Capacitor
+import CryptoKit
+import UserNotifications
+
+@MainActor
+enum Lab {
+    nonisolated private static func said(_ name: String) -> String? { ProcessInfo.processInfo.environment[name] }
+
+    // MARK: LAB_STATION – answers of an invented station, `{"GET /api/config": {"status": 200, "headers": {}, "body": {}}}`
+
+    nonisolated static let protocols: [AnyClass] = said("LAB_STATION") == nil ? [] : [Answers.self]
+
+    final class Answers: URLProtocol {
+        private struct Reply { var status = 404, headers: [String: String] = [:], body = Data(#"{"detail":"Nicht gefunden"}"#.utf8) }
+        nonisolated(unsafe) private static let all = said("LAB_STATION").flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) } as? [String: [String: Any]] ?? [:]
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+        override func startLoading() {
+            var reply = Reply()
+            // «*» stands for one part of a path
+            let asked = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")".split(separator: "/")
+            if let found = Self.all.first(where: { let parts = $0.key.split(separator: "/"); return parts.count == asked.count && zip(parts, asked).allSatisfy { $0 == "*" || $0 == $1 } })?.value {
+                reply = Reply(status: found["status"] as? Int ?? 200, headers: found["headers"] as? [String: String] ?? [:],
+                              body: found["body"].flatMap { try? JSONSerialization.data(withJSONObject: $0) } ?? Data())
+            }
+            // like a real one, it knows nobody without the session
+            if request.url?.path.hasPrefix("/api/crew/") == true, asked != ["POST ", "api", "crew", "session"], request.value(forHTTPHeaderField: "Cookie") == nil {
+                reply = Reply(status: 401, body: Data(#"{"detail":"Nicht angemeldet"}"#.utf8))
+            }
+            let head = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"].merging(reply.headers) { $1 })!
+            client?.urlProtocol(self, didReceive: head, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: reply.body)
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    // MARK: LAB_NOTICE – an alarm of this id, twelve seconds after the start, for the member who is signed in
+
+    static func launched() {
+        guard let id = said("LAB_NOTICE"), let secret = CrewSecrets.of(CrewBox.shared.member) else { return }
+        Task {
+            let notice = await shown(push("alarm", id, rev: 1, key: secret.key))
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: notice, trigger: UNTimeIntervalNotificationTrigger(timeInterval: 12, repeats: false)))
+        }
+    }
+
+    /// The same words as the server's (server/app/sending/fcm.py). iOS shows it like this if Notify fails.
+    static func push(_ kind: String, _ id: String, rev: Int, age: TimeInterval = 0, key: Data) -> UNNotificationContent {
+        let ts = Int(Date().timeIntervalSince1970 - age)
+        let text = try! JSONSerialization.data(withJSONObject: ["title": "Brand mittel", "address": "Musterdorf, Teststrasse 37", "text": "Rauch", "group": "Alarmgruppe 1", "lat": 47.5, "lng": 7.5])
+        let sealed = try! AES.GCM.seal(text, using: SymmetricKey(data: key), authenticating: Data("\(id)|\(rev)|\(kind)|\(ts)".utf8))
+        let out = UNMutableNotificationContent()
+        out.title = "Alarm"
+        out.sound = .default
+        out.userInfo = ["v": "1", "id": id, "rev": "\(rev)", "k": kind, "ts": "\(ts)", "n": Data(sealed.nonce).base64EncodedString(), "c": (sealed.ciphertext + sealed.tag).base64EncodedString()]
+        return out
+    }
+
+    private static var running: [NotifyService] = []
+    /// What the notification extension makes of it. ⚠️ `simctl push` does not start an extension, so its code runs here.
+    static func shown(_ content: UNNotificationContent) async -> UNNotificationContent {
+        let service = NotifyService()
+        running.append(service)
+        return await withCheckedContinuation { go in service.didReceive(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { go.resume(returning: $0) } }
+    }
+
+    // MARK: LAB_ASK – a question to the page in JavaScript; its answer is a text on the screen
+
+    static func ask(_ screen: CAPBridgeViewController) {
+        guard let question = said("LAB_ASK") else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+            // a slow simulator still loads: the question would end with the empty page before
+            guard let webView = screen.webView, !webView.isLoading, webView.url != nil else { return ask(screen) }
+            webView.callAsyncJavaScript(question, arguments: [:], in: nil, in: .page) { answer in
+                let label = UILabel(frame: CGRect(x: 0, y: 60, width: 200, height: 20))
+                switch answer {
+                case .success(let value): label.text = value as? String
+                case .failure(let error): label.text = String(describing: error)
+                }
+                label.accessibilityIdentifier = "answer"
+                label.accessibilityLabel = label.text
+                screen.view.addSubview(label)
+            }
+        }
+    }
+}
+#endif

@@ -151,13 +151,24 @@ class Sender:
 
     async def _read(self) -> None:
         started = time.monotonic()
-        self.directory = await self.store.directory()
-        self._read_at = started
+        self._take_over(await self.store.directory(), started)
 
-    async def _phone(self, person_id: str, device_id: str | None) -> rules.Device | None:
-        """The phone as it is now, None when it is not this person's or must not ring any more. While the
-        database does not answer: as it was last, without a wait."""
-        if time.monotonic() - self._read_at > FRESH_S and not self._store_error:
+    def _take_over(self, directory: rules.Directory, started: float) -> None:
+        """An older read that ends later changes nothing."""
+        if started >= self._read_at:
+            self.directory, self._read_at = directory, started
+
+    def ready(self) -> bool:
+        """An alarm would ring, also when the database goes away now: the phones were read, and Google knows us."""
+        return self.directory is not None and (self._fcm is None or self._fcm.signed_in)
+
+    async def _phone(self, person_id: str, device_id: str | None, since: float | None = None) -> rules.Device | None:
+        """The phone as it is now – or by a read that began after `since` – and None when it is not this person's
+        or must not ring any more. While the database does not answer: as it was last, without a wait."""
+        since = time.monotonic() - FRESH_S if since is None else since
+        for _ in range(2):  # the read that runs can have begun too early
+            if self._read_at >= since or self._store_error:
+                break
             if self._reading is None or self._reading.done():
                 self._reading = self.spawn("phones", self._read())
             await asyncio.wait({self._reading}, timeout=STEP_LIMIT_S)
@@ -187,7 +198,7 @@ class Sender:
                 del self._copies[: len(copies)]
                 old, self.book = self.book, step.book
                 if step.directory:
-                    self.directory, self._read_at = step.directory, started
+                    self._take_over(step.directory, started)
                 for push in self._results.values():  # they ended meanwhile
                     self.book.put(push, old.open.get(push.alarm_id))
                 self._store_error = ""
@@ -278,9 +289,10 @@ class Sender:
         done, stored = await self._step(event)
         return next(r for r in done if isinstance(r, Reply)) if stored else Reply(refused="store")
 
-    async def decided(self, number: str) -> rules.Incident | None:
-        """The last alarm with this number as it was decided. Raises when the database does not answer."""
-        return await self.store.latest(number)
+    async def decided(self, name: str) -> rules.Incident | None:
+        """The alarm with this id, or the last one with this number, as it was decided. Raises when the database
+        does not answer."""
+        return await self.store.latest(name)
 
     async def dispatch(
         self,
@@ -432,9 +444,12 @@ class Sender:
         full = {k: order.content[k] for k in ("title", "address", "text", "lat", "lng")}
         full["group"] = order.groups[push.person_id]
         used: rules.Device | None = None
+        too_late = False
 
         async def message() -> dict[str, Any] | None:
-            nonlocal used
+            nonlocal used, too_late
+            if too_late := time.time() - push.at > rules.TTL_S:
+                return None
             if (used := await self._phone(push.person_id, push.device_id)) is None:
                 return None
             data = rules.payload(used, order.alarm_id, order.rev, push.kind, int(push.at), full)
@@ -442,12 +457,13 @@ class Sender:
 
         while True:
             outcome, status = await self._fcm.send(message, deadline)
+            if too_late:
+                return rules.EXPIRED, None
             if outcome != rules.DEAD_TOKEN or used is None:
                 return outcome, status
             dead = used
             self.spawn("dead token", self.store.forget_token(dead.device_id, dead.push_token), alarm=True)
-            self._read_at = float("-inf")
-            phone = await self._phone(push.person_id, push.device_id)
+            phone = await self._phone(push.person_id, push.device_id, since=time.monotonic())
             if phone is None or phone.push_token == dead.push_token:
                 return outcome, status
             # The phone got a new token meanwhile: that one is still to try.
