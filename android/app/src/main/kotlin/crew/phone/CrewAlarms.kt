@@ -5,7 +5,7 @@
 //
 // `CrewRing` plays the sound itself, so it knows that it sounds. Where that does not work (Android refuses the service, or
 // «Bitte nicht stören» mutes alarms) the notice does it: Android plays its channel's sound again and again, and
-// lets it through once the member allowed that. Whether it sounds then nobody can tell, so only the player counts as rung.
+// lets it through once the member allowed that. It counts as rung then, unless a setting keeps it silent.
 //
 // Before the first unlock after a restart the phone cannot open a push. It rings with a general text then.
 package crew.phone
@@ -141,18 +141,19 @@ object CrewAlarms {
         if (CrewChecks.mayShow(context)) aloud(context, ring) else quiet(context, ring.token)
     }
 
-    /** The notice makes the sound of [ring]. ⚠️ Android does not say whether it does, so it never counts as rung. */
+    /** The notice makes the sound of [ring]. */
     @Synchronized fun aloud(context: Context, ring: CrewRinging) {
         if (CrewStore.ringing(context)?.token != ring.token) return
         val loud = ring.copy(loud = true)
         CrewStore.ring(context, loud)
         post(context, loud)
+        if (CrewChecks.noticeLoud(context)) sounded(context, loud)
     }
 
-    /** The tone of [ring] is there. */
+    /** The tone of [ring] is there. It counts once: the notice may go on for a player that broke off. */
     @Synchronized fun sounded(context: Context, ring: CrewRinging) {
         if (CrewStore.ringing(context)?.token != ring.token) return
-        val alarm = stored(context, ring) ?: return
+        val alarm = stored(context, ring)?.takeIf { it.rung < ring.rev } ?: return
         CrewStore.keep(context, alarm.copy(rangAt = System.currentTimeMillis(), rung = ring.rev))
         CrewSync.receipt(context, ring.id, ring.rev, ring.since, true)
         CrewPhone.tell("alarm", alarm.id)

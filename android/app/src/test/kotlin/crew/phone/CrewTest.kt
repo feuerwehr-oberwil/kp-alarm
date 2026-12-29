@@ -53,6 +53,8 @@ class CrewTest {
     private fun fine(): CrewReply = CrewReply(200, JSONObject().put("stored", 1).put("unknown", JSONArray())
         .put("my_answer", synchronized(asked) { asked.last() }.third.let { runCatching { JSONObject(it).getString("answer") }.getOrNull() }).toString(), clock())
     private fun refusal(status: Int) = CrewReply(status, """{"detail":"Nein"}""", clock())
+    /** the station's own word that it never takes this */
+    private fun never(status: Int) = CrewReply(status, """{"detail":{"code":"alarm_over","message":"Nein"}}""", clock())
     /** the station's clock */
     private var clock: () -> Long? = { System.currentTimeMillis() }
     private val now = System.currentTimeMillis()
@@ -67,6 +69,7 @@ class CrewTest {
         CrewSync.ask = { _, _, method, path, body -> synchronized(asked) { asked += Triple(method, path, body) }; reply(path) }
         PushToken.ask = { it("token") }
         CrewAreas.fence = { _, _ -> }
+        Goodbye.forget = {}
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
         shadowOf(manager).setNotificationPolicyAccessGranted(true)
         shadowOf(context).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
@@ -345,28 +348,47 @@ class CrewTest {
         service.destroy()
     }
 
-    @Test fun `where the player does not work the notice makes the sound, and the next push may ring`() {
+    @Test fun `where the player does not work the notice makes the sound, and that counts as rung`() {
         ShadowMediaPlayer.setMediaInfoProvider { null }
         ShadowMediaPlayer.setCreateListener { player, _ -> player.release() }
         receive(push())
         val service = play()
         pass(1_500)
         assertEquals(true, CrewStore.ringing(context)?.loud)
-        assertNull("nobody knows whether Android plays it", alarm()!!.rangAt)
+        assertNotNull("the notice rang", alarm()!!.rangAt)
         service.destroy()
         ShadowMediaPlayer.setCreateListener(null)
         val note = shadowOf(manager).getNotification(null, 81)
         assertTrue("it ends by itself after the minute", note.timeoutAfter in 1..CrewAlarms.RING_MS)
         CrewAlarms.quiet(context)
-        waitFor { receipts().any { !it.getBoolean("rang") } }
+        waitFor { receipts().isNotEmpty() }
+        assertTrue(receipts().all { it.getBoolean("rang") })
         rang()
+        receive(push())
         receive(push("update", rev = 101))
-        assertTrue(rang())
+        assertFalse("the same again, and new words for it", rang())
     }
 
-    @Test fun `where only the notice can ring an update is silent after an answer, and a new call rings`() {
+    @Test fun `a ring that only the notice makes counts once, and a new call rings`() {
         ShadowAlarmManager.setCanScheduleExactAlarms(false)
         receive(push())
+        CrewAlarms.quiet(context)
+        waitFor { receipts().isNotEmpty() }
+        assertTrue(receipts().all { it.getBoolean("rang") })
+        receive(push())
+        receive(push("update", rev = 101))
+        assertNull("the same again, and new words for it", ringing())
+        receive(push(rev = 102))
+        assertEquals("a", ringing())
+    }
+
+    @Test fun `a notice that «Bitte nicht stören» keeps silent does not count, and an update rings until somebody answers`() {
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        shadowOf(manager).setNotificationPolicyAccessGranted(true)
+        manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+        shadowOf(manager).setNotificationPolicyAccessGranted(false)
+        receive(push())
+        assertNull(alarm()!!.rangAt)
         CrewAlarms.quiet(context)
         receive(push("update", rev = 101))
         assertEquals("nobody answered yet", "a", ringing())
@@ -668,8 +690,8 @@ class CrewTest {
         val page = Robolectric.buildActivity(CrewScreen::class.java).setup().get()
         fun said() = page.findViewById<TextView>(R.id.crew_said).text.toString()
         fun word() = CrewStore.words(context).none { it.key == "answer:a" }
-        for (status in listOf(400, 403, 409, 422)) {
-            reply = { refusal(status) }
+        for (status in listOf(400, 403, 404, 409, 422)) {
+            reply = { never(status) }
             val at = CrewAlarms.answer(context, "a", CrewStore.COMING)!!
             CrewSync.now(context)
             waitFor { said() == "Die Feuerwehr hat deine Antwort nicht angenommen" && CrewSync.outcome("a", at) != null }
@@ -693,8 +715,9 @@ class CrewTest {
         CrewStore.keep(context, alarm()!!.copy(answer = CrewStore.COMING))
         CrewStore.say(context, "answer:a", CrewStore.press(context, CrewStore.COMING))
         val at = CrewStore.words(context).single { it.key == "answer:a" }.body.getString("at")
-        val proxy = listOf(CrewReply(200, "<html>"), CrewReply(200, "{}"), CrewReply(200, """{"my_answer":null}"""), CrewReply(403), CrewReply(403, "<html>"), CrewReply(302))
-        for (no in listOf(0, 404, 408, 425, 429, 500, 503).map(::refusal) + proxy) {
+        val proxy = listOf(CrewReply(200, "<html>"), CrewReply(200, "{}"), CrewReply(200, """{"my_answer":null}"""), CrewReply(403), CrewReply(403, "<html>"), CrewReply(302),
+            CrewReply(403, """{"detail":{"message":"Forbidden"}}"""), CrewReply(403, """{"detail":{"code":1020}}"""), CrewReply(422, """{"detail":[{"code":"x"}]}"""), CrewReply(403, """{"code":"blocked"}"""))
+        for (no in listOf(0, 400, 403, 404, 408, 409, 422, 425, 429, 500, 503).map(::refusal) + never(503) + proxy) {
             reply = { if (it == "me") fine() else no }
             assertFalse("$no", CrewSync.round(context))
             assertNull(CrewSync.outcome("a", at))
@@ -797,7 +820,70 @@ class CrewTest {
         assertFalse(CrewSync.round(context))
         assertEquals(listOf("receipt:b:1"), CrewStore.words(context).map { it.key })
         reply = { refusal(422) }
+        assertFalse("not the station's own code", CrewSync.round(context))
+        reply = { never(422) }
         assertTrue(CrewSync.round(context))
+    }
+
+    // --- the sign-out
+
+    private fun request(method: String, url: String) = object : android.webkit.WebResourceRequest {
+        override fun getUrl() = android.net.Uri.parse(url)
+        override fun isForMainFrame() = false
+        override fun isRedirect() = false
+        override fun hasGesture() = false
+        override fun getMethod() = method
+        override fun getRequestHeaders() = emptyMap<String, String>()
+    }
+
+    @Test fun `a sign-out without a network leaves one sealed note, and nothing else of the sign-in goes out later`() {
+        val station = "https://station.example"
+        val sent = mutableListOf<List<String>>()
+        var web: String? = "old-session"
+        var status = 0
+        CrewStore.vault = object : Vault {
+            override fun wrap(key: ByteArray) = Base64.encodeToString(key.reversedArray(), Base64.NO_WRAP)
+            override fun unwrap(text: String) = Base64.decode(text, Base64.NO_WRAP).reversedArray()
+        }
+        CrewSync.session = { web }
+        Goodbye.forget = { web = null }
+        CrewSync.signIn(context)
+        receive(push())
+        CrewSync.ask = { at, session, method, path, body -> synchronized(sent) { sent += listOf(at, session, method, path, body) }; CrewReply(status, if (status == 401) """{"detail":"Nicht angemeldet"}""" else "") }
+        CrewAlarms.answer(context, "a", CrewStore.COMING)
+        // as the page does it
+        CrewPhone.clear(context)
+        val files = StationFiles(context.assets, station, { Goodbye.say(context, station) }) { null }
+        assertNull("only the sign-out", files.answer(request("GET", "$station/api/crew/session")))
+        assertNull(files.answer(request("DELETE", "$station/api/crew/calendar-token")))
+        assertEquals(204, files.answer(request("DELETE", "$station/api/crew/session"))!!.statusCode)
+        assertNull("out of the web view at once", web)
+        assertFalse(CrewStore.active(context))
+        val kept = context.getSharedPreferences("goodbye", android.content.Context.MODE_PRIVATE).all.values.joinToString()
+        assertTrue(kept, "old-session" !in kept && "station.example" !in kept)
+        val jobs = context.getSystemService(android.app.job.JobScheduler::class.java).allPendingJobs.map { it.id }
+        assertEquals("the note waits for a network, the words of the member do not", listOf(3), jobs)
+        // another member, and another station, take nothing of it along
+        web = "new-session"
+        StationAddress.save(context, "https://other.example", "Anderswo")
+        CrewSync.signIn(context)
+        assertFalse(Goodbye.round(context))
+        // something before the station answers
+        for (no in listOf(200, 403, 502)) { status = no; assertFalse("$no", Goodbye.round(context)) }
+        synchronized(sent) { sent.clear() }
+        status = 204
+        assertTrue(Goodbye.round(context))
+        assertTrue(Goodbye.round(context))
+        assertEquals("once", listOf(listOf(station, "old-session", "DELETE", "session", "")), sent.filter { it[3] == "session" })
+        assertEquals("the new one stays", "new-session", web)
+    }
+
+    @Test fun `a sign-out that the station already knows is done, and one without a session stays the page's`() {
+        assertTrue(Goodbye.say(context, "https://station.example"))
+        reply = { CrewReply(401, """{"detail":"Nicht angemeldet"}""") }
+        assertTrue(Goodbye.round(context))
+        CrewSync.session = { null }
+        assertFalse(Goodbye.say(context, "https://station.example"))
     }
 
     @Test fun `answers and receipts do not wait for Google's push address`() {

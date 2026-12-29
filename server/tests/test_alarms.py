@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.crew import alarms, availability
 from app.db import sessions
@@ -84,6 +84,7 @@ async def test_a_member_never_reads_or_answers_somebody_elses_alarm(crew, client
         ("PUT", "/api/crew/alarms/ruf-1/answer", {"answer": "coming", "at": _at(0)}),
     ):
         r = await cleo.request(method, path, json=body)
+        # no code: the phone keeps the answer, its push can be faster than the alarm
         assert (r.status_code, r.json()) == (404, {"detail": "Alarm nicht gefunden"})
 
 
@@ -134,7 +135,23 @@ async def test_only_a_running_alarm_waits_for_an_answer(crew, client, db):
     assert await _open() == ["ruf-1"]
     await _put(db, crew["anna"], minutes=-60 * 7, alarm_id="ruf-1-am-morgen")
     assert await _open() == ["ruf-1"]
-    assert len((await anna.get("/api/crew/alarms")).json()) == 4
+    listed = (await anna.get("/api/crew/alarms")).json()
+    assert {a["id"]: a["open"] for a in listed} == {
+        "ruf-1": True,
+        "ruf-1-test": False,
+        "ruf-1-gestern": False,
+        "ruf-1-am-morgen": False,
+    }
+
+
+@pytest.mark.parametrize("source_minutes", [-60 * 24, 60 * 24])
+async def test_a_wrong_clock_of_the_source_closes_no_alarm(crew, client, db, source_minutes):
+    anna = await sign_in(db, crew["anna"])
+    await _put(db, crew["anna"])
+    said = datetime.now(UTC) + timedelta(minutes=source_minutes)
+    await db.execute(update(Alarm).values(dispatched_at=said))
+    await db.commit()
+    assert (await anna.get("/api/crew/alarms/ruf-1")).json()["open"] is True
 
 
 # --- answers ----------------------------------------------------------------------------------

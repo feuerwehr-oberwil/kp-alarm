@@ -73,8 +73,53 @@ never rings after the switch to `live`.
 
 A phone that the push service did not take is tried again until the alarm is 10 minutes old.
 
-An order by hand that ends with a 503 and the code `unknown` may have gone out: the same `external_ref` again says it,
-or sends it, and rings nobody twice.
+## Refusals
+
+`{"detail": {"code", "message"}}`: the code is for programs, the message for people.
+
+A phone gives up something it wants to store only after a 4xx **with** a code. Everything else it tries again, also a
+4xx of a proxy, and these of the server, which have no code: 401 (signed out), 404 for an alarm or a message (its push
+can be faster), 409 «Bitte nochmals versuchen», 429.
+
+Phones, `/api/crew/`:
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `absence_over` | 422 | the absence is over already |
+| `absence_unknown` | 404 | no absence of this member |
+| `answer_closed` | 409 | the time to answer a question is over |
+| `attachment_unknown` | 404 | attachment unknown |
+| `bad_invite` | 401 | the link is used or too old |
+| `calendar_unknown` | 404 | the address of the calendar was replaced |
+| `invalid` | 422 | `errors` says where |
+| `no_home_area` | 404 | the station has none |
+| `nobody` | 422 | nobody would get it |
+| `not_a_choice` | 422 | the question has no such answer |
+| `officers_only` | 403 | officers only |
+| `phone_muted` | 409 | the member switched its alarms off |
+| `phone_not_registered` | 409 | it has no push token yet |
+| `phone_of_another` | 409 | somebody else is signed in on it |
+| `phone_unknown` | 404 | no phone of this member |
+| `too_long` | 413 | too long |
+| `too_many_absences` | 409 | too many absences |
+| `too_many_phones` | 409 | too many phones |
+| `unknown_group` | 422 | unknown group |
+| `crew_sender_mode` | 409 | sending has another mode than `expected_mode`; `mode` is the one of now |
+
+Orders by hand, `/api/station/dispatch` and `/api/admin/dispatch`; also `crew_sender_mode`, `invalid`, `nobody` and
+`too_long`:
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `crew_other_target` | 409 | this `external_ref` went to others |
+| `unknown_target` | 422 | a group or person is unknown |
+| `not_sent` | 503 | the database does not answer, nothing was sent |
+| `sending_off` | 503 | sending is switched off |
+| `unknown` | 503 | it may have gone out: the same `external_ref` again says it, or sends it, and rings nobody twice |
+| `key_wrong` | 401 | key wrong |
+| `no_consumer` | 403 | `CONSUMER_KEYS` is empty |
+| `right_missing` | 403 | the key lacks the right |
+| `signed_out` | 401 | the admin's session is over |
 
 ## Running it
 

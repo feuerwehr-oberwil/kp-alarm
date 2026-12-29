@@ -4,7 +4,7 @@ with a list of rights (``CONSUMER_KEYS``)."""
 from collections.abc import Awaitable, Callable
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, Header, Path, Query, status
 from pydantic import BaseModel
 
 from .. import ringing
@@ -21,6 +21,7 @@ from ..crew.schemas import (
 )
 from ..db import Db
 from ..keys import bearer, matches
+from ..refusals import Refusal
 from ..settings import PushMode, Right, settings
 
 router = APIRouter(prefix="/api/station", tags=["station"])
@@ -33,18 +34,18 @@ class Caller:
 
 def get_caller(authorization: Annotated[str | None, Header()] = None) -> Caller:
     if not settings.consumer_keys:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "No consumer is set up")
+        raise Refusal(status.HTTP_403_FORBIDDEN, "no_consumer", "No consumer is set up")
     key = bearer(authorization)
     for name, consumer in settings.consumer_keys.items():
         if matches(key, consumer.key.get_secret_value()):
             return Caller(name, set(consumer.rights))
-    raise HTTPException(status.HTTP_401_UNAUTHORIZED, "The key is missing or wrong")
+    raise Refusal(status.HTTP_401_UNAUTHORIZED, "key_wrong", "The key is missing or wrong")
 
 
 def _may(*one_of: Right) -> Callable[[Caller], Awaitable[Caller]]:
     async def check(caller: Annotated[Caller, Depends(get_caller)]) -> Caller:
         if not caller.rights & set(one_of):
-            raise HTTPException(status.HTTP_403_FORBIDDEN, f"This key lacks the right «{one_of[0]}»")
+            raise Refusal(status.HTTP_403_FORBIDDEN, "right_missing", f"This key lacks the right «{one_of[0]}»")
         return caller
 
     return check

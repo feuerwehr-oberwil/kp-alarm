@@ -15,8 +15,8 @@ PIN = {"lat": 47.123456789012345, "lng": 7.123456789012345}
 CONTENT = {"title": "Brand", "address": "Musterdorf, Beispielweg 1", "text": "", "lat": None, "lng": None}
 
 
-def phone(platform: str = "android", key: str = PAYLOAD_KEY) -> rules.Device:
-    return rules.Device("phone-anna", "anna", platform, "token-anna", key)
+def phone(platform: str = "android", key: str = PAYLOAD_KEY, loud: bool = True) -> rules.Device:
+    return rules.Device("phone-anna", "anna", platform, "token-anna", key, loud)
 
 
 def test_the_payload_is_the_shared_vector():
@@ -77,9 +77,22 @@ def test_an_iphone_gets_a_visible_fallback_and_no_alarm_text():
     assert aps["alert"] == {"title": "Alarm – Feuerwehr"} and aps["mutable-content"] == 1
     assert message["apns"]["headers"]["apns-expiration"] == "1600"
     assert "Beispielweg" not in json.dumps(message)
-    for kind, critical in (("alarm", True), ("update", True), ("message", False)):
-        aps = rules.fcm_message(phone("ios"), {**data, "k": kind}, 1600, 1000)["message"]["apns"]["payload"]["aps"]
-        assert (aps["interruption-level"] == "critical", aps["sound"] != "default") == (critical, critical)
+
+
+@pytest.mark.parametrize("kind", ["alarm", "test", "update", "message"])
+def test_only_a_loud_iphone_gets_the_critical_sound(kind):
+    """The others ring with the same file as an ordinary sound."""
+    data = {**rules.payload(phone("ios"), "a", 1, "alarm", 1, CONTENT), "k": kind}
+    loud, plain = (
+        rules.fcm_message(phone("ios", loud=loud), data, 1600, 1000)["message"]["apns"]["payload"]["aps"]
+        for loud in (True, False)
+    )
+    if kind == "message":
+        assert loud == plain and plain["sound"] == "default"
+    else:
+        assert loud["sound"] == {"critical": 1, "name": "pager.wav", "volume": 1.0}
+        assert (loud["interruption-level"], plain["interruption-level"]) == ("critical", "time-sensitive")
+        assert plain["sound"] == "pager.wav"
 
 
 @pytest.mark.parametrize(

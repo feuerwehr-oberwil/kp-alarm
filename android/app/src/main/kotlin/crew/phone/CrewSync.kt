@@ -115,7 +115,7 @@ object CrewSync {
             if (reply.status != 401) return reply
             val me = once("GET", "me", "")
             if (me.status == NOT_OURS) return me
-            if (me.status != 401 || json(me)?.opt("detail") != SIGNED_OUT) return CrewReply(0)
+            if (!signedOut(me)) return CrewReply(0)
             // its alarms and buttons go too
             synchronized(CrewAlarms) { if (ours()) { CrewPhone.clear(context); CrewPhone.tell("state") } }
             return CrewReply(NOT_OURS)
@@ -138,23 +138,25 @@ object CrewSync {
             }
             if (reply.status == NOT_OURS) return true
             // whoever presses or signs in now waits: this is for the word that still stands
-            synchronized(CrewAlarms) { if (settled(context, word, reply.status) && word.key.startsWith("answer:")) answered(context, word, reply) }
+            synchronized(CrewAlarms) { if (settled(context, word, reply) && word.key.startsWith("answer:")) answered(context, word, reply) }
         }
         if (receipts.isNotEmpty()) {
             val reply = ask("POST", "receipts", JSONArray(receipts.map { it.body }).toString())
             if (reply.status == NOT_OURS) return true
             val unknown = json(reply)?.optJSONArray("unknown")?.let { all -> (0 until all.length()).map(all::getString).toSet() }.orEmpty()
-            receipts.forEach { settled(context, it, if (it.body.getString("alarm_id") in unknown) 404 else reply.status) }
+            receipts.forEach { settled(context, it, if (it.body.getString("alarm_id") in unknown) CrewReply(404) else reply) }
         }
         words.firstOrNull { it.key == "device:" }?.let {
-            val status = device(context, phone, ::ask)
-            if (status == NOT_OURS) return true
-            settled(context, it, status)
+            val reply = device(context, phone, ::ask)
+            if (reply.status == NOT_OURS) return true
+            settled(context, it, reply)
         }
         CrewPhone.tell("state")
         return CrewStore.words(context).isEmpty()
     }
 
+    /** The station's very words for «no session». */
+    internal fun signedOut(reply: CrewReply) = reply.status == 401 && json(reply)?.opt("detail") == SIGNED_OUT
     /** Null = no JSON object, so nothing the station said. */
     private fun json(reply: CrewReply) = runCatching { JSONObject(reply.body) }.getOrNull()
     /** The member's answer as the station has it now. */
@@ -164,7 +166,7 @@ object CrewSync {
     private fun answered(context: Context, word: CrewWord, reply: CrewReply) {
         val given = word.body.getString("answer")
         val holds = holds(reply) ?: given
-        val said = when (outcome(reply.status)) {
+        val said = when (outcome(reply)) {
             Outcome.LATER -> return
             Outcome.NEVER -> Said.REFUSED
             Outcome.DONE -> if (holds == given) Said.SENT else Said.OTHER
@@ -175,40 +177,40 @@ object CrewSync {
     }
 
     /**
-     * What a status means for a word, the same on the iPhone (CrewCall.outcome). ⚠️ 404 can mean «not yet»: the push of an
-     * alarm may overtake the station's own copy of it. So it goes again, like after a fault of the network or the server.
-     * NEVER = the station refuses it for good.
+     * What a reply means for a word, the same on the iPhone (CrewCall.outcome). NEVER = the station refuses it for good: it
+     * says so with a code of its own, `{"detail": {"code": …}}`. ⚠️ Any other refusal may come from something before the station,
+     * or mean «not yet» (the push of an alarm may overtake the station's own copy of it): it goes again.
      */
     private enum class Outcome { DONE, LATER, NEVER }
-    private fun outcome(status: Int) = when (status) {
+    private fun outcome(reply: CrewReply) = when (reply.status) {
         in 200..299 -> Outcome.DONE
-        0, 404, 408, 425, 429 -> Outcome.LATER
-        else -> if (status >= 500) Outcome.LATER else Outcome.NEVER
+        in 400..499 -> if ((json(reply)?.optJSONObject("detail")?.opt("code") as? String).isNullOrEmpty()) Outcome.LATER else Outcome.NEVER
+        else -> Outcome.LATER
     }
     /** Whether [word] is off the list. After [CrewStore.WORD_MS] nobody waits for it any more. */
-    private fun settled(context: Context, word: CrewWord, status: Int): Boolean {
-        if (outcome(status) == Outcome.LATER && System.currentTimeMillis() - word.since < CrewStore.WORD_MS) return false
+    private fun settled(context: Context, word: CrewWord, reply: CrewReply): Boolean {
+        if (outcome(reply) == Outcome.LATER && System.currentTimeMillis() - word.since < CrewStore.WORD_MS) return false
         return CrewStore.done(context, word)
     }
 
-    private fun device(context: Context, phone: String, ask: (String, String, String) -> CrewReply): Int {
+    private fun device(context: Context, phone: String, ask: (String, String, String) -> CrewReply): CrewReply {
         var token: String? = null
         val answered = CountDownLatch(1)
         PushToken.current(context) { token = it; answered.countDown() }
         // an answer may wait behind this; what Google gives later is there at the next try
-        if (!answered.await(5, TimeUnit.SECONDS) || token == null) return 0
+        if (!answered.await(5, TimeUnit.SECONDS) || token == null) return CrewReply(0)
         val muted = CrewStore.muted(context)
         // not while the member signs out: this would make a key and channels again
         val (key, checks) = synchronized(CrewAlarms) {
-            if (CrewStore.device(context) != phone) return NOT_OURS
+            if (CrewStore.device(context) != phone) return CrewReply(NOT_OURS)
             // from here on nothing is confirmed until the station says so
             CrewStore.confirmed(context, null)
             CrewStore.identity(context).second to CrewChecks.all(context)
         }
-        val status = ask("PUT", "devices/$phone", JSONObject().put("platform", "android").put("push_token", token!!.ifEmpty { JSONObject.NULL })
-            .put("payload_key", key).put("app_version", BuildConfig.VERSION_NAME).put("checks", checks).put("muted", muted).toString()).status
-        synchronized(CrewAlarms) { if (status in 200..299 && CrewStore.device(context) == phone) CrewStore.confirmed(context, "${token!!.isNotEmpty()} ${said(checks, muted)}") }
-        return status
+        val reply = ask("PUT", "devices/$phone", JSONObject().put("platform", "android").put("push_token", token!!.ifEmpty { JSONObject.NULL })
+            .put("payload_key", key).put("app_version", BuildConfig.VERSION_NAME).put("checks", checks).put("muted", muted).toString())
+        synchronized(CrewAlarms) { if (reply.status in 200..299 && CrewStore.device(context) == phone) CrewStore.confirmed(context, "${token!!.isNotEmpty()} ${said(checks, muted)}") }
+        return reply
     }
     /** What the station knows of this phone, to see when that is old. */
     private fun said(checks: JSONObject, muted: Boolean) = "$checks $muted"

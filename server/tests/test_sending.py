@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import func, select, update
 
 from app import main, ringing
+from app.admin import auth as admin_auth
 from app.models import Alarm, Device, Receipt
 from app.sending import book
 from app.sending import sender as sending
@@ -532,11 +533,39 @@ async def test_a_board_sees_the_phones_of_each_group_and_the_mode(order, village
 async def test_a_page_that_shows_another_mode_rings_nobody(order, google):
     r = await order(group_keys=["g1"], expected_mode="shadow")
     assert (r.status_code, r.json()["detail"]["code"], r.json()["detail"]["mode"]) == (409, "crew_sender_mode", "live")
-    assert (await order(group_keys=["g1"], expected_mode=None)).status_code == 422
-    assert (await order(group_keys=["g9"])).status_code == 422
-    assert (await order(person_ids=[str(uuid.uuid4())])).status_code == 422
+    for wrong, code in (
+        ({"group_keys": ["g1"], "expected_mode": None}, "invalid"),
+        ({"group_keys": ["g9"]}, "unknown_target"),
+        ({"person_ids": [str(uuid.uuid4())]}, "unknown_target"),
+        ({"identities": [{"provider": "other", "external_id": "o-99"}]}, "nobody"),
+    ):
+        r = await order(**wrong)
+        assert (r.status_code, r.json()["detail"]["code"]) == (422, code)
     assert google.took() == []
     assert (await order(group_keys=["g1"])).status_code == 200  # the reference is still free
+
+
+async def test_an_order_says_whether_it_can_have_gone_out(order, client, google, db, monkeypatch):
+    page = await admin_browser(db)
+    body = {"expected_mode": "live", "external_ref": "nachalarm-1", "title": "Nachalarm", "group_keys": ["g1"]}
+
+    async def gone(*_: Any, **__: Any):
+        raise OSError
+
+    with monkeypatch.context() as m:
+        m.setattr(ringing, "_who", gone)
+        m.setattr(admin_auth, "get_admin", gone)
+        for r in (await order(group_keys=["g1"]), await page.post("/api/admin/dispatch", json=body)):
+            assert (r.status_code, r.json()["detail"]["code"]) == (503, "not_sent")
+    configure(monkeypatch, push_mode="off")
+    ringing.use(google.process())
+    r = await order(group_keys=["g1"], expected_mode="off")
+    assert (r.status_code, r.json()["detail"]["code"]) == (503, "sending_off")
+    # an earlier call can have sent it
+    monkeypatch.setattr(ringing.sender(), "earlier", gone)
+    r = await order(group_keys=["g1"], expected_mode="off")
+    assert (r.status_code, r.json()["detail"]["code"]) == (503, "unknown")
+    assert google.took() == []
 
 
 async def test_a_test_rings_the_own_phone_only(google, village, db, monkeypatch):
@@ -544,7 +573,8 @@ async def test_a_test_rings_the_own_phone_only(google, village, db, monkeypatch)
     await give_phone(db, village["anna"], "second")
     anna, beat = await sign_in(db, village["anna"]), await sign_in(db, village["beat"])
     url, live = "/api/crew/devices/phone-anna/test", {"expected_mode": "live"}
-    assert (await beat.post(url, json=live)).status_code == 404
+    r = await beat.post(url, json=live)
+    assert (r.status_code, r.json()["detail"]["code"]) == (404, "phone_unknown")
     assert (await anna.post(url, json={"expected_mode": "shadow"})).status_code == 409
     assert (await anna.post(url, json=live)).status_code == 202
     await asyncio.gather(*ringing._later)

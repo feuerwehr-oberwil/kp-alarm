@@ -27,7 +27,7 @@ import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** An alarm as this phone got it. [rev]: the newest whose text it took. [rung]: the newest that sounded here for sure. [rangAt]: when,
+/** An alarm as this phone got it. [rev]: the newest whose text it took. [rung]: the newest that sounded here. [rangAt]: when,
  *  null = the last call of it did not. [refused]: the station will never take [answer]. */
 data class CrewAlarm(
     val id: String, val rev: Long, val kind: String, val title: String, val address: String = "", val text: String = "",
