@@ -1,5 +1,6 @@
 // The member's own requests.
 import { apiBlob, apiDelete, apiGet, apiPost, apiPut } from '../lib/api'
+import type { Wire } from '../lib/wire'
 import type { AbsenceIn, AnswerIn, Availability, CrewEvent, CrewMessage, CrewStatus, HomeArea, Me, MessageAnswers, MessageIn, ServerAlarm, StatusIn, TargetGroup } from './types'
 
 const CREW = '/api/crew'
@@ -20,11 +21,11 @@ export const crewApi = {
   availability: () => apiGet<Availability>(`${CREW}/availability`),
   events: () => apiGet<CrewEvent[]>(`${CREW}/events`),
   attachment: (event: string, name: string) => apiBlob(`${CREW}/events/${id(event)}/attachments/${id(name)}`),
-  newCalendar: () => apiPost<{ url: string }>(`${CREW}/calendar-token`),
+  newCalendar: () => apiPost<Wire<'CalendarOut'>>(`${CREW}/calendar-token`),
   endCalendar: () => apiDelete(`${CREW}/calendar-token`),
   messages: () => apiGet<CrewMessage[]>(`${CREW}/messages`),
   messageGroups: () => apiGet<TargetGroup[]>(`${CREW}/messages/groups`),
-  send: (body: MessageIn) => apiPost<{ id: string; recipients: number }>(`${CREW}/messages`, body),
+  send: (body: MessageIn) => apiPost<Wire<'MessageSentOut'>>(`${CREW}/messages`, body),
   messageAnswers: (message: string) => apiGet<MessageAnswers>(`${CREW}/messages/${id(message)}/answers`),
   choose: (message: string, choice: string) => apiPut(`${CREW}/messages/${id(message)}/answer`, { choice }),
   read: (message: string) => apiPut(`${CREW}/messages/${id(message)}/read`),

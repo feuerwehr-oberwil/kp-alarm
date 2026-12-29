@@ -43,6 +43,8 @@ export async function setLocale(wanted: string): Promise<void> {
   locale = wanted
   document.documentElement.lang = wanted
 }
+/** «de», «en», …: for texts that load on their own. */
+export const language = () => locale.split('-')[0].toLowerCase()
 /** For dates and sorting. «fr» alone means Switzerland: 24 hours, day before month. */
 export const formatLocale = () => (locale.includes('-') ? locale : `${locale}-CH`)
 
