@@ -261,13 +261,15 @@ async def test_each_person_the_other_system_named_has_one_reason(send, google, v
     await send(fire())
     for who in (*extra.values(), village["carla"], village["anna"]):
         who.rings = not who.rings
+    village["anna"].is_active = village["beat"].is_active = extra["gina"].is_active = False
     await db.commit()
+    await person(db, "Muster Neu", "20", rings=True, other="o-20")
 
     async def compare(number: str = "A-1", **body: Any):
         url = f"/api/intake/alarms/{number}/compare"
         return await client.post(url, json={"provider": "other", **body}, headers=bearer(SOURCE_KEY))
 
-    r = await compare(ids=["o-1", "o-3", "o-5", "o-6", "o-7", "o-8", "o-99"])
+    r = await compare(ids=["o-1", "o-3", "o-5", "o-6", "o-7", "o-8", "o-20", "o-99"])
     assert r.json() == {
         "ids": {
             "o-1": "rings",
@@ -276,6 +278,7 @@ async def test_each_person_the_other_system_named_has_one_reason(send, google, v
             "o-6": "no_phone",
             "o-7": "phone_does_not_ring",
             "o-8": "switched_off",
+            "o-20": "not_on_list",
             "o-99": "not_on_list",
         },
         "extra": 1,  # Beat
@@ -294,3 +297,13 @@ async def test_each_person_the_other_system_named_has_one_reason(send, google, v
         assert [p["name"] for p in seen["extra"]] == ["Muster Beat"]
     assert (await compare(ids=["o-1"], provider="nobody")).json() == {"ids": {"o-1": "not_on_list"}, "extra": 2}
     assert (await compare("A-2", ids=["o-1"])).status_code == 404
+
+
+async def test_a_later_group_changes_no_reason_of_who_was_called(send, village, client, db):
+    await send(fire("RIC-1"))
+    village["anna"].rings = village["beat"].is_active = False
+    await db.commit()
+    await send(fire("RIC-1", "RIC-2"))
+    body = {"provider": "other", "ids": ["o-1", "o-2"]}
+    r = await client.post("/api/intake/alarms/A-1/compare", json=body, headers=bearer(SOURCE_KEY))
+    assert r.json()["ids"] == {"o-1": "rings", "o-2": "rings"}

@@ -156,6 +156,7 @@ class Incident:
     result: dict[str, Any] = field(default_factory=dict)  # what the caller of an alarm by hand got
     target: list[list[str]] = field(default_factory=list)  # whom an alarm by hand names
     ordered: str = ""  # the event of an alarm by hand
+    listed: list[str] = field(default_factory=list)  # everybody on the roster when it was decided
     hindered: dict[str, str] = field(default_factory=dict)  # `Directory.hindered` when it was decided
     pushes: dict[PushKey, Push] = field(default_factory=dict)
 
@@ -205,7 +206,7 @@ class Incident:
         first = not self.called or bool(set(codes) - set(self.called))
         self.called += [c for c in codes if c not in self.called]
         if first:
-            self.hindered = dict(directory.hindered)
+            self._remember(directory)
         everybody = people.union(*(g.members for g in groups))
         for group in groups:
             self.group_keys[group.key] = group.name
@@ -235,6 +236,13 @@ class Incident:
             *self._add(UPDATE, updates, event, at),
             *self._add(self.kind, without, event, at, NO_PHONE),
         ]
+
+    def _remember(self, directory: Directory) -> None:
+        """For `reason`. Whose phones were called, and who left the roster since, keeps the earlier one."""
+        stays = self.with_phone() | (set(self.listed) - directory.people.keys())
+        before = {p: why for p, why in self.hindered.items() if p in stays}
+        self.hindered = before | {p: why for p, why in directory.hindered.items() if p not in stays}
+        self.listed = sorted(directory.people.keys() | set(self.listed))
 
     def unreached(self) -> frozenset[str]:
         """People with a phone whose push failed: the next word of the source tries them again."""
@@ -304,6 +312,8 @@ class Incident:
 
     def reason(self, person_id: str) -> str:
         """RINGS, or why this person does not ring, as it was when the alarm was decided."""
+        if person_id not in self.listed:
+            return NOT_ON_LIST
         if why := self.hindered.get(person_id):
             return why
         if person_id in self.with_phone():
