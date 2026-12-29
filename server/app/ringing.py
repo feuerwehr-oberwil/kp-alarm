@@ -167,7 +167,7 @@ def _refused(reply: Reply) -> HTTPException:
             status.HTTP_409_CONFLICT,
             {
                 "code": "crew_other_target",
-                "message": "Dieser Alarm ging schon an andere Gruppen oder Personen. Bitte als neuen Alarm senden.",
+                "message": "Dieser Alarm wurde schon anders gesendet. Bitte als neuen Alarm senden.",
             },
         )
     if reply.refused == "target":
@@ -237,7 +237,7 @@ async def by_hand(order: DispatchIn) -> DispatchOut:
     reply = await sending.dispatch(
         order.external_ref,
         order.expected_mode,
-        "alarm",
+        order.kind,
         order.model_dump(include={"title", "address", "text", "lat", "lng"}),
         order.group_keys,
         [str(p) for p in who.union(order.person_ids)],

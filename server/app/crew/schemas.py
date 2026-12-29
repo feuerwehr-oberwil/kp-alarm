@@ -268,7 +268,7 @@ class StationAnswersOut(BaseModel):
     alarm_id: str
     kind: AlarmKind
     mode: Literal["live", "shadow"]
-    #: it still asks for an answer
+    #: it still asks for an answer; a test never does
     open: bool
     counts: AlarmCounts
     #: Every alarm group while the alarm is open, else None
@@ -284,6 +284,8 @@ class StationAlarm(BaseModel):
     kind: AlarmKind
     #: ``shadow``: only for the record, no member sees it
     mode: Literal["live", "shadow"]
+    #: the name of the source that first told of it, or ``by_hand``
+    origin: str
     title: str
     address: str
     dispatched_at: datetime
@@ -308,6 +310,8 @@ class DispatchIn(ExpectedMode):
     """An alarm by hand. The caller makes ``external_ref``: the same one is the same alarm."""
 
     external_ref: str = Field(min_length=8, max_length=200)
+    #: a ``test`` rings the same, and phones show it as a test that asks for no answer
+    kind: AlarmKind = "alarm"
     title: str = Field(min_length=1, max_length=200)
     address: str = Field(default="", max_length=200)
     text: str = Field(default="", max_length=4000)

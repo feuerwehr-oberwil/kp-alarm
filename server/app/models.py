@@ -210,6 +210,8 @@ class Alarm(Base):
     lat: Mapped[float | None] = mapped_column(Float, nullable=True)
     lng: Mapped[float | None] = mapped_column(Float, nullable=True)
     group_keys: Mapped[list[Any]] = mapped_column(JSONB, nullable=False)
+    #: the name of the source that first told of it, or ``by_hand``
+    origin: Mapped[str] = mapped_column(String(32), nullable=False)
     #: when it first came here
     opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     #: when its source sent it

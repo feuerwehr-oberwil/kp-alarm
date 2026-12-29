@@ -20,6 +20,7 @@ from tests.google import GONE
 from tests.support import (
     PROVIDER,
     SOURCE_KEY,
+    admin_browser,
     bearer,
     configure,
     consumer,
@@ -142,6 +143,18 @@ async def test_a_phone_that_changes_hands_gets_nothing_for_its_old_owner(client,
     await process.dispatch("eine-1", None, "alarm", CONTENT, person_ids=[str(village["beat"].id)])
     await google.settled()
     assert google.took() == [] and await outcomes(db) == {"beat": "failed"}
+
+
+async def test_a_new_owner_of_a_phone_gets_no_update_of_an_old_alarm(client, google, village, db, monkeypatch):
+    monkeypatch.setattr(sending, "FRESH_S", 0)
+    await put(client)
+    await google.settled()
+    assert google.took() == BOTH
+    await db.execute(update(Device).where(Device.id == "phone-beat").values(person_id=village["dora"].id))
+    await db.commit()
+    await put(client, address="Beispielweg 2, Musterdorf")
+    await google.settled()
+    assert google.took() == [("anna", "update")]
 
 
 async def test_no_try_starts_after_the_deadline(client, google, db, monkeypatch):
@@ -363,6 +376,26 @@ async def test_one_reference_is_one_alarm_for_the_same_people(order, google, mon
     assert (await order(group_keys=["g1"])).json() == again
     assert (await order(group_keys=["g1"], external_ref="nachalarm-2")).status_code == 409
     assert google.took() == []
+
+
+async def test_a_test_by_hand_rings_as_a_test_and_is_no_alarm(order, google, client, db, monkeypatch):
+    configure(monkeypatch, consumer_keys=consumer("board", "dispatch", "read"))
+    await client.put("/api/intake/alarms/A-1", json=fire(), headers=bearer(SOURCE_KEY))
+    await google.settled()
+    google.took()
+    got = (await order(kind="test", group_keys=["g1"])).json()
+    assert google.took() == [("anna", "test"), ("beat", "test")]
+    answers = await client.get(f"/api/station/alarms/{got['alarm_id']}/answers", headers=bearer(key_of("board")))
+    assert (answers.json()["kind"], answers.json()["open"]) == ("test", False)
+    # the same reference never turns a test into an alarm
+    assert (await order(kind="alarm", group_keys=["g1"])).status_code == 409 and google.took() == []
+    page = await admin_browser(db)
+    listed = (await page.get("/api/admin/alarms")).json()
+    assert [(a["id"], a["kind"], a["origin"]) for a in listed] == [
+        (got["alarm_id"], "test", "by_hand"),
+        ("A-1", "alarm", "centre"),
+    ]
+    assert (await page.get("/api/admin/overview")).json()["last_alarm"]["id"] == "A-1"
 
 
 async def test_people_are_named_by_an_id_that_their_provider_gave(order, google, village, client, db, monkeypatch):

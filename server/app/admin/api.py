@@ -39,6 +39,7 @@ from .schemas import (
     OverviewOut,
     PeopleDoor,
     PushState,
+    ReadProblem,
     SignIn,
     SourceState,
     SyncIn,
@@ -56,15 +57,16 @@ async def ask_for_link(body: LinkIn, request: Request, db: Db) -> None:
     auth.limiter.check(client_ip(request))
     if not mail.available():
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Es ist kein Mailversand eingerichtet")
-    person = await auth.by_email(db, body.email)
-    if person is None:
+    found = await auth.by_email(db, body.email)
+    if found is None:
         return
+    person, address = found
     try:
         auth.mail_limiter.check(str(person.id))
     except HTTPException:
         return
     link, url = await auth.new_link(db, person)
-    letter = mail.Mail("admin", f"admin:{link.id}", body.email.strip(), person.display_name, url, link.expires_at)
+    letter = mail.Mail("admin", f"admin:{link.id}", address, person.display_name, url, link.expires_at)
     # Not awaited: the time of the answer would tell it.
     after_commit(db, lambda: mail.send_later(letter))
 
@@ -272,7 +274,8 @@ async def _people_door(db: AsyncSession) -> PeopleDoor:
         last_attempt=door.last_attempt if door else None,
         last_success=door.last_success if door else None,
         last_error=door.last_error if door else None,
-        files={kind: FileState.model_validate(state) for kind, state in detail.items()},
+        index=ReadProblem.model_validate(detail.get(files.INDEX, {})),
+        files={kind: FileState.model_validate(state) for kind, state in detail.items() if kind != files.INDEX},
         roster=await files.compare_with_roster(db),
     )
 

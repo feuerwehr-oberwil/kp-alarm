@@ -54,6 +54,7 @@ All from the environment. A wrong value stops the start. Lists and objects are J
 | `FCM_SERVICE_ACCOUNT` | the JSON of a Google service account | needed for `live` |
 | `NOTICE_URL` | gets the notices for IT | the log only |
 | `MAIL_URL`, `MAIL_KEY` | gets `{purpose, external_ref, to, name, link, expires_at}` per mail; `purpose` is `invitation` or `admin` | links are shown only |
+| `PLAY_STORE_URL`, `APP_STORE_URL` | where members get the apps | no button |
 | `STATION_NAME`, `LOCALE`, `LOGO_URL`, `ACCENT`, `CENTER` | what `GET /api/config` says about the station | neutral |
 | `EINSATZ_URL` | where officers open the incident | no button |
 | `HOME_AREA` | GeoJSON (Multi)Polygon for the automatic status | none |

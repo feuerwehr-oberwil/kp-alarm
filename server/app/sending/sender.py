@@ -392,7 +392,7 @@ class Sender:
                 (
                     p
                     for p in (one.pushes.values() if one else ())
-                    if p.device_id == push.device_id
+                    if (p.person_id, p.device_id) == (push.person_id, push.device_id)
                     and p.outcome == rules.PENDING
                     and p.kind != rules.UPDATE
                     and p.rev <= push.rev
@@ -411,7 +411,7 @@ class Sender:
     async def _push_one(self, order: Order, push: rules.Push, deadline: float) -> tuple[str, int | None]:
         assert self._fcm  # noqa: S101 — in shadow mode no push is pending
         one = self.book.open.get(push.alarm_id)
-        if push.kind == rules.UPDATE and one and not one.latest(push.device_id):
+        if push.kind == rules.UPDATE and one and not one.latest(push.person_id, push.device_id):
             # A phone whose alarm failed must not ring.
             return rules.SUPERSEDED, None
         full = {k: order.content[k] for k in ("title", "address", "text", "lat", "lng")}

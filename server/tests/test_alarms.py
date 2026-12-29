@@ -39,7 +39,15 @@ async def _put(db, *who: Any, alarm_id: str = "ruf-1", minutes: float = -1, **ov
     at = datetime.now(UTC).timestamp() + minutes * 60
     content = {"title": "Brand klein", "address": "Beispielweg 1", "text": "Rauch", "lat": 47.5, "lng": 7.5}
     content["title"] = over.pop("title", content["title"])
-    values = {"rev": 1_800_000_000, "kind": "alarm", "mode": "live", "group_keys": ["ag1"], "opened_at": at, **over}
+    values = {
+        "rev": 1_800_000_000,
+        "kind": "alarm",
+        "mode": "live",
+        "group_keys": ["ag1"],
+        "opened_at": at,
+        "origin": "centre",
+        **over,
+    }
     copy = Copy(alarm_id, content=content, person_ids=[str(p.id) for p in who], dispatched_at=at, **values)
     await alarms.keep(db, copy)
     await db.commit()

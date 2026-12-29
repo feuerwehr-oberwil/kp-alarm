@@ -65,19 +65,21 @@ async def get_admin(db: Db, admin_session: Annotated[str | None, Cookie()] = Non
 CurrentAdmin = Annotated[Admin, Depends(get_admin)]
 
 
-async def by_email(db: AsyncSession, email: str) -> Person | None:
-    """The admin with this address in the station's contacts file. None too when two have it."""
-    who = [p for p, address in (await people.emails(db)).items() if address.casefold() == email.strip().casefold()]
+async def by_email(db: AsyncSession, email: str) -> tuple[Person, str] | None:
+    """The admin with this address in the station's contacts file, and the address as it stands there: a link goes
+    to that one, never to what a stranger typed. None too when two have it."""
+    wanted = email.strip().casefold()
+    addresses = {p: address for p, address in (await people.emails(db)).items() if address.casefold() == wanted}
     found = await db.scalars(
-        select(Person).where(Person.id.in_(who), Person.is_active.is_(True), Person.admin.is_(True))
+        select(Person).where(Person.id.in_(addresses), Person.is_active.is_(True), Person.admin.is_(True))
     )
     admins = found.all()
-    return admins[0] if len(admins) == 1 else None
+    return (admins[0], addresses[admins[0].id]) if len(admins) == 1 else None
 
 
 async def new_link(db: AsyncSession, person: Person) -> tuple[AdminLink, str]:
-    """A link for this person and its address. An older one stops working."""
-    await execute_dml(db, delete(AdminLink).where(AdminLink.person_id == person.id))
+    """A link for this person and its address. Older ones stay good until one is used: a stranger can
+    ask for new ones all the time."""
     secret = secrets.token_urlsafe(32)
     link = AdminLink(
         id=uuid.uuid4(),
@@ -92,7 +94,7 @@ async def new_link(db: AsyncSession, person: Person) -> tuple[AdminLink, str]:
 
 
 async def redeem(db: AsyncSession, response: Response, secret: str) -> None:
-    """Turn one link into one session."""
+    """Turn one link into one session, and end the person's other links."""
     this = (AdminLink.token_hash == hash_secret(secret), AdminLink.expires_at > datetime.now(UTC))
     person_id = await db.scalar(select(AdminLink.person_id).where(*this))
     if person_id is None:
@@ -103,6 +105,8 @@ async def redeem(db: AsyncSession, response: Response, secret: str) -> None:
     used = await execute_dml(db, delete(AdminLink).where(*this).execution_options(synchronize_session=False))
     if person_id not in on_roster or not marked or not used.rowcount:
         raise _bad_link
+    others = delete(AdminLink).where(AdminLink.person_id == person_id)
+    await execute_dml(db, others.execution_options(synchronize_session=False))
     cookie, now = secrets.token_urlsafe(32), datetime.now(UTC)
     db.add(AdminSession(person_id=person_id, token_hash=hash_secret(cookie), expires_at=now + SESSION_TTL))
     set_cookie(response, COOKIE, cookie, SESSION_TTL, COOKIE_PATH, "strict")

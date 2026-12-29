@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 
 from app import mail
 from app.admin.__main__ import grant
+from app.keys import hash_secret
 from app.models import AdminLink, AdminSession, Person
 from tests.support import (
     SOURCE_KEY,
@@ -61,7 +62,8 @@ async def test_a_link_by_mail_works_once_for_an_admin(client, mails, db):
     # the answer tells nobody who is an admin
     assert answers == [(202, "null")] * 3
     (sent,) = mails
-    assert sent["purpose"] == "admin" and sent["external_ref"].startswith("admin:") and sent["to"] == "anna@example.org"
+    # to the address on the list, not as it was typed
+    assert sent["purpose"] == "admin" and sent["external_ref"].startswith("admin:") and sent["to"] == "Anna@example.org"
     where, _, secret = sent["link"].partition("#")
     assert where == f"{URL}/admin" and sent["expires_at"] < datetime.now(UTC) + timedelta(minutes=16)
     assert secret not in (await db.scalars(select(AdminLink.token_hash))).one()
@@ -77,14 +79,17 @@ async def test_a_link_by_mail_works_once_for_an_admin(client, mails, db):
     assert (await client.get("/api/admin/me")).status_code == 401
 
 
-async def test_an_old_or_a_replaced_link_is_refused(client, mails, db):
-    for _ in range(2):
+async def test_asking_again_ends_no_link_but_using_one_ends_the_others(client, mails, db):
+    for _ in range(3):
         await _asks(client, "anna@example.org")
-    first, second = [m["link"].partition("#")[2] for m in mails]
-    assert (await client.post("/api/admin/session", json={"secret": first})).status_code == 401
-    (await db.scalars(select(AdminLink))).one().expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    first, second, third = [m["link"].partition("#")[2] for m in mails]
+    for row in await db.scalars(select(AdminLink).where(AdminLink.token_hash == hash_secret(first))):
+        row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await db.commit()
-    assert (await client.post("/api/admin/session", json={"secret": second})).status_code == 401
+    codes = [
+        (await browser().post("/api/admin/session", json={"secret": s})).status_code for s in (first, second, third)
+    ]
+    assert codes == [401, 204, 401]
 
 
 async def test_many_wishes_send_few_mails(client, mails):

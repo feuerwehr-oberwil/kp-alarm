@@ -144,6 +144,7 @@ class Incident:
     dispatched_at: float = 0.0
     rev: int = 0
     content: dict[str, Any] = field(default_factory=dict)
+    origin: str = ""  # the source that first told of it, or by hand
     placed_by: str = ""  # the source whose address and pin count
     called: list[str] = field(default_factory=list)  # codes
     unknown_codes: list[str] = field(default_factory=list)
@@ -170,14 +171,17 @@ class Incident:
 
     # -- the phones ---------------------------------------------------------------------
 
-    def latest(self, device_id: str | None) -> Push | None:
-        """The newest order that this phone has or gets, None when it does not know the alarm.
+    def latest(self, person_id: str, device_id: str | None) -> Push | None:
+        """The newest order that this phone has or gets for this person, None when it does not know the alarm.
+        With a new owner it is another phone: that person did not get the alarm.
         An update is none: it goes only to a phone that has one, or it would ring there."""
         return max(
             (
                 p
                 for p in self.pushes.values()
-                if p.device_id == device_id and p.kind != UPDATE and p.outcome in (PENDING, *_GOT)
+                if (p.person_id, p.device_id) == (person_id, device_id)
+                and p.kind != UPDATE
+                and p.outcome in (PENDING, *_GOT)
             ),
             key=lambda p: (p.rev, p.at),
             default=None,
@@ -219,7 +223,7 @@ class Incident:
         phones: list[Phone] = [
             (d.person_id, d.device_id)
             for d in directory.devices
-            if (d.device_id in device_ids or d.person_id in ring) and self.latest(d.device_id) is None
+            if (d.device_id in device_ids or d.person_id in ring) and self.latest(d.person_id, d.device_id) is None
         ]
         owners = {d.person_id for d in directory.devices}
         named = {p.person_id for p in self.pushes.values() if p.outcome == NO_PHONE}
@@ -247,13 +251,17 @@ class Incident:
     def unreached(self) -> frozenset[str]:
         """People with a phone whose push failed: the next word of the source tries them again."""
         failed = [p for p in self.pushes.values() if p.device_id and p.outcome in (FAILED, TIMEOUT, DEAD_TOKEN)]
-        return frozenset(p.person_id for p in failed if p.kind == self.kind and self.latest(p.device_id) is None)
+        return frozenset(
+            p.person_id for p in failed if p.kind == self.kind and self.latest(p.person_id, p.device_id) is None
+        )
 
     def _may_see(self, people: set[str]) -> None:
         self.ringing = sorted(people.union(self.ringing))
 
     def _to_update(self, directory: Directory, but: Iterable[Phone] = ()) -> list[Phone]:
-        phones: list[Phone] = [(d.person_id, d.device_id) for d in directory.devices if self.latest(d.device_id)]
+        phones: list[Phone] = [
+            (d.person_id, d.device_id) for d in directory.devices if self.latest(d.person_id, d.device_id)
+        ]
         return [p for p in phones if p not in but]
 
     def off_list(self, event: str, people: list[str], at: float) -> list[Push]:
@@ -268,11 +276,10 @@ class Incident:
         for push in self.pushes.values():
             if push.outcome != PENDING or push.until > now:
                 continue
-            latest = self.latest(push.device_id)
+            latest = self.latest(push.person_id, push.device_id)
             if push.kind == UPDATE:
                 newer = any(
-                    p.kind == UPDATE and p.device_id == push.device_id and p.rev > push.rev
-                    for p in self.pushes.values()
+                    p.kind == UPDATE and p.key[3:] == push.key[3:] and p.rev > push.rev for p in self.pushes.values()
                 )
                 counts = not newer and latest is not None and latest.outcome == SENT
             else:
@@ -341,8 +348,8 @@ def seal(payload_key: str, plaintext: bytes, aad: str, nonce: bytes) -> str:
 def payload(
     device: Device, alarm_id: str, rev: int, kind: str, ts: int, content: dict[str, Any], nonce: bytes = b""
 ) -> dict[str, str]:
-    """The `data` of one push: everything a person could read is in `c`. A `text` that is too
-    long is cut and marked; `address` never. `nonce` is for the test vector only."""
+    """The `data` of one push: everything a person could read is in `c`. What is too long is cut and marked,
+    `text` first and `address` last, so that it always fits and rings. `nonce` is for the test vector only."""
     nonce = nonce or os.urandom(12)
     data = {
         "v": "1",
@@ -354,26 +361,28 @@ def payload(
     }
     room = MAX_DATA_BYTES - len(json.dumps({**data, "c": ""}))
 
-    def plain(text: str) -> bytes:
-        return json.dumps({**content, "text": text}, ensure_ascii=False, separators=(",", ":")).encode()
+    said = dict(content)
 
-    def fits(text: str) -> bool:
-        return (len(plain(text)) + 16 + 2) // 3 * 4 <= room
+    def plain() -> bytes:
+        return json.dumps(said, ensure_ascii=False, separators=(",", ":")).encode()
 
-    text = str(content.get("text") or "")
-    if not fits(text):
+    def fits() -> bool:
+        return (len(plain()) + 16 + 2) // 3 * 4 <= room
+
+    for name in ("text", "group", "title", "address"):
+        if fits():
+            break
+        whole = str(said.get(name) or "")
         # The longest start that fits: a character can take 1 to 6 bytes.
-        low, high = 0, len(text)
+        low, high = 0, len(whole)
         while low < high:
             middle = (low + high + 1) // 2
-            if fits(f"{text[:middle]} …"):
-                low = middle
-            else:
-                high = middle - 1
-        text = f"{text[:low].rstrip()} …"
+            said[name] = f"{whole[:middle]} …"
+            low, high = (middle, high) if fits() else (low, middle - 1)
+        said[name] = f"{whole[:low].rstrip()} …" if whole else ""
     return {
         **data,
-        "c": seal(device.payload_key, plain(text), f"{alarm_id}|{rev}|{kind}|{ts}", nonce),
+        "c": seal(device.payload_key, plain(), f"{alarm_id}|{rev}|{kind}|{ts}", nonce),
     }
 
 

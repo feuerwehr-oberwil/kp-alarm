@@ -18,7 +18,8 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationErro
 from ..settings import settings
 
 MAX_BYTES = 5_000_000
-LIMIT_S = 30
+#: for one whole file, however slowly it comes
+LIMIT_S = 30.0
 
 Provider = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{1,31}$")]
 #: segments of letters, digits, «.», «_» and «-», none of them «.» or «..»
@@ -32,8 +33,30 @@ RelativePath = Annotated[
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
+#: What is wrong with a file. The page makes the sentence of it, with the numbers.
+Problem = Literal[
+    "unreadable",  # {status} when the publisher's server gave one
+    "needs_https",  # a token goes over https:// only
+    "too_large",
+    "invalid",
+    "not_as_listed",  # another checksum than in the index
+    "other_version",  # of the format
+    "future",
+    "older",
+    "shrinks",  # {lost, before}
+    "group_gone",
+    "group_empty",
+    "nobody_left",
+]
+
+
 class SourceError(ValueError):
-    """A file could not be read."""
+    """A file could not be read. The text is for the log and for IT."""
+
+    def __init__(self, code: Problem, reason: str, **numbers: int) -> None:
+        super().__init__(reason)
+        self.code = code
+        self.numbers = numbers
 
 
 class IndexFile(BaseModel):
@@ -103,36 +126,37 @@ def resolve(path: str) -> str:
 
 
 async def read(source: str) -> bytes:
-    """The bytes of a file of the folder, or SourceError."""
+    """The bytes of a file of the folder, or SourceError. ⚠️ Without an open transaction: it can take LIMIT_S."""
     if not _is_url(source):
         try:
             if Path(source).stat().st_size > MAX_BYTES:  # noqa: ASYNC240 – one call, of a local file
-                raise SourceError("the file is too large")
+                raise SourceError("too_large", "the file is too large")
             return await asyncio.to_thread(Path(source).read_bytes)
         except OSError as e:
-            raise SourceError(f"file not readable ({type(e).__name__})") from None
+            raise SourceError("unreadable", f"file not readable ({type(e).__name__})") from None
     headers = {}
     if token := settings.station_index_token.get_secret_value():
         if not source.startswith("https://"):
-            raise SourceError("a token goes over https:// only")
+            raise SourceError("needs_https", "a token goes over https:// only")
         headers["Authorization"] = f"Bearer {token}"
     try:
         async with (
+            asyncio.timeout(LIMIT_S),
             httpx.AsyncClient(
                 timeout=LIMIT_S, follow_redirects=True, transport=_Folder(settings.station_index_url)
             ) as client,
             client.stream("GET", source, headers=headers) as response,
         ):
             if response.status_code != 200:
-                raise SourceError(f"HTTP {response.status_code}")
+                raise SourceError("unreadable", f"HTTP {response.status_code}", status=response.status_code)
             raw = bytearray()
             async for chunk in response.aiter_bytes():
                 raw += chunk
                 if len(raw) > MAX_BYTES:
-                    raise SourceError("the file is too large")
+                    raise SourceError("too_large", "the file is too large")
             return bytes(raw)
-    except (httpx.HTTPError, httpx.InvalidURL) as e:
-        raise SourceError(f"not readable ({type(e).__name__})") from None
+    except (httpx.HTTPError, httpx.InvalidURL, TimeoutError) as e:
+        raise SourceError("unreadable", f"not readable ({type(e).__name__})") from None
 
 
 async def read_index() -> Index:
@@ -140,11 +164,11 @@ async def read_index() -> Index:
     try:
         return Index.model_validate_json(raw)
     except ValidationError as e:
-        raise SourceError(f"the index is not valid at {why(e)}") from None
+        raise SourceError("invalid", f"the index is not valid at {why(e)}") from None
 
 
 async def read_entry(entry: IndexFile) -> bytes:
     raw = await read(resolve(entry.path))
     if digest(raw) != entry.sha256:
-        raise SourceError(f"the {entry.kind} file is not the one the index lists")
+        raise SourceError("not_as_listed", f"the {entry.kind} file is not the one the index lists")
     return raw

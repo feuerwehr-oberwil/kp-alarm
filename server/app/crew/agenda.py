@@ -85,6 +85,7 @@ async def attachment(db: AsyncSession, person_id: uuid.UUID, uid: str, name: str
     )
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Anhang nicht gefunden")
+    await db.commit()  # no transaction waits for the download
     try:
         raw = await index.read(index.resolve(found["url_path"]))
         if index.digest(raw) != found["sha256"]:

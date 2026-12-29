@@ -31,7 +31,8 @@ JOB_LEASE_S = 300
 # forgotten the old one, or the new one would not ring.
 INCIDENT_TTL_S = 100 * 60
 
-BY_HAND = "by hand"
+# `Incident.origin` of an alarm by hand, and the code its groups are called with.
+BY_HAND = "by_hand"
 FROM_MEMORY = "ohne Datenbank entschieden, vielleicht doppelt geklingelt"
 TOO_LATE = "zu spät gespeichert, nicht mehr gesendet"
 
@@ -48,6 +49,7 @@ class Copy:
     content: dict[str, Any]
     group_keys: list[str]
     person_ids: list[str]
+    origin: str
     opened_at: float
     dispatched_at: float
 
@@ -178,6 +180,7 @@ class Book:
             content=dict(one.content),
             group_keys=sorted(one.group_keys),
             person_ids=sorted(people),
+            origin=one.origin,
             opened_at=one.opened_at,
             dispatched_at=one.dispatched_at,
         )
@@ -187,6 +190,7 @@ class Book:
         better place is a silent update, and anything else is nothing new. In doubt it rings: a code that
         nobody knows, or whose people have no phone, rings everybody."""
         one = self._opened(event, now)
+        one.origin = one.origin or event["source"]
         if event.get("memory"):
             _note(one, FROM_MEMORY, now)
         content = _with_place(one, event["source"], event["content"])
@@ -253,12 +257,12 @@ class Book:
 
     def _on_dispatch(self, event: Event, directory: Directory, now: float) -> Done:
         """An alarm, a test or a message by hand. A reference that was taken before gets its first result,
-        whatever has changed since – but not for other people. Only the database decides one."""
+        whatever has changed since – but not for other people, and a test is no alarm. Only the database decides one."""
         target = [sorted(set(event[k])) for k in ("group_keys", "named", "device_ids")]
         known = self.open.get(event["alarm_id"])
         first = known if known and known.result else self.earlier.get(event["alarm_id"])
         if first:
-            if first.target != target:
+            if first.target != target or first.kind != event["kind"]:
                 return [Reply(refused="other_target")]
             return [Reply({**first.result, "repeated": True})]
         if refused := self._refuse(event, directory):
@@ -267,7 +271,7 @@ class Book:
         if known:  # withdrawn before
             one.rev, one.pushes = known.rev, known.pushes
         self.open[one.alarm_id] = one
-        one.ordered, one.target = event["id"], target
+        one.origin, one.ordered, one.target = BY_HAND, event["id"], target
         rev = one.rev
         groups = [g for g in directory.groups if g.key in event["group_keys"]]
         pushes = one.call(
