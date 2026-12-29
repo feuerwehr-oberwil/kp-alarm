@@ -167,9 +167,10 @@ class Store:
             row = await session.get(SendAlarm, alarm_id)
             return (from_state(row.data).result or None) if row else None
 
-    async def latest(self, number: str) -> Incident | None:
-        """The last alarm with this number, of any age and mode, with its pushes."""
-        newest = select(SendAlarm).where(SendAlarm.number == number).order_by(SendAlarm.seen_at.desc()).limit(1)
+    async def latest(self, name: str) -> Incident | None:
+        """The alarm with this id, or the last one with this number, of any age and mode, with its pushes."""
+        named = or_(SendAlarm.alarm_id == name, SendAlarm.number == name)
+        newest = select(SendAlarm).where(named).order_by(SendAlarm.seen_at.desc()).limit(1)
         async with self.session() as session:
             row = await session.scalar(newest)
             if row is None:
