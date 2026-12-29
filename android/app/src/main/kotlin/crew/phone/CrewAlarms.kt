@@ -237,19 +237,20 @@ object CrewAlarms {
         .setWhen(alarm.receivedAt).setShowWhen(true).setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
         // one notice each: folded together, their answers are taps away
         .setGroup("crew-${alarm.id}").setContentIntent(open(context, alarm.id))
-    /** None for the general alarm: the phone does not know which one it is. A test asks for nothing but «Gehört». */
-    private fun NotificationCompat.Builder.answers(context: Context, alarm: CrewAlarm) = apply {
+    /** None for the general alarm: the phone does not know which one it is. A test asks for nothing but «Gehört».
+     *  [short]: there is a third button. */
+    private fun NotificationCompat.Builder.answers(context: Context, alarm: CrewAlarm, short: Boolean = false) = apply {
         if (alarm.id.isEmpty()) return@apply
         if (alarm.test) { addAction(0, context.getString(R.string.crew_heard), act(context, CrewStore.COMING, alarm.id)); return@apply }
-        addAction(0, context.getString(R.string.crew_coming), act(context, CrewStore.COMING, alarm.id))
-        addAction(0, context.getString(R.string.crew_not_coming), act(context, CrewStore.NOT_COMING, alarm.id))
+        addAction(0, context.getString(if (short) R.string.crew_coming_short else R.string.crew_coming), act(context, CrewStore.COMING, alarm.id))
+        addAction(0, context.getString(if (short) R.string.crew_not_coming_short else R.string.crew_not_coming), act(context, CrewStore.NOT_COMING, alarm.id))
     }
 
     fun ringNote(context: Context, ring: CrewRinging, again: Boolean = false): Notification {
         channels(context)
         val alarm = shown(context, ring)
         val screen = PendingIntent.getActivity(context, 0, Intent(context, CrewScreen::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION), FIXED)
-        return note(context, if (ring.loud) ringChannel(context) else SCREEN, alarm).answers(context, alarm)
+        return note(context, if (ring.loud) ringChannel(context) else SCREEN, alarm).answers(context, alarm, short = true)
             // «Gehört» ends the ring of a test as well
             .apply { if (!alarm.test) addAction(0, context.getString(R.string.crew_quiet), quietIntent(context, ring)) }
             .setSubText(if (alarm.test) context.getString(R.string.crew_test_text) else null)
