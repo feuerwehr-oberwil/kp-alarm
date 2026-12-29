@@ -17,6 +17,9 @@
     <string name="crew_coming">Ich komme</string>
     <string name="crew_coming_long">Ich komme\n<small>in unter 15 Minuten</small></string>
     <string name="crew_not_coming">Ich komme nicht</string>
+    <!-- beside «Ton aus» in the banner Android cuts the longer ones to the same «Ich kom…» -->
+    <string name="crew_coming_short">Komme</string>
+    <string name="crew_not_coming_short">Komme nicht</string>
     <string name="crew_you_come">Du kommst</string>
     <string name="crew_you_do_not">Du kommst nicht</string>
     <string name="crew_refused">Die Feuerwehr hat deine Antwort nicht angenommen</string>

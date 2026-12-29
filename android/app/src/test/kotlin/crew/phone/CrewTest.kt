@@ -513,9 +513,9 @@ class CrewTest {
         assertTrue(CrewStore.device(context) != before && CrewStore.words(context).isEmpty() && CrewStore.alarms(context).isEmpty())
         receive(push())
         val now = CrewAlarms.ringNote(context, CrewStore.ringing(context)!!)
-        press(old, "Ich komme nicht")
+        press(old, "Komme nicht")
         assertNull("a button of the sign-in before, also with the same alarm on the phone again", alarm()!!.answer)
-        press(now, "Ich komme nicht")
+        press(now, "Komme nicht")
         assertEquals("not_coming", alarm()!!.answer)
         waitFor { CrewStore.words(context).isEmpty() }
         asked.clear()
@@ -542,7 +542,7 @@ class CrewTest {
         assertNull(ringing())
         assertEquals(0, shadowOf(manager).size())
         assertFalse(CrewStore.active(context))
-        press(note, "Ich komme")
+        press(note, "Komme")
         assertTrue(CrewStore.words(context).isEmpty())
         // only a 401 is the end of a sign-in
         CrewSync.signIn(context)
@@ -584,7 +584,7 @@ class CrewTest {
         val ring = CrewStore.ringing(context)!!
         val note = CrewAlarms.ringNote(context, ring)
         assertNotNull(note.fullScreenIntent)
-        assertEquals(listOf("Ich komme", "Ich komme nicht", "Ton aus"), note.actions.map { it.title })
+        assertEquals(listOf("Komme", "Komme nicht", "Ton aus"), note.actions.map { it.title })
         assertTrue(note.actions.none { it.isAuthenticationRequired })
         assertEquals("the service makes the sound", CrewAlarms.SCREEN, note.channelId)
         val loud = CrewAlarms.ringNote(context, ring.copy(loud = true))
