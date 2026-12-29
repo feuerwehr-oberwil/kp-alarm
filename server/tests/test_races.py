@@ -110,19 +110,20 @@ async def _makes_a_calendar(member):
     return await member.post("/api/crew/calendar-token")
 
 
-WRITES = [_registers, _signs_out, _makes_a_calendar]
+#: and the answer when the session is over. A sign-out is content with that.
+WRITES = [(_registers, 401), (_signs_out, 204), (_makes_a_calendar, 401)]
 
 
-@pytest.mark.parametrize("write", WRITES)
+@pytest.mark.parametrize(("write", "status"), WRITES)
 @ENDINGS
-async def test_a_request_that_waited_for_the_end_writes_nothing(anna, db, end, write):
+async def test_a_request_that_waited_for_the_end_writes_nothing(anna, db, end, write, status):
     member = await sign_in(db, anna)
     async with sessions() as db:
         await end(db, anna.id)
         late = asyncio.create_task(write(member))
         await _waits(late)
         await db.commit()
-    assert (await late).status_code == 401
+    assert (await late).status_code == status
     await _nothing_left(anna.id)
 
 

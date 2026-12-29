@@ -79,7 +79,8 @@ A phone that the push service did not take is tried again until the alarm is 10 
 
 A phone gives up something it wants to store only after a 4xx **with** a code. Everything else it tries again, also a
 4xx of a proxy, and these of the server, which have no code: 401 (signed out), 404 for an alarm or a message (its push
-can be faster), 409 «Bitte nochmals versuchen», 429.
+can be faster), 409 «Bitte nochmals versuchen», 429. `DELETE /api/crew/session` answers 204 also for a session that is
+over or was never there, so a phone can repeat it.
 
 Phones, `/api/crew/`:
 

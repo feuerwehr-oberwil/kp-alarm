@@ -38,8 +38,8 @@ MAY = {
     "GET /api/config": EVERYBODY,
     # the phones of the members
     "POST /api/crew/session": EVERYBODY,
+    "DELETE /api/crew/session": EVERYBODY,
     "GET /api/crew/calendar/{token}.ics": EVERYBODY,
-    "DELETE /api/crew/session": CREW,
     "GET /api/crew/me": CREW,
     "PUT /api/crew/devices/{device_id}": CREW,
     "POST /api/crew/devices/{device_id}/test": CREW,

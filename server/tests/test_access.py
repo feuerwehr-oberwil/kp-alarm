@@ -39,6 +39,25 @@ async def test_an_old_and_a_replaced_invitation_are_refused(client, db):
         assert (await client.post("/api/crew/session", json={"invite": secret})).status_code == 401
 
 
+async def test_a_sign_out_can_be_repeated_and_says_nothing(client, db):
+    anna, beat = await person(db, "Muster Anna", "1"), await person(db, "Muster Beat", "2")
+    member, other = await sign_in(db, anna), await sign_in(db, beat)
+    assert (await member.put("/api/crew/devices/phone-0001", json=device())).status_code == 200
+    kept = member.cookies[CREW_COOKIE]
+
+    async def out(cookie: str | None):
+        r = await browser().delete("/api/crew/session", headers={"Cookie": f"{CREW_COOKIE}={cookie}"} if cookie else {})
+        return r.status_code, r.text, r.headers["set-cookie"]
+
+    first = await out(kept)
+    assert first[:2] == (204, "") and (await db.execute(select(Device))).first() is None
+    assert [await out(c) for c in (kept, "x" * 43, None)] == [first] * 3
+    # every other route still says it word for word, and nobody else is signed out
+    over = await browser().get("/api/crew/me", headers={"Cookie": f"{CREW_COOKIE}={kept}"})
+    assert (over.status_code, over.json()) == (401, {"detail": "Nicht angemeldet"})
+    assert (await other.get("/api/crew/me")).status_code == 200
+
+
 async def test_who_leaves_the_roster_is_out_at_once_and_stays_out(client, db):
     who = await person(db, "Muster Anna", "1")
     member = await sign_in(db, who)

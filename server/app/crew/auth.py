@@ -235,6 +235,16 @@ async def end_session(db: AsyncSession, session_id: uuid.UUID) -> None:
     await execute_dml(db, delete(PhoneSession).where(PhoneSession.id == session_id))
 
 
+async def sign_out(db: AsyncSession, cookie: str | None) -> None:
+    """End the session of this cookie, if there is one. ⚠️ The caller hears no difference: a phone repeats its
+    sign-out until the server takes it, also one that worked and whose answer got lost."""
+    if not cookie:
+        return
+    this = PhoneSession.token_hash == hash_secret(cookie)
+    await people.lock(db, (await db.execute(select(PhoneSession.person_id).where(this))).scalars().all())
+    await execute_dml(db, delete(PhoneSession).where(this))
+
+
 async def touch(db: AsyncSession, member: Member, response: Response, cookie: str | None) -> None:
     """Start the session's lifetime again, at most once a day."""
     now = datetime.now(UTC)

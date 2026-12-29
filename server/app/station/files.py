@@ -159,9 +159,17 @@ def _lost_group(old: dict[str, Any], new: dict[str, Any], old_who: Who, new_who:
 
 
 def _coming_events(doc: dict[str, Any], who: Who, now: datetime) -> set[str]:
-    """Who is expected at what is still to come. Single ones may go; many at once mean a short file."""
-    coming = (e for e in doc["events"] if datetime.fromisoformat(e["end"]) > now)
+    """Who is expected at what is still to come and not cancelled. Single ones may go; many at once mean a broken
+    file."""
+    coming = (e for e in doc["events"] if not e["cancelled"] and datetime.fromisoformat(e["end"]) > now)
     return {f"{e['uid']}\n{who.get(p, p)}" for e in coming for p in e["people"]}
+
+
+def _one_cancelled(lost: set[str], doc: dict[str, Any]) -> bool:
+    """One Termin that the file cancels, and nothing else. Its people hear it at once, also when it is a large part
+    of a short agenda."""
+    uids = {entry.partition("\n")[0] for entry in lost}
+    return len(uids) == 1 and uids <= {e["uid"] for e in doc["events"] if e["cancelled"]}
 
 
 def last_day(start: datetime, end: datetime) -> date:
@@ -205,6 +213,8 @@ class Kind:
     ids: Callable[[dict[str, Any]], set[str]]
     #: raises for a further reason to hold a file back: the old and the new file, and who is who in each
     hold: Callable[[dict[str, Any], dict[str, Any], Who, Who], None] = lambda *_: None
+    #: whether these lost ``items`` may go whatever their share is, by the new file
+    may_go: Callable[[set[str], dict[str, Any]], bool] = lambda *_: False
     #: What the stored file keeps of the one before: the old and the new file, each with its ``people``.
     carry: Callable[[dict[str, Any], dict[str, str], dict[str, Any], dict[str, str], datetime], None] = lambda *_: None
 
@@ -225,6 +235,7 @@ KINDS: dict[str, Kind] = {
         "agenda-snapshot/1",
         _coming_events,
         lambda doc: {p for e in doc["events"] for p in e["people"]},
+        may_go=_one_cancelled,
         carry=_keep_removed,
     ),
 }
@@ -332,8 +343,9 @@ async def check(db: AsyncSession, kind: str, old: Snapshot | None, new: _File, w
     old_who = await on_roster(db, old.people)
     KINDS[kind].hold(old.doc, doc, old_who, who)
     before = KINDS[kind].items(old.doc, old_who, now)
-    lost = len(before - KINDS[kind].items(doc, who, now))
-    if lost and (lost == len(before) or lost > allowed(len(before))):
+    gone = before - KINDS[kind].items(doc, who, now)
+    lost = len(gone)
+    if lost and (lost == len(before) or lost > allowed(len(before))) and not KINDS[kind].may_go(gone, doc):
         raise RefusedError(
             "shrinks",
             f"held: {kind} file would remove {lost} of {len(before)} entries",
