@@ -1481,7 +1481,7 @@
           "intake"
         ],
         "summary": "Compare",
-        "description": "Whom another system addressed for the same alarm, against what was decided here at the time. Ids only,\nno names. 404 = this alarm never came here.",
+        "description": "Whom another system addressed for the same alarm, against what was decided here at the time. Ids only,\nno names. The last one stays with the alarm, for the admin page. 404 = this alarm never came here.",
         "operationId": "compare_api_intake_alarms__number__compare_post",
         "parameters": [
           {
@@ -2551,7 +2551,7 @@
           "admin"
         ],
         "summary": "Alarm Answers",
-        "description": "Per person: the answer, and whether a phone of theirs confirmed the alarm and rang.",
+        "description": "Per person: the answer, and whether a phone of theirs confirmed the alarm and rang. Also whom other alarm\nsystems addressed, and why they did not ring here.",
         "operationId": "alarm_answers_api_admin_alarms__alarm_id__answers_get",
         "parameters": [
           {
@@ -2587,7 +2587,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AnswersOut"
+                  "$ref": "#/components/schemas/AlarmAnswersOut"
                 }
               }
             }
@@ -2893,6 +2893,57 @@
           "mode"
         ],
         "title": "AdminOut"
+      },
+      "AlarmAnswersOut": {
+        "properties": {
+          "alarm_id": {
+            "type": "string",
+            "title": "Alarm Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "alarm",
+              "test"
+            ],
+            "title": "Kind"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "live",
+              "shadow"
+            ],
+            "title": "Mode"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/AlarmCounts"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/AnsweredPerson"
+            },
+            "type": "array",
+            "title": "People"
+          },
+          "comparisons": {
+            "items": {
+              "$ref": "#/components/schemas/ComparisonOut"
+            },
+            "type": "array",
+            "title": "Comparisons"
+          }
+        },
+        "type": "object",
+        "required": [
+          "alarm_id",
+          "kind",
+          "mode",
+          "counts",
+          "people",
+          "comparisons"
+        ],
+        "title": "AlarmAnswersOut"
       },
       "AlarmCounts": {
         "properties": {
@@ -3245,50 +3296,6 @@
         ],
         "title": "AnsweredPerson"
       },
-      "AnswersOut": {
-        "properties": {
-          "alarm_id": {
-            "type": "string",
-            "title": "Alarm Id"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "alarm",
-              "test"
-            ],
-            "title": "Kind"
-          },
-          "mode": {
-            "type": "string",
-            "enum": [
-              "live",
-              "shadow"
-            ],
-            "title": "Mode"
-          },
-          "counts": {
-            "$ref": "#/components/schemas/AlarmCounts"
-          },
-          "people": {
-            "items": {
-              "$ref": "#/components/schemas/AnsweredPerson"
-            },
-            "type": "array",
-            "title": "People"
-          }
-        },
-        "type": "object",
-        "required": [
-          "alarm_id",
-          "kind",
-          "mode",
-          "counts",
-          "people"
-        ],
-        "title": "AnswersOut",
-        "description": "Who answered what. An answer is never presence."
-      },
       "AreaMultiPolygon": {
         "properties": {
           "type": {
@@ -3586,6 +3593,41 @@
           "extra"
         ],
         "title": "CompareOut"
+      },
+      "ComparisonOut": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/NamedReason"
+            },
+            "type": "array",
+            "title": "People"
+          },
+          "extra": {
+            "items": {
+              "$ref": "#/components/schemas/NamedPerson"
+            },
+            "type": "array",
+            "title": "Extra"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "at",
+          "people",
+          "extra"
+        ],
+        "title": "ComparisonOut"
       },
       "ConfigOut": {
         "properties": {
@@ -4998,6 +5040,76 @@
           "unknown"
         ],
         "title": "MessageSentOut"
+      },
+      "NamedPerson": {
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Person Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "person_id",
+          "name"
+        ],
+        "title": "NamedPerson"
+      },
+      "NamedReason": {
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "title": "External Id"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "rings",
+              "not_on_list",
+              "no_phone",
+              "phone_does_not_ring",
+              "switched_off",
+              "other_group"
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "external_id",
+          "person_id",
+          "name",
+          "reason"
+        ],
+        "title": "NamedReason"
       },
       "OverviewOut": {
         "properties": {

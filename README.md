@@ -24,6 +24,8 @@ just dev     # database, server on :8100, web on :5180
 just ci      # every check
 ```
 
+[server/README.md](server/README.md) has the settings and the doors.
+
 The shown name, the app id and the repository name stand in `brand.json` and nowhere else.
 
 Licence: AGPL-3.0-or-later.
