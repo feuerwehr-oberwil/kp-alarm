@@ -14,10 +14,11 @@ import { confirmDialog } from '../lib/ui'
 import { useResumingPoll } from '../lib/useResumingPoll'
 import type { Wire } from '../lib/wire'
 import { adminApi } from './api'
-import { outcomeKey, reach, ringsAnew, sendOrder, type Mode, type Order } from './ring'
+import { outcomeKey, reach, ringsAnew, sendOrder, type Mode, type Order, type OrderText } from './ring'
 import { Comparison } from './Comparison'
 import { useAdmin } from './state'
 import { adminText } from './text'
+import { BY_HAND, originName } from './way'
 import s from './Admin.module.css'
 
 const HITS = 5
@@ -31,9 +32,10 @@ const leftOut = (without: number, off: number) => {
 /** What to say before the order, so that nobody trusts a trial. */
 const silence = (mode: Mode) => (mode === 'live' ? '' : mode === 'off' ? adminText().ring.senderOff : adminText().ring.notLive)
 
-export type Shown = Pick<Wire<'StationAlarm'>, 'id' | 'title'> & { mode?: Mode; order?: Order }
+/** `order`: how it went, for one that was just sent; the others have a `mode`. */
+export type Shown = Pick<Wire<'StationAlarm'>, 'id' | 'title' | 'kind'> & Partial<Pick<Wire<'StationAlarm'>, 'mode' | 'origin' | 'number'>> & { order?: Order }
 
-/** `test`: with the words of a test, for the groups that the station keeps for tests. */
+/** `test`: rings the same, but the phones show a test. It starts with the groups that the station keeps for tests. */
 export function RingSheet({ test, onShow, onClose }: { test: boolean; onShow: (alarm: Shown) => void; onClose: () => void }) {
   const { data: { me, people: all, groups } } = useAdmin()
   const C = adminText().ring
@@ -54,12 +56,12 @@ export function RingSheet({ test, onShow, onClose }: { test: boolean; onShow: (a
   const mode = present ?? me.mode
 
   const ring = async () => {
-    const text = { title: title.trim(), address: address.trim(), text: note.trim(), group_keys: [...to], person_ids: [...people] }
+    const text: OrderText = { kind: test ? 'test' : 'alarm', title: title.trim(), address: address.trim(), text: note.trim(), group_keys: [...to], person_ids: [...people] }
     let now = mode, changed = false
     for (;;) {
       const anew = ringsAnew(text)
       if (!await confirmDialog({
-        title: fillTemplate(C.ask, { phones: phoneCount(phones) }), message: [`${[text.title, text.address].filter(Boolean).join(', ')}.`, changed && C.modeChanged, anew && C.anew, silence(now) || C.askText].filter(Boolean).join(' '), danger: true, confirmLabel: C.confirm,
+        title: fillTemplate(C.ask, { phones: phoneCount(phones) }), message: [`${[text.title, text.address].filter(Boolean).join(', ')}.`, changed && C.modeChanged, anew && C.anew, silence(now) || (test ? C.askTest : C.askText)].filter(Boolean).join(' '), danger: true, confirmLabel: C.confirm,
       })) return
       // the ten minutes ended while the question stood
       if (ringsAnew(text) !== anew) continue
@@ -67,13 +69,13 @@ export function RingSheet({ test, onShow, onClose }: { test: boolean; onShow: (a
       setError('')
       try {
         const { alarm_id, ...order } = await sendOrder(text, now)
-        return onShow({ id: alarm_id, title: text.title, order })
+        return onShow({ id: alarm_id, title: text.title, kind: test ? 'test' : 'alarm', order })
       } catch (e) {
         setBusy(false)
         if (!(e instanceof ApiError)) throw e
         // the server runs in another mode than the page said, and sent nothing
         const other = e.code === 'crew_sender_mode' ? (await adminApi.me().catch(() => null))?.mode : undefined
-        if (!other) return setError(e.status === 503 && now === 'off' ? C.senderOff : e.status === 0 || e.status >= 500 ? C.lost : `${C.refused} ${e.detail}`)
+        if (!other) return setError(e.code === 'unknown' ? C.unknown : e.status === 503 && now === 'off' ? C.senderOff : e.status === 0 || e.status >= 500 ? C.lost : `${C.refused} ${e.detail}`)
         setPresent(other)
         now = other
         changed = true
@@ -131,15 +133,22 @@ export function WhoComes({ alarm, onAnother, onClose }: { alarm: Shown; onAnothe
   const key = sent && outcomeKey(sent)
   const missed = sent ? leftOut(sent.without_phone, sent.not_on_list ?? 0) : ''
   const rank = ({ answer }: Answered) => ['coming', 'not_coming', null].indexOf(answer)
-  const word = (p: Answered) => (p.answer === 'coming' ? <span className={s.good}>{C.coming}</span> : p.answer ? C.notComing : p.rang ? C.heard : p.received ? C.arrived : C.unheard)
+  const test = alarm.kind === 'test'
+  // whatever a phone answered to a test: somebody heard it
+  const word = (p: Answered) => (test && p.answer ? <span className={s.good}>{C.confirmed}</span> : p.answer === 'coming' ? <span className={s.good}>{C.coming}</span> : p.answer ? C.notComing : p.rang ? C.heard : p.received ? C.arrived : C.unheard)
   const people = [...answers?.people ?? []].sort((a, b) => rank(a) - rank(b))
+  const count = (is: (p: Answered) => unknown) => people.filter(is).length
+  const summary = answers && (test
+    ? fillTemplate(C.testCounts, { heard: count((p) => p.answer), rang: count((p) => p.rang), received: count((p) => p.received), all: people.length })
+    : fillTemplate(C.counts, { coming: answers.counts.coming, no: answers.counts.not_coming, open: answers.counts.open }))
   return (
     <Sheet open fit onClose={onClose} title={alarm.title} footer={<Button size="lg" block onClick={onAnother}>{C.another}</Button>}>
       <div className={s.stack}>
         {sent && key && <p role="status" className={key === 'all' ? s.note : 'form-warn'} data-outcome={key}>{fillTemplate(C[key], { phones: phoneCount(sent.phones), left: missed })}{key === 'again' && missed && ` ${missed}.`}</p>}
+        {alarm.origin && <p className={s.summary}>{[originName(alarm.origin), alarm.origin !== BY_HAND && fillTemplate(adminText().alarms.number, { n: alarm.number ?? '' })].filter(Boolean).join(' · ')}</p>}
         {!sent && alarm.mode === 'shadow' && <p className={s.note}>{C.shadowText}</p>}
-        {answers && <p className={s.summary}>{fillTemplate(C.counts, { coming: answers.counts.coming, no: answers.counts.not_coming, open: answers.counts.open })}</p>}
-        {people.length > 0 ? <ListGroup label={C.who}>{people.map((p) => <ListRow key={p.person_id} title={p.name} end={word(p)} />)}</ListGroup> : <p className={s.summary}>{C.waiting}</p>}
+        {summary && <p className={s.summary}>{summary}</p>}
+        {people.length > 0 ? <ListGroup label={test ? C.whoTest : C.who}>{people.map((p) => <ListRow key={p.person_id} title={p.name} end={word(p)} />)}</ListGroup> : <p className={s.summary}>{C.waiting}</p>}
         {answers?.comparisons.map((c) => <Comparison key={c.provider} of={c} />)}
       </div>
     </Sheet>

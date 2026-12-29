@@ -34,6 +34,18 @@ export function ago(at: string | null, now: number): string {
   return isToday(at, now) ? fillTemplate(C.today, { time: formatTime(new Date(at)) }) : formatDate(new Date(at), { day: '2-digit', month: '2-digit' })
 }
 export const sourceName = (name: string) => name.charAt(0).toUpperCase() + name.slice(1)
+/** `origin` of an alarm that nobody's system sent */
+export const BY_HAND = 'by_hand'
+export const originName = (origin: string) => (origin === BY_HAND ? adminText().alarms.byHand : sourceName(origin))
+
+/** Why a file, or the index of all, was not taken; undefined = nothing is wrong. */
+export function problemText({ code, numbers, group, reason }: Wire<'ReadProblem'>): string | undefined {
+  const C = adminText().connections.problem
+  if (!code) return reason ?? undefined
+  // a server that is newer than this page
+  const sentence: string | undefined = C[code === 'unreadable' && numbers?.status ? 'unreadableStatus' : code]
+  return sentence ? fillTemplate(sentence, { ...numbers, group: group ?? '', reason: reason ?? '' }) : reason ?? code
+}
 
 /** An alarm would be heard, on an iPhone perhaps only with the sound on. */
 export const isReached = (m: Member, now: number) => ['ready', 'withSound'].includes(phoneWord(m, now))
@@ -57,13 +69,13 @@ function people({ people: all, overview: { people: door } }: AdminData, now: num
   }
 }
 
-function intake({ overview: { sources, last_alarm: last } }: AdminData, now: number): Step {
+function intake({ byHandAt, overview: { sources, last_alarm: last } }: AdminData, now: number): Step {
   const T = adminText().overview, C = T.intake
   const today = last && isToday(last.dispatched_at, now)
   return {
     id: 'intake', weak: !sources.length, state: sources.length ? T.ready : C.none,
     big: !last ? '–' : today ? formatTime(new Date(last.dispatched_at)) : ago(last.dispatched_at, now), unit: !last ? C.unitNone : today ? C.unitToday : C.unit,
-    lines: sources.map((s) => [sourceName(s.name), ago(s.last_at, now)]),
+    lines: [...sources.map((s): [string, string] => [sourceName(s.name), ago(s.last_at, now)]), [originName(BY_HAND), ago(byHandAt, now)]],
     action: T.people.look,
   }
 }

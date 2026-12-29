@@ -9,7 +9,7 @@ import type { Wire } from '../lib/wire'
 import { adminApi } from './api'
 import { useAdmin } from './state'
 import { adminText } from './text'
-import { ago, FILES, sourceName, type FileKind } from './way'
+import { ago, FILES, problemText, sourceName, type FileKind } from './way'
 import s from './Admin.module.css'
 
 const FILE_TONE = { applied: 'ok', unchanged: 'ok', held: 'warn', refused: 'err', not_listed: 'faint' } as const
@@ -46,10 +46,10 @@ function Files({ door, now }: { door: Wire<'PeopleDoor'>; now: number }) {
   const files = FILES.flatMap((kind) => (door.files[kind] ? [{ kind, ...door.files[kind], match: door.roster[kind] }] : []))
   return (
     <ListGroup label={P.files} end={<Button disabled={busy} onClick={() => void read({})}>{P.readNow}</Button>}>
-      <ListRow title={fillTemplate(P.filesRead, { when: ago(door.last_success, now) })} sub={door.last_error ?? undefined} />
-      {files.map(({ kind, state, reason, count, unclear, match, sha256 }) => (
+      <ListRow title={fillTemplate(P.filesRead, { when: ago(door.last_success, now) })} sub={problemText(door.index)} />
+      {files.map(({ kind, state, count, unclear, match, sha256, ...problem }) => (
         <ListRow key={kind} data-file={kind} title={P.fileKind[kind]} end={<span className={cx(s.lamp, s[FILE_TONE[state]])}>{P.fileState[state]}</span>}
-          sub={[reason, count !== null && count !== undefined && fillTemplate(C.entries, { n: count }), !!unclear && fillTemplate(C.unclear, { n: unclear }), match?.changed > 0 && fillTemplate(P.rosterChanged, { n: match.changed }), match?.unknown > 0 && fillTemplate(C.unknown, { n: match.unknown })].filter(Boolean).join(' · ')}>
+          sub={[problemText(problem), !problem.code && count !== null && count !== undefined && fillTemplate(C.entries, { n: count }), !!unclear && fillTemplate(C.unclear, { n: unclear }), match?.changed > 0 && fillTemplate(P.rosterChanged, { n: match.changed }), match?.unknown > 0 && fillTemplate(C.unknown, { n: match.unknown })].filter(Boolean).join(' · ')}>
           {state === 'held' && sha256 && <span className={s.acts}><Button disabled={busy} onClick={() => void release(kind, sha256)}>{P.force}</Button></span>}
         </ListRow>
       ))}
