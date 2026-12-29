@@ -1,0 +1,81 @@
+db := "postgresql+asyncpg://alarm@localhost:5436"
+
+# for recipes that load the app without running it
+export SECRET_KEY := env("SECRET_KEY", "only-for-development-only-for-development")
+export DATABASE_URL := env("DATABASE_URL", db + "/alarm")
+
+# List the recipes
+default:
+    @just --list
+
+# Install the packages of the server and the web part
+setup:
+    cd server && uv sync -q
+    @if [ -f web/package.json ]; then cd web && pnpm install --prefer-offline; fi
+
+_db:
+    @docker compose -f compose.dev.yml up -d --wait --no-recreate db 2>/dev/null || docker compose -f compose.dev.yml up -d --wait db
+
+# Database, server on :8100 and web on :5180
+dev: _db setup
+    #!/usr/bin/env bash
+    set -euo pipefail
+    trap 'kill 0' EXIT
+    export DATABASE_URL={{db}}/alarm
+    export PUBLIC_URL=${PUBLIC_URL:-http://localhost:5180}
+    (cd server && uv run alembic upgrade head && uv run uvicorn app.main:app --reload --port 8100) &
+    if [ -f web/package.json ]; then (cd web && pnpm dev --port 5180 --strictPort) & fi
+    wait -n
+
+# Every check, in parallel
+[parallel]
+ci: server-lint server-types server-schema server-test web-ci
+
+server-lint:
+    cd server && uv run ruff format --check . && uv run ruff check .
+
+server-types:
+    cd server && uv run mypy app
+
+# The migrations build what the models say, and openapi.json is up to date
+server-schema: _db
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd server
+    name=alarm_schema_$$
+    export DATABASE_URL={{db}}/$name
+    sql() { docker compose -f ../compose.dev.yml exec -T db psql -qU alarm -d postgres -c "$1"; }
+    sql "create database $name"
+    trap 'sql "drop database if exists $name with (force)"' EXIT
+    uv run alembic upgrade head
+    uv run alembic check
+    uv run python -m app.openapi --check openapi.json
+
+# Tests on Postgres. Extra words go to pytest: `just server-test -k intake`
+server-test *args: _db
+    cd server && TEST_DATABASE_URL={{db}} uv run pytest -q -n 6 {{args}}
+
+# The web part's own `ci` script, once it exists
+web-ci:
+    @if [ -f web/package.json ]; then cd web && pnpm run ci; else echo "web: nothing yet"; fi
+
+# Write server/openapi.json (the web part makes its types from it)
+openapi:
+    cd server && uv run python -m app.openapi openapi.json
+
+# A new migration from the models
+migration what: _db
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd server
+    name=alarm_migration_$$
+    export DATABASE_URL={{db}}/$name
+    sql() { docker compose -f ../compose.dev.yml exec -T db psql -qU alarm -d postgres -c "$1"; }
+    sql "create database $name"
+    trap 'sql "drop database if exists $name with (force)"' EXIT
+    uv run alembic upgrade head
+    uv run alembic revision --autogenerate -m "{{what}}"
+
+# The image as it is deployed
+image:
+    docker build -t kp-alarm .
