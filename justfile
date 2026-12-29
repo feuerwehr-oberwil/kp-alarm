@@ -29,7 +29,7 @@ dev: _db setup
 
 # Every check, in parallel
 [parallel]
-ci: server-lint server-types server-schema server-test web-ci
+ci: server-lint server-types server-schema server-test web-ci ios-ci
 
 server-lint:
     cd server && uv run ruff format --check . && uv run ruff check .
@@ -58,6 +58,10 @@ server-test *args: _db
 # The web part's own `ci` script, once it exists
 web-ci:
     @if [ -f web/package.json ]; then cd web && pnpm run ci; else echo "web: nothing yet"; fi
+
+# What of the iPhone app needs no Mac (ios/README.md)
+ios-ci:
+    node ios/scripts/ci.mjs
 
 # Write server/openapi.json (the web part makes its types from it)
 openapi:

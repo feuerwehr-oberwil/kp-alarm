@@ -1,0 +1,11 @@
+// The name and the ids come from /brand.json (scripts/prepare.mjs writes them).
+#include "../Generated/brand.xcconfig"
+
+MARKETING_VERSION = 0.1.0
+CURRENT_PROJECT_VERSION = 1
+
+// «-critical» once Apple allows critical alerts for the app ID. Until then an alarm sounds with the ring switch on only.
+CRITICAL_ALERTS =
+
+// DEVELOPMENT_TEAM of this machine, not committed.
+#include? "local.xcconfig"
