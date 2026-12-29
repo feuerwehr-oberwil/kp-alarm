@@ -61,7 +61,7 @@ async def test_a_link_by_mail_works_once_for_an_admin(client, mails, db):
     # the answer tells nobody who is an admin
     assert answers == [(202, "null")] * 3
     (sent,) = mails
-    assert sent["external_ref"].startswith("admin:") and sent["to"] == "anna@example.org"
+    assert sent["purpose"] == "admin" and sent["external_ref"].startswith("admin:") and sent["to"] == "anna@example.org"
     where, _, secret = sent["link"].partition("#")
     assert where == f"{URL}/admin" and sent["expires_at"] < datetime.now(UTC) + timedelta(minutes=16)
     assert secret not in (await db.scalars(select(AdminLink.token_hash))).one()

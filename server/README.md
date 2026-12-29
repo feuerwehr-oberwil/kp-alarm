@@ -53,7 +53,7 @@ All from the environment. A wrong value stops the start. Lists and objects are J
 | `PUSH_MODE` | `off`, `shadow` (decides and records, rings nobody) or `live` | `off` |
 | `FCM_SERVICE_ACCOUNT` | the JSON of a Google service account | needed for `live` |
 | `NOTICE_URL` | gets the notices for IT | the log only |
-| `MAIL_URL`, `MAIL_KEY` | gets `{external_ref, to, name, link, expires_at}` per mail | links are shown only |
+| `MAIL_URL`, `MAIL_KEY` | gets `{purpose, external_ref, to, name, link, expires_at}` per mail; `purpose` is `invitation` or `admin` | links are shown only |
 | `STATION_NAME`, `LOCALE`, `LOGO_URL`, `ACCENT`, `CENTER` | what `GET /api/config` says about the station | neutral |
 | `EINSATZ_URL` | where officers open the incident | no button |
 | `HOME_AREA` | GeoJSON (Multi)Polygon for the automatic status | none |

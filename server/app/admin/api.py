@@ -64,7 +64,7 @@ async def ask_for_link(body: LinkIn, request: Request, db: Db) -> None:
     except HTTPException:
         return
     link, url = await auth.new_link(db, person)
-    letter = mail.Mail(f"admin:{link.id}", body.email.strip(), person.display_name, url, link.expires_at)
+    letter = mail.Mail("admin", f"admin:{link.id}", body.email.strip(), person.display_name, url, link.expires_at)
     # Not awaited: the time of the answer would tell it.
     after_commit(db, lambda: mail.send_later(letter))
 
@@ -203,7 +203,9 @@ async def invite(body: InviteIn, _admin: CurrentAdmin, db: Db) -> list[InviteOut
         url = f"{settings.public_url}/crew#{link.secret}" if link.secret else None
         # Again with the same reference for the same link: the mail service sends it once.
         if url and link.expires_at and (address := addresses.get(person.id)):
-            mails[person.id] = mail.Mail(f"invite:{link.id}", address, person.display_name, url, link.expires_at)
+            mails[person.id] = mail.Mail(
+                "invitation", f"invite:{link.id}", address, person.display_name, url, link.expires_at
+            )
         out.append(
             InviteOut(
                 person_id=person.id,

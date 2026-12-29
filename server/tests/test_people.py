@@ -527,6 +527,7 @@ async def test_each_invitation_goes_to_the_mail_service(station, db, mail_servic
     assert {r.headers["authorization"] for r in mail_service.got} == {f"Bearer {MAIL_KEY}"}
     (anna,) = [b for b in bodies if b["to"] == "p1@example.org"]
     assert anna == {
+        "purpose": "invitation",
         "external_ref": anna["external_ref"],
         "to": "p1@example.org",
         "name": "Muster Anna",
