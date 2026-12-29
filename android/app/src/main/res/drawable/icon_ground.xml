@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The ground. Made by android/scripts/icons.mjs out of web/icons/icon.svg. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient android:centerX="0.5" android:centerY="0.36" android:endColor="#141a24" android:gradientRadius="80%p" android:startColor="#26344a" android:type="radial" />
+</shape>

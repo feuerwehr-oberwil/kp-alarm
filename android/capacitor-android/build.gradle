@@ -1,0 +1,11 @@
+// Capacitor for Android under the name its plugins ask for, in the version of the web part.
+apply plugin: 'com.android.library'
+
+android {
+    namespace = 'crew.capacitor'
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig { minSdkVersion rootProject.ext.minSdkVersion }
+}
+
+def web = new groovy.json.JsonSlurper().parse(rootProject.file('../web/package.json'))
+dependencies { api "com.capacitorjs:core:${web.dependencies['@capacitor/core']}" }

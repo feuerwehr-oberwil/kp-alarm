@@ -14,6 +14,8 @@ collect who is coming.
 It does not find out about incidents by itself: a program of the station tells it, over HTTP. People and groups
 come from files the station publishes.
 
+`sounds/` holds the alarm sounds of both apps and the script that makes them. Each app has its own README.
+
 ## Development
 
 Needs [uv](https://docs.astral.sh/uv/), [just](https://just.systems/) and Docker (for Postgres).

@@ -1,0 +1,9 @@
+include ':app'
+
+// Capacitor's own part comes as a library; the plugins out of web/node_modules, so that both halves of a plugin
+// have one version. `cap sync` is not used: app/build.gradle copies the pages.
+include ':capacitor-android'
+for (name in ['app', 'filesystem', 'share']) {
+    include ":capacitor-$name"
+    project(":capacitor-$name").projectDir = new File(rootDir, "../web/node_modules/@capacitor/$name/android")
+}

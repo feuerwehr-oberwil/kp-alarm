@@ -1,0 +1,92 @@
+apply plugin: 'com.android.application'
+apply plugin: 'kotlin-android'
+
+kotlin { jvmToolchain(21) }
+
+def brand = new groovy.json.JsonSlurper().parse(rootProject.file('../brand.json'))
+
+// The upload key lives outside the repository (README.md). Without its file the release build comes out unsigned.
+def uploadKey = new Properties()
+def uploadKeyFile = file(System.getenv('ANDROID_UPLOAD_KEY') ?: "${System.getProperty('user.home')}/.config/${brand.repo}-android/keystore.properties")
+if (uploadKeyFile.exists()) uploadKeyFile.withInputStream { uploadKey.load(it) }
+
+android {
+    // Only the source: what a phone or a store sees is the id in brand.json.
+    namespace = 'crew.phone'
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        applicationId brand.appId
+        resValue 'string', 'app_name', brand.name
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        // Google Play takes every versionCode once: raise it with each upload.
+        versionCode 1
+        versionName '1.0.0'
+        // the server's word for this kind of app (GET /api/config)
+        buildConfigField 'String', 'SERVER', "\"${brand.repo}\""
+    }
+    buildFeatures { buildConfig = true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+    signingConfigs {
+        if (!uploadKey.isEmpty()) upload {
+            storeFile file(uploadKey.storeFile)
+            storePassword uploadKey.storePassword
+            keyAlias uploadKey.keyAlias
+            keyPassword uploadKey.keyPassword
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig signingConfigs.findByName('upload')
+            // R8, code only. ⚠️ Not shrinkResources: the alarm sounds are named only as text, and it drops them.
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    sourceSets.main {
+        res.srcDir layout.buildDirectory.dir('sounds')
+        assets.srcDir layout.buildDirectory.dir('web')
+    }
+    testOptions {
+        unitTests.includeAndroidResources = true
+        unitTests.all { maxParallelForks = 2 }
+    }
+    lint { checkDependencies = false }
+}
+
+// The sounds, the same files as in the iPhone app.
+def sounds = tasks.register('sounds', Sync) {
+    from('../../sounds') { include '*.wav' }
+    into layout.buildDirectory.dir('sounds/raw')
+    rename { "crew_$it" }
+}
+// The pages: `pnpm build:android` in web/ comes first. Without them the tests run and the app stays empty; the
+// release check refuses such an app.
+def web = tasks.register('web', Sync) {
+    from '../../web/dist-android'
+    into layout.buildDirectory.dir('web/public')
+}
+preBuild.dependsOn sounds, web
+
+dependencies {
+    implementation project(':capacitor-android')
+    implementation project(':capacitor-app')
+    implementation project(':capacitor-filesystem')
+    implementation project(':capacitor-share')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation 'androidx.core:core-splashscreen:1.2.0'
+    implementation "androidx.webkit:webkit:$androidxWebkitVersion"
+    implementation "com.google.firebase:firebase-messaging:$firebaseMessagingVersion"
+    // the alarm before the first unlock after a restart (CrewPush.kt)
+    implementation "com.google.firebase:firebase-messaging-directboot:$firebaseMessagingVersion"
+    // the circles around the member's areas (CrewAreas.kt)
+    implementation 'com.google.android.gms:play-services-location:21.4.0'
+    testImplementation "junit:junit:$junitVersion"
+    testImplementation 'org.robolectric:robolectric:4.18.1'
+}
+
+// Without this file the app builds and runs, and no push reaches it.
+if (file('google-services.json').exists()) apply plugin: 'com.google.gms.google-services'
