@@ -41,6 +41,11 @@ class Fcm:
         self._expires = 0.0
         self._fetching: asyncio.Task[None] | None = None
 
+    @property
+    def signed_in(self) -> bool:
+        """Google took this account at least once."""
+        return bool(self._token)
+
     def _assertion(self) -> str:
         """The signed JWT. Reading the key takes some milliseconds: call it in a thread."""
 
