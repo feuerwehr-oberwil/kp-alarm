@@ -1,0 +1,81 @@
+"""The pure rules (sending/rules.py): encryption, what Google gets, and revisions."""
+
+import base64
+import json
+
+import pytest
+
+from app.sending import rules
+from tests.google import decrypt
+from tests.support import FIXTURES, PAYLOAD_KEY
+
+#: The apps test against the same one.
+VECTOR = json.loads((FIXTURES / "push_vector.json").read_text())
+CONTENT = {"title": "Brand", "address": "Musterdorf, Beispielweg 1", "text": "", "lat": None, "lng": None}
+
+
+def phone(platform: str = "android", key: str = PAYLOAD_KEY) -> rules.Device:
+    return rules.Device("phone-anna", "anna", platform, "token-anna", key)
+
+
+def test_the_payload_is_the_shared_vector():
+    want = VECTOR["payload"]
+    data = rules.payload(
+        phone(key=VECTOR["payload_key"]),
+        want["id"],
+        int(want["rev"]),
+        want["k"],
+        int(want["ts"]),
+        json.loads(VECTOR["plaintext"]),
+        nonce=base64.b64decode(want["n"]),
+    )
+    assert data == want
+
+
+def test_two_pushes_never_share_a_nonce():
+    assert len({rules.payload(phone(), "a", 1, "alarm", 1, CONTENT)["n"] for _ in range(50)}) == 50
+
+
+@pytest.mark.parametrize("key", ["", "not base64!", base64.b64encode(b"short").decode()])
+def test_an_unusable_key_is_an_error_not_a_readable_push(key):
+    with pytest.raises(ValueError):
+        rules.payload(phone(key=key), "a", 1, "alarm", 1, CONTENT)
+
+
+@pytest.mark.parametrize("char", ["x", "ü", "x\n", "🔥", '"'])
+@pytest.mark.parametrize("platform", ["android", "ios"])
+def test_a_long_text_is_cut_and_the_address_stays(char, platform):
+    content = {**CONTENT, "address": "Ü" * 200, "title": "ß" * 200, "text": char * 5000}
+    data = rules.payload(phone(platform), "sms-0123456789ab", 2_000_000_000, "alarm", 1, content)
+    got = decrypt(data)
+    assert (got["address"], got["title"]) == (content["address"], content["title"])
+    assert got["text"].startswith(char[0]) and got["text"].endswith(" …")
+    sent = rules.fcm_message(phone(platform), data, 1_800_000_600, 1_800_000_000)["message"]
+    del sent["token"]
+    assert len(json.dumps(sent)) < 4096
+
+
+def test_an_iphone_gets_a_visible_fallback_and_no_alarm_text():
+    data = rules.payload(phone("ios"), "a", 1, "alarm", 1, CONTENT)
+    message = rules.fcm_message(phone("ios"), data, 1600, 1000)["message"]
+    aps = message["apns"]["payload"]["aps"]
+    assert aps["alert"] == {"title": "Alarm – Feuerwehr"} and aps["mutable-content"] == 1
+    assert message["apns"]["headers"]["apns-expiration"] == "1600"
+    assert "Beispielweg" not in json.dumps(message)
+    for kind, critical in (("alarm", True), ("update", True), ("message", False)):
+        aps = rules.fcm_message(phone("ios"), {**data, "k": kind}, 1600, 1000)["message"]["apns"]["payload"]["aps"]
+        assert (aps["interruption-level"] == "critical", aps["sound"] != "default") == (critical, critical)
+
+
+@pytest.mark.parametrize(
+    ("kind", "before_unlock"), [("alarm", True), ("test", True), ("update", False), ("message", False)]
+)
+def test_android_gets_data_only_with_high_priority(kind, before_unlock):
+    """Only an alarm and a test reach a phone that nobody unlocked since its restart."""
+    data = rules.payload(phone(), "a", 1, kind, 1, CONTENT)
+    unlock = {"direct_boot_ok": True} if before_unlock else {}
+    assert rules.fcm_message(phone(), data, 601, 1)["message"] == {
+        "token": "token-anna",
+        "data": data,
+        "android": {"priority": "HIGH", "ttl": "600s", **unlock},
+    }

@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from . import brand
 from .station.area import HomeArea
 from .station.next_group import NextGroupRule
 
@@ -22,6 +23,7 @@ PushMode = Literal["off", "shadow", "live"]
 Right = Literal["read", "names", "dispatch", "messages", "notices"]
 
 _LOCAL = ("http://localhost", "http://127.0.0.1")
+Center = tuple[Annotated[float, Field(ge=-180, le=180)], Annotated[float, Field(ge=-90, le=90)]]
 KeyName = Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,32}$")]
 Key = Annotated[SecretStr, Field(min_length=24)]
 
@@ -79,6 +81,15 @@ class Settings(BaseSettings):
     mail_key: SecretStr = SecretStr("")
 
     # --- the station ---
+    #: its own name on the pages; unset = the name of the app
+    station_name: str = Field(default=brand.NAME, max_length=100)
+    #: language of the pages
+    locale: str = Field(default="de-CH", pattern=r"^[a-z]{2}(-[A-Z]{2})?$")
+    logo_url: str = ""
+    #: colour of the pages, ``#rrggbb``; unset = the app's own
+    accent: str = Field(default="", pattern=r"^(#[0-9a-fA-F]{6})?$")
+    #: ``[longitude, latitude]``, where a map opens
+    center: Center | None = None
     #: where «Einsatz öffnen» leads without the app
     einsatz_url: str = ""
     #: GeoJSON; None = no automatic status until the member draws an area
@@ -100,7 +111,7 @@ class Settings(BaseSettings):
     def _public(cls, url: str) -> str:
         return _https(url, local=True).rstrip("/")
 
-    @field_validator("mail_url", "einsatz_url")
+    @field_validator("mail_url", "einsatz_url", "logo_url")
     @classmethod
     def _secure(cls, url: str) -> str:
         return _https(url)

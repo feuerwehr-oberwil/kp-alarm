@@ -2,13 +2,42 @@ import pytest
 from pydantic import ValidationError
 
 from app.settings import Settings
+from tests.support import SOURCE_KEY, configure
 
 
 async def test_the_server_answers_with_its_database(client):
     assert (await client.get("/api/health")).json() == {"status": "ok"}
 
 
-@pytest.mark.parametrize("wrong", [{"secret_key": "short"}, {"public_url": "http://alarm.example.org"}])
+async def test_anybody_reads_which_station_this_is(client, monkeypatch):
+    assert (await client.get("/api/config")).json() == {
+        "app": "kp-alarm",
+        "name": "KP Alarm",
+        "locale": "de-CH",
+        "logo_url": None,
+        "accent": None,
+        "center": None,
+    }
+    configure(monkeypatch, station_name="Feuerwehr Musterdorf", accent="#aa0000", center=[7.5, 47.5])
+    got = (await client.get("/api/config")).json()
+    assert (got["name"], got["accent"], got["center"]) == ("Feuerwehr Musterdorf", "#aa0000", [7.5, 47.5])
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"secret_key": "short"},
+        {"public_url": "http://alarm.example.org"},
+        {"mail_url": "http://localhost:8080"},
+        {"push_mode": "live"},
+        {"push_mode": "live", "fcm_service_account": "{}"},
+        {"intake_keys": {"centre": "short"}},
+        {"intake_keys": {"centre": SOURCE_KEY}, "consumer_keys": {"wall": {"key": SOURCE_KEY, "rights": ["read"]}}},
+        {"consumer_keys": {"wall": {"key": SOURCE_KEY, "rights": ["everything"]}}},
+        {"center": [47.5, 97.5]},
+        {"accent": "red;"},
+    ],
+)
 def test_a_wrong_setting_stops_the_start(wrong):
     with pytest.raises(ValidationError):
         Settings(**wrong)

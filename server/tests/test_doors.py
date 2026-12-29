@@ -32,6 +32,7 @@ READERS = {"read"}
 #: nothing.
 MAY = {
     "GET /api/health": EVERYBODY,
+    "GET /api/config": EVERYBODY,
     # the phones of the members
     "POST /api/crew/session": EVERYBODY,
     "GET /api/crew/calendar/{token}.ics": EVERYBODY,
