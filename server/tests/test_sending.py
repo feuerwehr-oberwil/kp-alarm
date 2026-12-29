@@ -115,12 +115,32 @@ async def test_a_dead_token_goes_and_a_new_one_rings_at_once(client, google, db,
     monkeypatch.setattr(sending, "FRESH_S", 0)
     google.answers = {"anna": [GONE], "beat": [GONE]}
     ask = google._handle
+    store = ringing.sender().store
+    look = store.directory
+
+    anna_gone, looked, stored = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def slow_look():
+        """The read for the one phone sees the old token of the other one, and ends after the new one is stored."""
+        after_anna = anna_gone.is_set()
+        seen = await look()
+        if after_anna and not looked.is_set():
+            looked.set()
+            await stored.wait()
+            await asyncio.sleep(0.05)
+        return seen
+
+    monkeypatch.setattr(store, "directory", slow_look)
 
     async def rotates(request):
         answer = await ask(request)
+        if answer.status_code == 404 and b"token-anna" in request.content:
+            anna_gone.set()
         if answer.status_code == 404 and b"token-beat" in request.content:
+            await looked.wait()
             await db.execute(update(Device).where(Device.id == "phone-beat").values(push_token="token-new"))
             await db.commit()
+            stored.set()
         return answer
 
     ringing.sender()._client._transport.handler = rotates
@@ -187,6 +207,21 @@ async def test_a_phone_that_a_slow_google_did_not_take_is_tried_again(client, go
     await google.settled()
     assert google.took() == [("beat", "alarm")]
     assert await outcomes(db) == {"anna": "sent", "beat": "sent"}
+
+
+async def test_no_push_starts_when_the_alarm_is_ten_minutes_old(client, google, db, monkeypatch):
+    """Also one that was taken up a moment before."""
+    sign_in_ = ringing.sender()._fcm.warm
+    now = time.time()
+
+    async def slow_sign_in(**over: Any) -> None:
+        monkeypatch.setattr("time.time", lambda: now + 601)
+        await sign_in_(**over)
+
+    monkeypatch.setattr(ringing.sender()._fcm, "warm", slow_sign_in)
+    await put(client)
+    await google.settled()
+    assert google.took() == [] and await outcomes(db) == {"anna": "expired", "beat": "expired"}
 
 
 async def test_a_push_that_waits_for_google_does_not_put_the_notice_off(client, google, db, monkeypatch):

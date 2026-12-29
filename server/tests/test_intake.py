@@ -139,6 +139,11 @@ async def test_a_number_used_again_is_another_alarm(send, google, village, clien
     old, new = [(await page.get(f"/api/admin/alarms/{one['alarm_id']}/answers")).json() for one in (first, second)]
     assert (old["counts"]["coming"], len(old["comparisons"])) == (1, 1)
     assert (new["counts"]["coming"], new["comparisons"], new["people"][0]["received"]) == (0, [], False)
+    # the other system can still name the first one
+    late = {**compare, "json": {"provider": "late", "ids": ["o-1"]}}
+    assert (await client.post(f"/api/intake/alarms/{first['alarm_id']}/compare", **late)).status_code == 200
+    seen = [(await page.get(f"/api/admin/alarms/{o['alarm_id']}/answers")).json() for o in (first, second)]
+    assert [len(s["comparisons"]) for s in seen] == [2, 0]
     # the station asks by the number and hears of the last one
     said = await client.get("/api/station/alarms/A-1/answers", headers=bearer(key_of("board")))
     assert said.json()["alarm_id"] == second["alarm_id"]

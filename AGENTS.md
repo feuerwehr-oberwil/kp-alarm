@@ -20,6 +20,7 @@ The project alarms people for real. Three rules come before every other one:
 - Settings come from the environment only (`server/app/settings.py`), typed. A wrong value stops the start.
 - A new route: run `just openapi`, and give it a row in the route walk (`server/tests/test_doors.py`).
 - A changed table: `just migration "what it does"`; `just ci` compares the models with the migrations.
+  A migration only adds: during a deploy the old server still runs on the new tables.
 - This repository is public and serves any station. Tests, examples and texts use invented people and streets
   («Musterdorf»). No station's name, data or internal notes.
 - Comments say what holds now and why, briefly. No dates, no history.
