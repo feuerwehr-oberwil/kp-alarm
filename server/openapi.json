@@ -62,6 +62,7 @@
           "crew"
         ],
         "summary": "Close Session",
+        "description": "204 also when nobody is signed in with this cookie (any more).",
         "operationId": "close_session_api_crew_session_delete",
         "parameters": [
           {

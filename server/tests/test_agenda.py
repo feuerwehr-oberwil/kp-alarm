@@ -163,7 +163,30 @@ async def test_a_file_that_lost_coming_termine_is_held(client, db, tmp_path, mon
     assert await _read(coming) == "applied"  # what is over may go
     assert await _read(coming[:2]) == "held"
     assert await _read([]) == "held"
-    assert await _read([{**e, "cancelled": True} for e in coming]) == "applied"
+
+
+async def test_a_file_that_cancels_many_termine_waits_for_an_admin(client, db, tmp_path, monkeypatch):
+    anna = await sign_in(db, await person(db, "Muster Anna", "1"))
+    coming = [_event(f"neu-{n}", "1", "2") for n in range(10)]
+
+    async def _read(cancelled: int, events: list[dict] = coming, **how: bool) -> str:
+        said = [{**e, "cancelled": n < cancelled} for n, e in enumerate(events)]
+        configure(monkeypatch, station_index_url=publish(tmp_path, agenda=said))
+        return (await read_files(db, **how))["agenda"]["state"]
+
+    async def _cancelled() -> int:
+        return sum(e["cancelled"] for e in (await anna.get("/api/crew/events")).json())
+
+    assert await _read(0) == "applied"
+    assert await _read(2) == "applied"  # 20 %
+    assert await _read(3) == "applied"  # the two of before are no change
+    assert await _read(8) == "held" and await _cancelled() == 3
+    assert await _read(8, release=True) == "applied" and await _cancelled() == 8
+    assert await _read(8) == "applied"
+    # what was cancelled may leave the file, and one of the last two is still a single one
+    assert await _read(0, coming[8:]) == "applied"
+    assert await _read(1, coming[8:]) == "applied"
+    assert await _read(2, coming[8:]) == "applied"
 
 
 async def test_the_one_page_shows_what_is_next(client, db, tmp_path, monkeypatch):

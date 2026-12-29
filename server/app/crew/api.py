@@ -13,7 +13,7 @@ from ..db import Db
 from ..models import Calendar
 from ..settings import settings
 from . import agenda, alarms, availability, devices, messages, people
-from .auth import CREW_COOKIE, CREW_COOKIE_PATH, CurrentMember, end_session, hold, redeem, touch
+from .auth import CREW_COOKIE, CREW_COOKIE_PATH, CurrentMember, redeem, sign_out, touch
 from .schemas import DeviceId, DeviceIn, DeviceOut, GroupOut, MeOut, PersonOut, SessionIn
 
 router = APIRouter(prefix="/api/crew", tags=["crew"])
@@ -34,9 +34,9 @@ async def open_session(
 
 
 @router.delete("/session", status_code=status.HTTP_204_NO_CONTENT)
-async def close_session(member: CurrentMember, response: Response, db: Db) -> None:
-    await hold(db, member)
-    await end_session(db, member.session.id)
+async def close_session(response: Response, db: Db, cookie: CrewCookie = None) -> None:
+    """204 also when nobody is signed in with this cookie (any more)."""
+    await sign_out(db, cookie)
     response.delete_cookie(CREW_COOKIE, path=CREW_COOKIE_PATH)
 
 
