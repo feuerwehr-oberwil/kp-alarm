@@ -18,7 +18,7 @@ export const adminApi = {
   endPhones: (person: string, device: string | null) => apiDelete(`${ADMIN}/people/${person}/phones${device ? `/${id(device)}` : ''}`),
   invite: (body: Wire<'InviteIn'>) => apiPost<Wire<'InviteOut'>[]>(`${ADMIN}/invites`, body),
   alarms: (days: number) => apiGet<Wire<'StationAlarm'>[]>(`${ADMIN}/alarms?days=${days}`),
-  answers: (alarm: string) => apiGet<Wire<'AnswersOut'>>(`${ADMIN}/alarms/${id(alarm)}/answers`),
+  answers: (alarm: string) => apiGet<Wire<'AlarmAnswersOut'>>(`${ADMIN}/alarms/${id(alarm)}/answers`),
   ring: (body: Wire<'DispatchIn'>) => apiPost<Wire<'DispatchOut'>>(`${ADMIN}/dispatch`, body),
   sync: (body: Wire<'SyncIn'>) => apiPost<Wire<'PeopleDoor'>>(`${ADMIN}/sync`, body),
 }

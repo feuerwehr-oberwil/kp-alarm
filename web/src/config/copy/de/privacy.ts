@@ -3,7 +3,7 @@ import { brand } from '../../brand'
 /** What the app and its server keep, and who sees it. German only: this text counts. `{station}` = the brigade. */
 export const privacy = {
   title: 'Datenschutz',
-  intro: `${brand.name} alarmiert die Mitglieder von {station} auf ihrem Telefon. Verantwortlich für die Daten ist {station}. Ihr Server speichert sie, sonst niemand.`,
+  intro: `${brand.name} alarmiert die Mitglieder von {station} auf ihrem Telefon. Verantwortlich für die Daten ist {station}. Gespeichert sind sie auf dem Server der Feuerwehr.`,
   parts: [
     { title: 'Was gespeichert wird', lines: [
       'Aus der Personalliste der Feuerwehr: Name, Grad, Gruppen und Mailadresse.',

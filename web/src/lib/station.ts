@@ -3,15 +3,9 @@
 import { brand } from '../config/brand'
 import { setLocale } from '../config/copy'
 import { apiGet } from './api'
+import type { Wire } from './wire'
 
-export interface StationConfig {
-  name: string
-  locale: string
-  logo_url: string | null
-  /** CSS colour, null = the app's own */
-  accent: string | null
-  /** `[lng, lat]`: where the map opens, and the sunset that turns the page dark */
-  center: [number, number] | null
+export type StationConfig = Omit<Wire<'ConfigOut'>, 'app'> & {
   /** The pages of the phone apps in the stores; missing until there are some */
   play_store_url?: string | null
   app_store_url?: string | null

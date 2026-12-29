@@ -15,6 +15,7 @@ import { useResumingPoll } from '../lib/useResumingPoll'
 import type { Wire } from '../lib/wire'
 import { adminApi } from './api'
 import { outcomeKey, reach, ringsAnew, sendOrder, type Mode, type Order } from './ring'
+import { Comparison } from './Comparison'
 import { useAdmin } from './state'
 import { adminText } from './text'
 import s from './Admin.module.css'
@@ -119,10 +120,10 @@ export function RingSheet({ test, onShow, onClose }: { test: boolean; onShow: (a
   )
 }
 
-type Answered = Wire<'AnswersOut'>['people'][number]
+type Answered = Wire<'AlarmAnswersOut'>['people'][number]
 
 export function WhoComes({ alarm, onAnother, onClose }: { alarm: Shown; onAnother: () => void; onClose: () => void }) {
-  const [answers, setAnswers] = useState<Wire<'AnswersOut'> | null>(null)
+  const [answers, setAnswers] = useState<Wire<'AlarmAnswersOut'> | null>(null)
   const load = useCallback(async () => setAnswers(await adminApi.answers(alarm.id)), [alarm.id])
   useResumingPoll(true, load, ANSWERS_EVERY)
   const C = adminText().ring
@@ -139,6 +140,7 @@ export function WhoComes({ alarm, onAnother, onClose }: { alarm: Shown; onAnothe
         {!sent && alarm.mode === 'shadow' && <p className={s.note}>{C.shadowText}</p>}
         {answers && <p className={s.summary}>{fillTemplate(C.counts, { coming: answers.counts.coming, no: answers.counts.not_coming, open: answers.counts.open })}</p>}
         {people.length > 0 ? <ListGroup label={C.who}>{people.map((p) => <ListRow key={p.person_id} title={p.name} end={word(p)} />)}</ListGroup> : <p className={s.summary}>{C.waiting}</p>}
+        {answers?.comparisons.map((c) => <Comparison key={c.provider} of={c} />)}
       </div>
     </Sheet>
   )

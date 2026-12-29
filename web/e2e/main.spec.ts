@@ -76,10 +76,18 @@ test('a source brings an alarm, and a short file waits for the admin', async ({ 
   await page.goto(adminLink('Beispiel Max'))
   await page.getByRole('button', { name: 'Anmelden' }).click()
   await expect(step(page, 'people')).toBeVisible()
-  const brought = await page.request.put('/api/intake/alarms/2030-1', { headers: { Authorization: `Bearer ${SOURCE_KEY}` }, data: { title: 'Brand klein', address: 'Lindenweg 4', text: '', lat: null, lng: null, codes: ['nord'], kind: 'alarm', dispatched_at: new Date().toISOString() } })
+  const headers = { Authorization: `Bearer ${SOURCE_KEY}` }
+  const brought = await page.request.put('/api/intake/alarms/2030-1', { headers, data: { title: 'Brand klein', address: 'Lindenweg 4', text: '', lat: null, lng: null, codes: ['nord'], kind: 'alarm', dispatched_at: new Date().toISOString() } })
   expect(brought.ok(), await brought.text()).toBe(true)
   await page.getByRole('button', { name: 'Alarme' }).click()
-  await expect(page.getByRole('button', { name: /Brand klein, Lindenweg 4/ })).toBeVisible()
+  // whom another system addressed: one person of the list, and an id that nobody has
+  const compared = await page.request.post('/api/intake/alarms/2030-1/compare', { headers, data: { provider: 'musterdorf', ids: ['3', 'x-99'] } })
+  expect(compared.ok(), await compared.text()).toBe(true)
+  await page.getByRole('button', { name: /Brand klein, Lindenweg 4/ }).click()
+  const comparison = page.getByRole('region', { name: 'Musterdorf hat auch erreicht' })
+  await expect(comparison).toContainText('Beispiel Max')
+  await expect(comparison).toContainText('Hier nicht in der Liste')
+  await page.keyboard.press('Escape')
 
   writeStation(['1', '2'])
   await page.getByRole('button', { name: 'Verbindungen' }).click()

@@ -108,6 +108,12 @@ export const admin = {
     fileState: { applied: 'übernommen', unchanged: 'unverändert', held: 'zurückgehalten', refused: 'abgelehnt', not_listed: 'nicht vorhanden' },
     fileKind: { roster: 'Personal', groups: 'Gruppen', contacts: 'Mailadressen', agenda: 'Termine' },
   },
+  comparison: {
+    title: '{system} hat auch erreicht',
+    why: { no_phone: 'Hier ohne Telefon', phone_does_not_ring: 'Das Telefon hier klingelt nicht', switched_off: 'Hier ausgeschaltet', other_group: 'Hier in einer anderen Gruppe', not_on_list: 'Hier nicht in der Liste' },
+    extra: 'Nur hier alarmiert',
+    same: '{system}: dieselben Personen wie hier.',
+  },
   ring: {
     testTitle: 'Testalarm',
     testText: 'Das ist ein Test. Du musst nicht kommen.',

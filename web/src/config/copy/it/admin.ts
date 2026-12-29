@@ -109,6 +109,12 @@ export const admin: AdminTexts = {
     fileState: { applied: 'ripreso', unchanged: 'invariato', held: 'trattenuto', refused: 'rifiutato', not_listed: 'assente' },
     fileKind: { roster: 'Personale', groups: 'Gruppi', contacts: 'Indirizzi mail', agenda: 'Appuntamenti' },
   },
+  comparison: {
+    title: '{system} ha raggiunto anche',
+    why: { no_phone: 'Qui senza telefono', phone_does_not_ring: 'Qui il telefono non suona', switched_off: 'Qui disattivato', other_group: 'Qui in un altro gruppo', not_on_list: 'Qui non nell’elenco' },
+    extra: 'Allarmati solo qui',
+    same: '{system}: le stesse persone di qui.',
+  },
   ring: {
     testTitle: 'Allarme di prova',
     testText: 'Questo è un test. Non devi venire.',

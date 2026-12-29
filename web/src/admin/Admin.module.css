@@ -6,6 +6,7 @@
 .mode { margin-left: auto; }
 .nav { display: flex; flex-direction: column; gap: var(--sp-1); padding: 20px 14px; background: var(--glass); border-right: 1px solid var(--border); }
 .nav button { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--tap); padding: 0 13px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-dim); font: var(--fw-bold) var(--fs-2) var(--body); text-align: left; cursor: pointer; }
+.nav svg, .stepHead svg { width: 20px; height: 20px; }
 .nav button[aria-current] { background: color-mix(in srgb, var(--blue) 20%, var(--surface)); color: var(--ink); }
 .nav button[aria-current] svg { color: var(--blue-strong); }
 @media (hover: hover) { .nav button:not([aria-current]):hover { background: var(--hover); } }
@@ -66,11 +67,14 @@
 @media (hover: hover) { .people li > button:hover { background: var(--hover); } }
 .people strong, .people span > small { display: block; overflow-wrap: anywhere; }
 .people small { color: var(--ink-dim); font-size: var(--fs-1); }
+.names { color: var(--ink-dim); font-size: var(--fs-1); overflow-wrap: anywhere; }
 .invites { display: flex; flex-direction: column; gap: var(--sp-5); }
 .invites li { display: flex; flex-direction: column; gap: var(--sp-3); }
 .inviteHead { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-1) var(--sp-3); color: var(--ink-dim); }
 .inviteHead strong { color: var(--ink); }
 .qr { display: block; width: 240px; height: 240px; margin: 0 auto; border-radius: var(--r-sm); }
+/* a button under the text of a row */
+.doors .acts { margin-top: var(--sp-2); }
 .doors { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); align-items: start; gap: var(--sp-5); }
 
 .door { max-width: 420px; margin: 0 auto; padding: calc(var(--safe-top) + 12dvh) var(--sp-5) var(--sp-5); display: flex; flex-direction: column; gap: var(--sp-4); color: var(--ink); font: var(--fw-medium) var(--fs-3)/1.5 var(--body); }
