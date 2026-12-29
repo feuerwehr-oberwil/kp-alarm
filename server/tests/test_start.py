@@ -17,10 +17,16 @@ async def test_anybody_reads_which_station_this_is(client, monkeypatch):
         "logo_url": None,
         "accent": None,
         "center": None,
+        "play_store_url": None,
+        "app_store_url": None,
     }
-    configure(monkeypatch, station_name="Feuerwehr Musterdorf", accent="#aa0000", center=[7.5, 47.5])
+    store = "https://play.example.org/app"
+    configure(
+        monkeypatch, station_name="Feuerwehr Musterdorf", accent="#aa0000", center=[7.5, 47.5], play_store_url=store
+    )
     got = (await client.get("/api/config")).json()
     assert (got["name"], got["accent"], got["center"]) == ("Feuerwehr Musterdorf", "#aa0000", [7.5, 47.5])
+    assert got["play_store_url"] == store
 
 
 @pytest.mark.parametrize(
@@ -32,6 +38,7 @@ async def test_anybody_reads_which_station_this_is(client, monkeypatch):
         {"push_mode": "live"},
         {"push_mode": "live", "fcm_service_account": "{}"},
         {"intake_keys": {"centre": "short"}},
+        {"intake_keys": {"by_hand": SOURCE_KEY}},
         {"intake_keys": {"centre": SOURCE_KEY}, "consumer_keys": {"wall": {"key": SOURCE_KEY, "rights": ["read"]}}},
         {"consumer_keys": {"wall": {"key": SOURCE_KEY, "rights": ["everything"]}}},
         {"center": [47.5, 97.5]},

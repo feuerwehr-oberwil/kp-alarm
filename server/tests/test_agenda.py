@@ -3,20 +3,22 @@
 import asyncio
 import json
 import logging
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app import ringing
 from app.crew import agenda, calendar, messages
 from app.crew.schemas import EventOut
+from app.db import sessions
 from app.main import without_secrets
-from app.models import Identity, Message, Snapshot
-from app.station import files
+from app.models import DoorState, Identity, Message, Snapshot
+from app.station import files, index
 from tests.support import (
     FIXTURES,
     admin_browser,
@@ -110,6 +112,35 @@ async def test_an_attachment_never_redirects_out_of_the_folder(crew, db, monkeyp
     configure(monkeypatch, station_index_url="https://data.example.org/station/index.json")
     path = f"/api/crew/events/{event['uid']}/attachments/{event['attachments'][0]}"
     assert (await one.get(path)).status_code == 502 and asked == ["data.example.org"]
+
+
+async def test_a_slow_publisher_holds_nothing_up(crew, db, monkeypatch):
+    """The whole file has a time limit, and no transaction is open meanwhile."""
+    open_ones: list[int] = []
+
+    async def drop() -> AsyncIterator[bytes]:
+        while True:
+            yield b"x"
+            await asyncio.sleep(0.02)
+
+    async def _handle(self, request: httpx.Request) -> httpx.Response:
+        async with sessions() as other:
+            idle = "select count(*) from pg_stat_activity where datname = current_database() and state like 'idle in%'"
+            open_ones.append(await other.scalar(text(idle)))
+        return httpx.Response(200, content=drop(), request=request)
+
+    one = await sign_in(db, crew["1"])
+    event = (await one.get("/api/crew/events")).json()[0]
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", _handle)
+    monkeypatch.setattr(index, "LIMIT_S", 0.2)
+    configure(monkeypatch, station_index_url="https://data.example.org/station/index.json")
+    await db.commit()
+    await files.run(db)
+    door = await db.get_one(DoorState, "people", populate_existing=True)
+    assert door.last_error == "not readable (TimeoutError)"
+    await db.commit()
+    assert (await one.get(f"/api/crew/events/{event['uid']}/attachments/{event['attachments'][0]}")).status_code == 502
+    assert open_ones == [0, 0]
 
 
 @pytest.mark.parametrize("path", ["../secret.pdf", "/etc/passwd", "https://evil.example.org/x.pdf", "a/../../b", ".."])

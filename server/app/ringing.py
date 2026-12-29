@@ -152,7 +152,7 @@ Sending = Annotated[Sender, Depends(sender)]
 
 
 def _refused(reply: Reply) -> HTTPException:
-    """Nothing was sent. The pages know the ``code``."""
+    """Nothing was sent, but for ``unknown``. The pages know the ``code``."""
     if reply.refused == "mode":
         return HTTPException(
             status.HTTP_409_CONFLICT,
@@ -167,11 +167,19 @@ def _refused(reply: Reply) -> HTTPException:
             status.HTTP_409_CONFLICT,
             {
                 "code": "crew_other_target",
-                "message": "Dieser Alarm ging schon an andere Gruppen oder Personen. Bitte als neuen Alarm senden.",
+                "message": "Dieser Alarm wurde schon anders gesendet. Bitte als neuen Alarm senden.",
             },
         )
     if reply.refused == "target":
         return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Eine der Gruppen oder Personen gibt es nicht")
+    if reply.refused == "unknown":
+        return HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            {
+                "code": "unknown",
+                "message": "Die Datenbank antwortet nicht. Der Alarm wurde vielleicht gesendet. Nochmals senden zeigt es.",
+            },
+        )
     return HTTPException(
         status.HTTP_503_SERVICE_UNAVAILABLE, "Die Datenbank antwortet nicht. Es wurde nichts gesendet."
     )
@@ -237,7 +245,7 @@ async def by_hand(order: DispatchIn) -> DispatchOut:
     reply = await sending.dispatch(
         order.external_ref,
         order.expected_mode,
-        "alarm",
+        order.kind,
         order.model_dump(include={"title", "address", "text", "lat", "lng"}),
         order.group_keys,
         [str(p) for p in who.union(order.person_ids)],
@@ -255,7 +263,7 @@ async def _message(message_id: uuid.UUID, title: str, text: str, person_ids: Seq
         reply = await sender().dispatch(
             f"message:{message_id}", None, MESSAGE, content, person_ids=[str(p) for p in person_ids]
         )
-        if reply.refused != "store":
+        if reply.refused != "unknown":
             return
 
 

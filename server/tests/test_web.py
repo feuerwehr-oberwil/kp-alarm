@@ -47,6 +47,24 @@ async def test_the_built_pages_and_nothing_beside_them(tmp_path):
     assert "'sha256-" in policy and "'unsafe-inline'" not in policy.split("style-src")[0]
 
 
+async def test_a_body_is_limited_before_it_is_read(client, monkeypatch):
+    async def chunks():
+        for _ in range(3):
+            yield b"x" * 60_000
+
+    for body in (b"x" * 200_000, chunks()):
+        assert (await client.post("/api/crew/session", content=body)).status_code == 413
+    # an alarm may be longer
+    r = await client.put("/api/intake/alarms/A-1", content=b"x" * 200_000)
+    assert r.status_code == 403
+    assert (await client.put("/api/intake/alarms/A-1", content=b"x" * 2_000_000)).status_code == 413
+
+
+async def test_a_refused_request_is_not_quoted(client):
+    r = await client.post("/api/crew/session", json={"invite": "too-short-secret"})
+    assert r.status_code == 422 and "secret" not in r.text and r.json()["detail"][0]["loc"] == ["body", "invite"]
+
+
 def _request(peer: str, forwarded: str | None) -> Request:
     headers = [(b"x-forwarded-for", forwarded.encode())] if forwarded else []
     return Request({"type": "http", "client": (peer, 1), "headers": headers})

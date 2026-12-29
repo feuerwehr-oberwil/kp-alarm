@@ -59,6 +59,7 @@ class IntakeIn(BaseModel):
 
 
 class IntakeOut(BaseModel):
+    #: Of this one alarm only. A number that is used again is another alarm with another id.
     alarm_id: str
     #: grows with each change
     rev: int
@@ -90,14 +91,16 @@ async def put_alarm(number: Number, body: IntakeIn, source: Source, sending: Sen
     ring all the same if they can."""
     if sending.mode == "off":
         raise _off
-    alarm_id = number if body.kind == "alarm" else f"news-{number}"
     content = body.model_dump(include={"title", "address", "text", "lat", "lng"})
-    reply = await sending.intake(source, alarm_id, body.kind, body.codes, content, body.dispatched_at.timestamp())
+    named = number if body.kind == "alarm" else f"news-{number}"
+    reply = await sending.intake(source, named, body.kind, body.codes, content, body.dispatched_at.timestamp())
     if reply.refused:
         raise _no_database
     with suppress(SQLAlchemyError, OSError, TimeoutError):  # it is for the admin page only
         async with sessions.begin() as db:
-            await doors.came(db, doors.of_source(source), detail={"alarm_id": alarm_id, "kind": body.kind})
+            await doors.came(
+                db, doors.of_source(source), detail={"alarm_id": reply.result["alarm_id"], "kind": body.kind}
+            )
     return IntakeOut(**reply.result)
 
 

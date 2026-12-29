@@ -11,6 +11,7 @@ from tests.support import FIXTURES, PAYLOAD_KEY
 
 #: The apps test against the same one.
 VECTOR = json.loads((FIXTURES / "push_vector.json").read_text())
+PIN = {"lat": 47.123456789012345, "lng": 7.123456789012345}
 CONTENT = {"title": "Brand", "address": "Musterdorf, Beispielweg 1", "text": "", "lat": None, "lng": None}
 
 
@@ -53,6 +54,20 @@ def test_a_long_text_is_cut_and_the_address_stays(char, platform):
     sent = rules.fcm_message(phone(platform), data, 1_800_000_600, 1_800_000_000)["message"]
     del sent["token"]
     assert len(json.dumps(sent)) < 4096
+
+
+@pytest.mark.parametrize("char", ["🔥", "\n", "\x01"])
+def test_it_rings_however_long_everything_is(char):
+    """Many groups with long names too. The address is the last to go."""
+    content = {k: char * n for k, n in (("title", 200), ("address", 300), ("text", 10_000), ("group", 20_000))}
+    alarm_id = "news-" + "x" * 90
+    data = rules.payload(phone("ios"), alarm_id, 2_000_000_000, "message", 2_000_000_000, {**content, **PIN})
+    sent = rules.fcm_message(phone("ios"), data, 1_800_000_600, 1_800_000_000)["message"]
+    # what Apple gets: the data beside `aps`, and some keys of Google's own
+    assert len(json.dumps({**data, **sent["apns"]["payload"]}).encode()) < 3850
+    got = decrypt(data)
+    assert got["text"] == " …" and got["group"].endswith(" …") and got["address"].startswith(char * 100)
+    assert (got["lat"], got["lng"]) == (PIN["lat"], PIN["lng"])
 
 
 def test_an_iphone_gets_a_visible_fallback_and_no_alarm_text():

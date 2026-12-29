@@ -16,14 +16,14 @@ from .models import Alarm, Comparison, Identity, Person
 from .sending import rules
 from .sending.rules import Incident
 
-#: ``not_on_list``: nobody on the roster has this id. ``switched_off``: the station does not ring this person, or
+#: ``not_on_list``: nobody on the roster had this id. ``switched_off``: the station does not ring this person, or
 #: they switched all their phones off. ``phone_does_not_ring``: by what the phone says about itself.
 Reason = Literal["rings", "not_on_list", "no_phone", "phone_does_not_ring", "switched_off", "other_group"]
 
 
 class NamedReason(BaseModel):
     external_id: str
-    #: None = nobody on the roster has this id
+    #: None = nobody on the roster had this id
     person_id: uuid.UUID | None
     name: str | None
     reason: Reason
@@ -46,11 +46,12 @@ class ComparisonOut(BaseModel):
 async def compare(db: AsyncSession, alarm: Incident, provider: str, ids: list[str]) -> tuple[dict[str, Reason], int]:
     """The reason for each id, and how many people ring here whom the other system did not name."""
     found = await db.execute(
-        select(Identity.external_id, Identity.person_id)
-        .join(Person, Person.id == Identity.person_id)
-        .where(Identity.provider == provider, Identity.external_id.in_(ids), Person.is_active.is_(True))
+        select(Identity.external_id, Identity.person_id).where(
+            Identity.provider == provider, Identity.external_id.in_(ids)
+        )
     )
-    who = {external_id: str(person_id) for external_id, person_id in found}
+    # the roster of then: who left since counts, who came since does not
+    who = {external_id: str(person_id) for external_id, person_id in found if str(person_id) in alarm.listed}
     reasons = {i: cast("Reason", alarm.reason(who[i]) if i in who else rules.NOT_ON_LIST) for i in ids}
     rung = {p for p in alarm.with_phone() if alarm.reason(p) == rules.RINGS}
     extra = sorted(rung - set(who.values()))
