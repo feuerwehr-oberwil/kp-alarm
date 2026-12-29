@@ -1,0 +1,27 @@
+{
+  "GET /api/config": { "body": { "app": "kp-alarm", "name": "Feuerwehr Musterdorf", "locale": "de-CH", "logo_url": null, "accent": null, "center": [7.5, 47.5] } },
+  "POST /api/crew/session": { "status": 204, "headers": { "Set-Cookie": "crew_session=invented; Path=/api/crew; Max-Age=100000; Secure; HttpOnly" } },
+  "GET /api/crew/me": {
+    "body": {
+      "person": { "id": "p1", "name": "Muster Anna" },
+      "groups": [{ "key": "g1", "name": "Alarmgruppe 1", "short": "1", "kind": "alarm" }],
+      "officer": true,
+      "rings": true,
+      "devices": [],
+      "status": { "available": true, "source": "default", "since": null, "until": null, "absences": [] },
+      "alarms_open": [],
+      "next_events": [],
+      "messages": [],
+      "has_calendar": false,
+      "home_area_version": null,
+      "einsatz_url": "https://station.invalid/einsatz"
+    }
+  },
+  "GET /api/crew/alarms": { "body": [] },
+  "PUT /api/crew/devices/*": {
+    "body": { "id": "ios-1", "platform": "ios", "app_version": "1", "checks": {}, "rings": true, "registered": false, "muted": false, "last_seen_at": "2026-01-01T00:00:00Z" }
+  },
+  "PUT /api/crew/alarms/*/answer": { "body": { "id": "lab-1", "my_answer": "coming" } },
+  "PUT /api/crew/status": { "body": { "available": true, "source": "location", "since": null, "until": null, "absences": [] } },
+  "POST /api/crew/receipts": { "body": { "stored": 1, "unknown": [] } }
+}

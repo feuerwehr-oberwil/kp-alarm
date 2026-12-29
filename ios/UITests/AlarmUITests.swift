@@ -1,0 +1,111 @@
+// The way of a member on the simulator, against an invented station (station.json, App/Lab): the station's address, the
+// personal link, an alarm on the lock screen, the answer from there with the app closed, and the way out.
+import CoreLocation
+import XCTest
+
+final class AlarmUITests: XCTestCase {
+    private let app = XCUIApplication()
+    private let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+
+    override func setUp() { continueAfterFailure = false }
+
+    private func open(_ environment: [String: String] = [:]) throws {
+        let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "station", withExtension: "json"))
+        app.launchEnvironment = environment.merging(["LAB_STATION": try String(contentsOf: file, encoding: .utf8)]) { $1 }
+        app.launch()
+    }
+    /// What the page says to a question in JavaScript.
+    private func ask(_ question: String, _ environment: [String: String] = [:]) throws -> String {
+        try open(environment.merging(["LAB_ASK": "const P = Capacitor.Plugins.CrewPhone; \(question)"]) { $1 })
+        let answer = app.staticTexts["answer"]
+        XCTAssert(answer.waitForExistence(timeout: 90))
+        return answer.label
+    }
+    private func tap(_ label: String) {
+        let button = app.webViews.firstMatch.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
+        XCTAssert(button.waitForExistence(timeout: 60), label)
+        button.tap()
+    }
+    private func shot(_ name: String) {
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        picture.name = name
+        picture.lifetime = .keepAlways
+        add(picture)
+    }
+    /// The system's own question.
+    private func allow() {
+        let words = NSPredicate(format: "label IN %@", ["Allow", "Erlauben", "Allow While Using App", "Beim Verwenden der App erlauben", "Change to Always Allow", "Immer erlauben"])
+        let button = system.buttons.matching(words).firstMatch
+        XCTAssert(button.waitForExistence(timeout: 20), "no question")
+        button.tap()
+    }
+
+    func testTheWayOfAnAlarm() throws {
+        // the station, and with a personal link the member
+        try open()
+        shot("1-door")
+        tap("Adresse eingeben")
+        let field = app.textFields.firstMatch
+        XCTAssert(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("https://station.invalid/crew#invented-invite-0123456789")
+        tap("Weiter")
+        XCTAssert(app.staticTexts["Feuerwehr gefunden"].waitForExistence(timeout: 30))
+        shot("2-found")
+        tap("Verbinden")
+        tap("Anmelden")
+        XCTAssert(app.staticTexts["Alarme anzeigen"].waitForExistence(timeout: 60))
+        shot("3-setup")
+        tap("Erlauben")
+        allow()
+
+        // the area: the phone finds out by itself
+        XCUIDevice.shared.location = XCUILocation(location: CLLocation(latitude: 47.5, longitude: 7.5))
+        let first = try ask("""
+        const square = [[[[7.49, 47.49], [7.51, 47.49], [7.51, 47.51], [7.49, 47.51], [7.49, 47.49]]]]
+        await P.setAreas({ areas: { type: 'MultiPolygon', coordinates: square } })
+        await new Promise((r) => setTimeout(r, 6000))
+        const muted = (await P.setMuted({ muted: true })).muted && !(await P.setMuted({ muted: false })).muted
+        return JSON.stringify({ muted, state: await P.state(), sounds: (await P.sounds()).sounds.length })
+        """)
+        // no push token without Firebase: the phone never says that it is ready
+        for part in [#""muted":true"#, #""notifications":true"#, #""loud":false"#, #""registered":false"#, #""sounds":5"#] { XCTAssert(first.contains(part), "\(part): \(first)") }
+        if ProcessInfo.processInfo.environment["LAB_LOCATION"] != nil { XCTAssert(first.contains(#""inside":true"#), first) }
+
+        // an alarm is planned, and the app is closed before it comes
+        try open(["LAB_NOTICE": "lab-1"])
+        sleep(5)
+        XCUIDevice.shared.press(.home)
+        app.terminate()
+
+        // the notice, opened by the phone's key, and the answer with the app closed
+        let notice = system.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Musterdorf, Teststrasse 37'")).firstMatch
+        XCTAssert(notice.waitForExistence(timeout: 40), "the text was not opened")
+        shot("4-notice")
+        notice.press(forDuration: 1.5)
+        XCTAssert(system.buttons["Ich komme"].waitForExistence(timeout: 10))
+        shot("5-buttons")
+        system.buttons["Ich komme"].tap()
+        // iOS starts the closed app for it, which takes a busy simulator half a minute. That start has no station here, so the
+        // answer waits; the next one takes it there
+        sleep(40)
+        let after = try ask("""
+        for (let i = 0; i < 20 && (await P.state()).waiting; i++) await new Promise((r) => setTimeout(r, 1000))
+        return JSON.stringify({ waiting: (await P.state()).waiting, alarms: (await P.alarms()).alarms })
+        """)
+        for part in [#""answer":"coming""#, #""rang":true"#, #""waiting":0"#] { XCTAssert(after.contains(part), "\(part): \(after)") }
+        shot("6-page")
+
+        // the officer's way to the Einsatz: no other app here, so the page in the browser
+        let opened = try ask("void P.openEinsatz({ url: 'https://station.invalid/einsatz' }); return 'asked'")
+        XCTAssertEqual(opened, "asked")
+        XCTAssert(XCUIApplication(bundleIdentifier: "com.apple.mobilesafari").wait(for: .runningForeground, timeout: 20))
+
+        // the way out: nothing of the member stays, and the door is back
+        _ = try ask("void Capacitor.Plugins.Station.leave(); return 'asked'")
+        XCTAssert(app.webViews.firstMatch.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Adresse eingeben'")).firstMatch.waitForExistence(timeout: 30))
+        shot("7-door-again")
+        let left = try ask("return JSON.stringify({ station: await Capacitor.Plugins.Station.current(), alarms: (await P.alarms()).alarms.length, device: (await P.state()).deviceId })")
+        for part in [#""url":null"#, #""alarms":0"#, #""device":"""#] { XCTAssert(left.contains(part), "\(part): \(left)") }
+    }
+}

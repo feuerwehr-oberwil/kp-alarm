@@ -1,0 +1,93 @@
+{
+  "sourceLanguage": "de",
+  "strings": {
+    "NSCameraUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mit der Kamera liest du den QR-Code deiner Feuerwehr."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With the camera you read the QR code of your fire service."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avec l’appareil photo, tu lis le code QR de tes sapeurs-pompiers."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Con la fotocamera leggi il codice QR dei tuoi pompieri."
+          }
+        }
+      }
+    },
+    "NSLocationAlwaysAndWhenInUseUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein iPhone merkt auch bei geschlossener App, ob du in deinem Gebiet bist. Deine Feuerwehr erfährt nur «verfügbar» oder «abwesend», nie deinen Standort."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your iPhone notices, also with the app closed, whether you are in your area. Your fire service only learns “available” or “away”, never your location."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ton iPhone remarque, même quand l’app est fermée, si tu es dans ta zone. Tes sapeurs-pompiers voient seulement «disponible» ou «absent», jamais ta position."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il tuo iPhone nota, anche con l’app chiusa, se sei nella tua zona. I tuoi pompieri vedono solo «disponibile» o «assente», mai la tua posizione."
+          }
+        }
+      }
+    },
+    "NSLocationWhenInUseUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dein iPhone merkt, ob du in deinem Gebiet bist. Deine Feuerwehr erfährt nur «verfügbar» oder «abwesend», nie deinen Standort."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your iPhone notices whether you are in your area. Your fire service only learns “available” or “away”, never your location."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ton iPhone remarque si tu es dans ta zone. Tes sapeurs-pompiers voient seulement «disponible» ou «absent», jamais ta position."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Il tuo iPhone nota se sei nella tua zona. I tuoi pompieri vedono solo «disponibile» o «assente», mai la tua posizione."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

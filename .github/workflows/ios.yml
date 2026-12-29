@@ -1,0 +1,60 @@
+name: iPhone app
+
+# Only here is a Mac: the app is built for real iPhones (unsigned) and tested on the simulator. Everything else of it
+# also runs in `just ci`.
+on:
+  pull_request:
+    paths: &paths ['ios/**', 'web/**', 'sounds/**', 'brand.json', 'server/tests/fixtures/push_vector.json', '.github/workflows/ios.yml']
+  push:
+    branches: [ios]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rules:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: node ios/scripts/ci.mjs
+
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [simulator, archive]
+    name: ${{ matrix.part }}
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: corepack enable pnpm && pnpm install --frozen-lockfile
+        working-directory: web
+      - run: echo "DEVELOPER_DIR=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer" >> "$GITHUB_ENV"
+      - if: matrix.part == 'archive'
+        run: ios/scripts/archive.sh
+      - if: matrix.part == 'simulator'
+        run: node ios/scripts/prepare.mjs && ios/scripts/simulator.sh
+      - if: always() && matrix.part == 'simulator'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: simulator
+          path: ios/build/simulator

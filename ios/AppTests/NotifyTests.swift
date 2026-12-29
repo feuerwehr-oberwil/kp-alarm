@@ -1,0 +1,108 @@
+// The notification extension's own code on the simulator, with the real keychain, app group and notices.
+import UserNotifications
+import XCTest
+@testable import App
+
+@MainActor
+final class NotifyTests: XCTestCase {
+    private let key = Data(0..<32), box = CrewBox.shared
+
+    override func setUp() async throws {
+        box.clear()
+        box.begin("ios-simulator", sound: nil)
+        CrewSecrets.set(CrewSecret(member: "ios-simulator", key: key, pass: CrewPass(station: "https://station.invalid", cookie: "x")))
+        XCTAssertNotNil(AppGroup.folder, "no app group: the app is not signed")
+    }
+    override func tearDown() async throws { CrewPhone.stop() }
+
+    private func shown(_ kind: String, _ id: String, rev: Int, age: TimeInterval = 0, key: Data? = nil) async -> UNNotificationContent {
+        let notice = await Lab.shown(Lab.push(kind, id, rev: rev, age: age, key: key ?? self.key))
+        // «it rang» is noted right after iOS has the notice
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        return notice
+    }
+    private func receipts() -> [String] { box.waiting().filter { $0.name.hasPrefix("receipts/") }.map { String(decoding: $0.body, as: UTF8.self) } }
+
+    func testAnAlarmRingsOnceAndASecondCallRingsAgain() async {
+        let first = await shown("alarm", "a", rev: 10)
+        XCTAssertNotNil(first.sound)
+        XCTAssertEqual(first.interruptionLevel, .timeSensitive)
+        XCTAssertEqual([first.title, first.body, first.categoryIdentifier, first.userInfo[CrewAlarm.member] as? String], ["Brand mittel", "Musterdorf, Teststrasse 37", CrewAlarm.category, "ios-simulator"])
+        let same = await shown("alarm", "a", rev: 10)
+        XCTAssertNil(same.sound)
+        XCTAssertEqual(receipts().count, 1, "one receipt per revision")
+
+        let update = await shown("update", "a", rev: 30), second = await shown("alarm", "a", rev: 20), again = await shown("alarm", "a", rev: 20)
+        XCTAssertNil(update.sound)
+        XCTAssertNotNil(second.sound, "called again, behind a faster update")
+        XCTAssertNil(again.sound)
+        XCTAssertEqual([box.alarm("a")?.rev, box.alarm("a")?.rangRev], [30, 20])
+        XCTAssertEqual(receipts().count, 3)
+
+        let end = await shown("standdown", "a", rev: 31)
+        XCTAssertNil(end.sound)
+        XCTAssertEqual([end.title, end.categoryIdentifier], ["Nicht mehr einrücken", ""])
+    }
+
+    /// It rings like an alarm and asks for no answer.
+    func testATestHasOneButton() async {
+        let test = await shown("test", "t", rev: 1)
+        XCTAssertNotNil(test.sound)
+        XCTAssertEqual(test.interruptionLevel, .timeSensitive)
+        XCTAssertEqual([test.title, test.body, test.categoryIdentifier], ["Test – niemand muss kommen", "Brand mittel\nMusterdorf, Teststrasse 37", CrewAlarm.testCategory])
+        let known = await UNUserNotificationCenter.current().notificationCategories()
+        func buttons(_ id: String) -> [String] { known.first { $0.identifier == id }?.actions.map(\.title) ?? [] }
+        XCTAssertEqual(buttons(test.categoryIdentifier), ["Gehört"])
+        XCTAssertEqual(buttons(CrewAlarm.category), ["Ich komme", "Ich komme nicht"])
+        // the same id in earnest
+        let alarm = await shown("alarm", "t", rev: 2)
+        XCTAssertNotNil(alarm.sound)
+        XCTAssertEqual([alarm.title, alarm.categoryIdentifier], ["Brand mittel", CrewAlarm.category])
+    }
+
+    func testAnUpdateWithoutItsAlarmRings() async {
+        let update = await shown("update", "b", rev: 5)
+        XCTAssertNotNil(update.sound)
+    }
+
+    /// Nobody can vouch for it: it rings, and nothing that is kept changes.
+    func testAPushThatDoesNotOpenRings() async {
+        for kind in ["alarm", "update", "standdown"] {
+            let notice = await shown(kind, "c", rev: 1, key: Data(1..<33))
+            XCTAssertNotNil(notice.sound, kind)
+            XCTAssertEqual([notice.title, notice.body, notice.categoryIdentifier], ["Alarm", "App öffnen für die Angaben.", ""])
+            XCTAssertNil(notice.userInfo[CrewAlarm.member])
+        }
+        XCTAssertNil(box.alarm("c"))
+        XCTAssertTrue(receipts().isEmpty)
+    }
+
+    func testAnOldPushIsQuietOnlyByTheStationsClock() async {
+        let unknown = await shown("alarm", "d", rev: 1, age: 700)
+        XCTAssertNotNil(unknown.sound)
+        box.clock = CrewClock(station: Date())
+        let old = await shown("alarm", "e", rev: 1, age: 700)
+        XCTAssertNil(old.sound)
+        XCTAssertNotNil(box.alarm("e"), "the page still shows it")
+    }
+
+    func testMutedAndSignedOutPhonesAreQuiet() async {
+        box.setup.muted = true
+        let muted = await shown("alarm", "f", rev: 1)
+        XCTAssertNil(muted.sound)
+        XCTAssertEqual(box.alarm("f")?.rang, false)
+        CrewPhone.stop()
+        let out = await shown("alarm", "g", rev: 1)
+        XCTAssertNil(out.sound)
+        XCTAssertEqual(out.title, "Dieses iPhone ist abgemeldet")
+    }
+
+    /// iOS looks for the tone of a notice from an extension in the app group.
+    func testTheSoundsAreWhereIosLooks() throws {
+        CrewSound.share()
+        XCTAssertEqual(CrewSound.all.first?.id, CrewAlarm.sound)
+        XCTAssertEqual(CrewSound.all.count, 5)
+        let folder = try XCTUnwrap(AppGroup.folder).appendingPathComponent("Library/Sounds")
+        for sound in CrewSound.all { XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("\(sound.id).wav").path), sound.id) }
+    }
+}
