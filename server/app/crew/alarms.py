@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import execute_dml
-from ..models import Alarm, AlarmPerson, Identity, Person, Receipt
+from ..models import Alarm, AlarmPerson, Comparison, Identity, Person, Receipt
 from ..sending.book import INCIDENT_TTL_S, Copy
 from ..sending.store import phones_sent
 from ..settings import settings
@@ -72,7 +72,7 @@ async def keep(db: AsyncSession, copy: Copy) -> None:
     goes_live = alarm.mode == "shadow" and copy.mode == "live" and copy.rev >= alarm.rev
     another = opened_at - alarm.opened_at > timedelta(seconds=INCIDENT_TTL_S)
     if goes_live or another:
-        for table in (AlarmPerson, Receipt):
+        for table in (AlarmPerson, Receipt, Comparison):
             await execute_dml(
                 db, delete(table).where(table.alarm_id == alarm.id).execution_options(synchronize_session=False)
             )
