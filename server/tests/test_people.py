@@ -93,11 +93,11 @@ async def test_a_person_joins_the_groups_with_the_roster(station, db):
 @pytest.mark.parametrize(
     ("content", "why"),
     [
-        ({"groups": b"{"}, "not valid"),
-        ({"groups": []}, "held"),
-        ({"groups": [group("ag1", "1", "2"), group("ag2"), group("officers", "3", kind="function")]}, "held"),
+        ({"groups": b"{"}, "invalid"),
+        ({"groups": []}, "group_gone"),
+        ({"groups": [group("ag1", "1", "2"), group("ag2"), group("officers", "3", kind="function")]}, "group_empty"),
         # 1 of 6 memberships is below the limit, but the group is gone
-        ({"groups": [group("ag1", "1", "2"), group("ag2", "2", "3", "99")]}, "held"),
+        ({"groups": [group("ag1", "1", "2"), group("ag2", "2", "3", "99")]}, "group_gone"),
         # a group of people nobody on the roster is
         (
             {
@@ -107,25 +107,28 @@ async def test_a_person_joins_the_groups_with_the_roster(station, db):
                     group("officers", "77", kind="function"),
                 ]
             },
-            "held",
+            "group_empty",
         ),
-        ({"groups": [group("ag1", "1"), group("ag2", "2", "3", "99"), group("officers")]}, "held"),
+        ({"groups": [group("ag1", "1"), group("ag2", "2", "3", "99"), group("officers")]}, "group_empty"),
         ({"at": datetime(2020, 1, 1, tzinfo=UTC), "groups": [group("ag1", "1", "2")]}, "older"),
         ({"at": datetime.now(UTC) + timedelta(days=2), "groups": [group("ag1", "1", "2")]}, "future"),
-        ({"groups": [group("ag1", "1")], "schemas": {"groups": "groups-snapshot/2"}}, "this version reads"),
-        ({"contacts": [{"external_id": "1", "email": "not-an-address"}]}, "not valid"),
-        ({"contacts": [{"external_id": "1", "email": "p1@example.org"}]}, "held"),
+        ({"groups": [group("ag1", "1")], "schemas": {"groups": "groups-snapshot/2"}}, "other_version"),
+        ({"contacts": [{"external_id": "1", "email": "not-an-address"}]}, "invalid"),
+        ({"contacts": [{"external_id": "1", "email": "p1@example.org"}]}, "shrinks"),
     ],
 )
 async def test_a_broken_or_short_file_changes_nothing(station, db, tmp_path, content, why):
     groups, mails = await _groups(db), await people.emails(db)
     publish(tmp_path, **content)
     detail = await files.run(db)
-    assert why in json.dumps(detail)
+    (bad,) = [d for d in detail.values() if d["code"]]
+    assert bad["code"] == why
+    if why == "shrinks":
+        assert bad["numbers"] == {"lost": 2, "before": 3}
     assert "not-an-address" not in json.dumps(detail)
     assert await _groups(db) == groups and await people.emails(db) == mails
     door = await db.get_one(DoorState, "people", populate_existing=True)
-    assert why in door.last_error and door.last_success
+    assert door.last_error == bad["reason"] and door.last_success
 
 
 async def test_a_group_without_members_waits_for_an_admin_and_is_named(station, db, tmp_path):
@@ -133,7 +136,7 @@ async def test_a_group_without_members_waits_for_an_admin_and_is_named(station, 
     officers = {**group("officers", kind="function"), "name": "Offiziere"}
     publish(tmp_path, groups=[{**group("ag1"), "name": "Gruppe 1"}, group("ag2", "2", "3", "99"), officers])
     detail = (await files.run(db))["groups"]
-    assert detail["state"] == "held" and "«Gruppe ag1» (ag1)" in detail["reason"]
+    assert detail["state"] == "held" and (detail["code"], detail["group"]) == ("group_empty", "Gruppe ag1")
     assert await _groups(db) == before
     detail = await read_files(db, release=True)
     assert detail["groups"]["state"] == "applied"
@@ -527,6 +530,7 @@ async def test_each_invitation_goes_to_the_mail_service(station, db, mail_servic
     assert {r.headers["authorization"] for r in mail_service.got} == {f"Bearer {MAIL_KEY}"}
     (anna,) = [b for b in bodies if b["to"] == "p1@example.org"]
     assert anna == {
+        "purpose": "invitation",
         "external_ref": anna["external_ref"],
         "to": "p1@example.org",
         "name": "Muster Anna",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AdminData, Member } from './state'
-import { wayOf, type StepId } from './way'
+import { problemText, wayOf, type StepId } from './way'
 
 const NOW = Date.parse('2030-01-02T12:00:00Z')
 const at = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString()
@@ -9,7 +9,7 @@ const phone = { id: 'd', platform: 'android', app_version: '1', checks: { notifi
 const member = (id: string, more: Partial<Member> = {}) => ({ person_id: id, name: id, rings: true, muted: false, groups: [], invite_open_until: null, devices: [phone], ...more }) as unknown as Member
 const last = { id: 'a', kind: 'alarm', mode: 'live', title: 'Brand', address: '', dispatched_at: at(30), closed_at: null, counts: { coming: 1, not_coming: 0, open: 1 }, phones: 2, received: 2, rang: 2, first_answer_at: new Date(NOW - 30 * 60_000 + 31_000).toISOString() }
 const good = {
-  me: { mode: 'live' }, groups: [], at: NOW, people: [member('a'), member('b')],
+  me: { mode: 'live' }, groups: [], byHandAt: null, at: NOW, people: [member('a'), member('b')],
   overview: { mode: 'live', mail: true, last_push: { at: at(30), kind: 'alarm', outcome: 'sent' }, sources: [{ name: 'centre', last_at: at(30), alarm_id: 'a' }], last_alarm: last,
     people: { configured: true, last_attempt: at(6), last_success: at(6), last_error: null, roster: {}, files: { roster: file('applied'), groups: file('applied') } } },
 } as unknown as AdminData
@@ -30,4 +30,20 @@ describe('the weak step', () => {
     ['the last push did not get through', 'phones', { last_push: { at: at(1), kind: 'alarm', outcome: 'failed' } }, {}, 'Versand gestört'],
     ['phones were rung and none confirmed it', 'answers', { last_alarm: { ...last, received: 0, first_answer_at: null } }, {}, 'nicht bestätigt'],
   ])('%s', (_, id, overview, more, state) => expect(step(id, overview, more)).toMatchObject({ weak: true, state }))
+})
+
+it('names the last alarm by hand beside the sources', () => {
+  expect(step('intake', {}, { byHandAt: at(14 * 1440) })?.lines).toEqual([['Centre', 'vor 30 min'], ['Von Hand', '19.12.']])
+})
+
+describe('why a file was not taken', () => {
+  it.each<[Parameters<typeof problemText>[0], string | undefined]>([
+    [{ code: 'shrinks', numbers: { lost: 12, before: 78 }, reason: 'held: …' }, '12 von 78 Einträgen würden wegfallen.'],
+    [{ code: 'group_gone', group: 'Gruppe Nord' }, 'Die Gruppe «Gruppe Nord» fehlt in der neuen Datei.'],
+    [{ code: 'unreadable', numbers: { status: 404 } }, 'Nicht lesbar: Der Ablageort meldet Fehler 404.'],
+    [{ code: 'unreadable', numbers: {} }, 'Nicht lesbar.'],
+    [{ code: null, numbers: {} }, undefined],
+    // from a server that is newer than this page
+    [{ code: 'something_new' as never, reason: 'the reason in English' }, 'the reason in English'],
+  ])('%o', (problem, sentence) => expect(problemText(problem)).toBe(sentence))
 })

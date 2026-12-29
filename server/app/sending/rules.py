@@ -83,12 +83,16 @@ class Directory:
     hindered: dict[str, str] = field(default_factory=dict)  # person -> why no phone of theirs would ring
 
     def groups_of(self, name: str) -> list[Group]:
-        """The groups an alarm source means with the code `name`. One without members is none: an alarm
-        for it would ring nobody."""
-        return [g for g in self.groups if code(name) in g.codes and g.members]
+        """The groups an alarm source means with the code `name`."""
+        return [g for g in self.groups if code(name) in g.codes]
 
     def rings(self, person_id: str) -> bool:
         return self.people.get(person_id, False)
+
+    def would_ring(self, people: Iterable[str]) -> bool:
+        """Whether one of them has a phone that rings, by what the phones say about themselves."""
+        owners = {d.person_id for d in self.devices}
+        return any(p in owners and self.rings(p) and p not in self.hindered for p in people)
 
     def everybody(self) -> frozenset[str]:
         return frozenset(p for p, rings in self.people.items() if rings)
@@ -135,17 +139,24 @@ class Incident:
     A phone rings once: its newest order that is sent or on its way says that it is awake. A failed one
     counts as none, so that the next word of the source tries again.
 
-    A message (kind MESSAGE) is one too; it closes no alarm."""
+    A message (kind MESSAGE) is one too; it closes no alarm.
+
+    A source can use a `number` again for another alarm. `alarm_id` is of this one only: phones, answers and
+    receipts name it. It keeps the `mode` it began with, and no other mode sends anything for it."""
 
     alarm_id: str
+    number: str
+    mode: str
     kind: str
     opened_at: float  # when it came; `dispatched_at` is what the source says
     seen_at: float
     dispatched_at: float = 0.0
     rev: int = 0
     content: dict[str, Any] = field(default_factory=dict)
+    origin: str = ""  # the source that first told of it, or by hand
     placed_by: str = ""  # the source whose address and pin count
     called: list[str] = field(default_factory=list)  # codes
+    everybody: bool = False  # a code that rang everybody
     unknown_codes: list[str] = field(default_factory=list)
     group_keys: dict[str, str] = field(default_factory=dict)  # group key -> name
     groups: dict[str, list[str]] = field(default_factory=dict)  # person -> group names
@@ -156,6 +167,7 @@ class Incident:
     result: dict[str, Any] = field(default_factory=dict)  # what the caller of an alarm by hand got
     target: list[list[str]] = field(default_factory=list)  # whom an alarm by hand names
     ordered: str = ""  # the event of an alarm by hand
+    listed: list[str] = field(default_factory=list)  # everybody on the roster when it was decided
     hindered: dict[str, str] = field(default_factory=dict)  # `Directory.hindered` when it was decided
     pushes: dict[PushKey, Push] = field(default_factory=dict)
 
@@ -163,20 +175,22 @@ class Incident:
         return {k: v for k, v in vars(self).items() if k != "pushes"}
 
     def _next_rev(self, now: float) -> None:
-        """Always higher than any earlier one, also after a restart, and when a later alarm
-        gets the same number again: at least the time in seconds."""
+        """Always higher than any earlier one, also after a restart: at least the time in seconds."""
         self.rev = max(self.rev + 1, int(now))
 
     # -- the phones ---------------------------------------------------------------------
 
-    def latest(self, device_id: str | None) -> Push | None:
-        """The newest order that this phone has or gets, None when it does not know the alarm.
+    def latest(self, person_id: str, device_id: str | None) -> Push | None:
+        """The newest order that this phone has or gets for this person, None when it does not know the alarm.
+        With a new owner it is another phone: that person did not get the alarm.
         An update is none: it goes only to a phone that has one, or it would ring there."""
         return max(
             (
                 p
                 for p in self.pushes.values()
-                if p.device_id == device_id and p.kind != UPDATE and p.outcome in (PENDING, *_GOT)
+                if (p.person_id, p.device_id) == (person_id, device_id)
+                and p.kind != UPDATE
+                and p.outcome in (PENDING, *_GOT)
             ),
             key=lambda p: (p.rev, p.at),
             default=None,
@@ -205,7 +219,7 @@ class Incident:
         first = not self.called or bool(set(codes) - set(self.called))
         self.called += [c for c in codes if c not in self.called]
         if first:
-            self.hindered = dict(directory.hindered)
+            self._remember(directory)
         everybody = people.union(*(g.members for g in groups))
         for group in groups:
             self.group_keys[group.key] = group.name
@@ -218,7 +232,7 @@ class Incident:
         phones: list[Phone] = [
             (d.person_id, d.device_id)
             for d in directory.devices
-            if (d.device_id in device_ids or d.person_id in ring) and self.latest(d.device_id) is None
+            if (d.device_id in device_ids or d.person_id in ring) and self.latest(d.person_id, d.device_id) is None
         ]
         owners = {d.person_id for d in directory.devices}
         named = {p.person_id for p in self.pushes.values() if p.outcome == NO_PHONE}
@@ -236,35 +250,45 @@ class Incident:
             *self._add(self.kind, without, event, at, NO_PHONE),
         ]
 
+    def _remember(self, directory: Directory) -> None:
+        """For `reason`. Whose phones were called, and who left the roster since, keeps the earlier one."""
+        stays = self.with_phone() | (set(self.listed) - directory.people.keys())
+        before = {p: why for p, why in self.hindered.items() if p in stays}
+        self.hindered = before | {p: why for p, why in directory.hindered.items() if p not in stays}
+        self.listed = sorted(directory.people.keys() | set(self.listed))
+
     def unreached(self) -> frozenset[str]:
         """People with a phone whose push failed: the next word of the source tries them again."""
         failed = [p for p in self.pushes.values() if p.device_id and p.outcome in (FAILED, TIMEOUT, DEAD_TOKEN)]
-        return frozenset(p.person_id for p in failed if p.kind == self.kind and self.latest(p.device_id) is None)
+        return frozenset(
+            p.person_id for p in failed if p.kind == self.kind and self.latest(p.person_id, p.device_id) is None
+        )
 
     def _may_see(self, people: set[str]) -> None:
         self.ringing = sorted(people.union(self.ringing))
 
     def _to_update(self, directory: Directory, but: Iterable[Phone] = ()) -> list[Phone]:
-        phones: list[Phone] = [(d.person_id, d.device_id) for d in directory.devices if self.latest(d.device_id)]
+        phones: list[Phone] = [
+            (d.person_id, d.device_id) for d in directory.devices if self.latest(d.person_id, d.device_id)
+        ]
         return [p for p in phones if p not in but]
 
     def off_list(self, event: str, people: list[str], at: float) -> list[Push]:
         """Rows for the members of a group with nobody that the station rings."""
         return self._add(self.kind, [(p, None) for p in people], event, at, NOT_ON_LIST)
 
-    def take(self, directory: Directory, now: float) -> list[Push]:
-        """The pushes that no process sends any more, to be sent with the content of now. The
-        time limit counts from their event, for each one of its own."""
+    def take(self, directory: Directory, now: float, owner: str = "") -> list[Push]:
+        """The pushes that no process sends any more, to be sent with the content of now: only those of `owner`,
+        when it is given. The time limit counts from their event, for each one of its own."""
         phones = {(d.person_id, d.device_id) for d in directory.devices}
         taken = []
         for push in self.pushes.values():
-            if push.outcome != PENDING or push.until > now:
+            if push.outcome != PENDING or push.until > now or (owner and push.owner != owner):
                 continue
-            latest = self.latest(push.device_id)
+            latest = self.latest(push.person_id, push.device_id)
             if push.kind == UPDATE:
                 newer = any(
-                    p.kind == UPDATE and p.device_id == push.device_id and p.rev > push.rev
-                    for p in self.pushes.values()
+                    p.kind == UPDATE and p.key[3:] == push.key[3:] and p.rev > push.rev for p in self.pushes.values()
                 )
                 counts = not newer and latest is not None and latest.outcome == SENT
             else:
@@ -304,6 +328,8 @@ class Incident:
 
     def reason(self, person_id: str) -> str:
         """RINGS, or why this person does not ring, as it was when the alarm was decided."""
+        if person_id not in self.listed:
+            return NOT_ON_LIST
         if why := self.hindered.get(person_id):
             return why
         if person_id in self.with_phone():
@@ -331,8 +357,8 @@ def seal(payload_key: str, plaintext: bytes, aad: str, nonce: bytes) -> str:
 def payload(
     device: Device, alarm_id: str, rev: int, kind: str, ts: int, content: dict[str, Any], nonce: bytes = b""
 ) -> dict[str, str]:
-    """The `data` of one push: everything a person could read is in `c`. A `text` that is too
-    long is cut and marked; `address` never. `nonce` is for the test vector only."""
+    """The `data` of one push: everything a person could read is in `c`. What is too long is cut and marked,
+    `text` first and `address` last, so that it always fits and rings. `nonce` is for the test vector only."""
     nonce = nonce or os.urandom(12)
     data = {
         "v": "1",
@@ -344,26 +370,28 @@ def payload(
     }
     room = MAX_DATA_BYTES - len(json.dumps({**data, "c": ""}))
 
-    def plain(text: str) -> bytes:
-        return json.dumps({**content, "text": text}, ensure_ascii=False, separators=(",", ":")).encode()
+    said = dict(content)
 
-    def fits(text: str) -> bool:
-        return (len(plain(text)) + 16 + 2) // 3 * 4 <= room
+    def plain() -> bytes:
+        return json.dumps(said, ensure_ascii=False, separators=(",", ":")).encode()
 
-    text = str(content.get("text") or "")
-    if not fits(text):
+    def fits() -> bool:
+        return (len(plain()) + 16 + 2) // 3 * 4 <= room
+
+    for name in ("text", "group", "title", "address"):
+        if fits():
+            break
+        whole = str(said.get(name) or "")
         # The longest start that fits: a character can take 1 to 6 bytes.
-        low, high = 0, len(text)
+        low, high = 0, len(whole)
         while low < high:
             middle = (low + high + 1) // 2
-            if fits(f"{text[:middle]} …"):
-                low = middle
-            else:
-                high = middle - 1
-        text = f"{text[:low].rstrip()} …"
+            said[name] = f"{whole[:middle]} …"
+            low, high = (middle, high) if fits() else (low, middle - 1)
+        said[name] = f"{whole[:low].rstrip()} …" if whole else ""
     return {
         **data,
-        "c": seal(device.payload_key, plain(text), f"{alarm_id}|{rev}|{kind}|{ts}", nonce),
+        "c": seal(device.payload_key, plain(), f"{alarm_id}|{rev}|{kind}|{ts}", nonce),
     }
 
 
@@ -414,3 +442,8 @@ def fcm_message(device: Device, data: dict[str, str], ends_at: float, now: float
 def dispatch_id(external_ref: str) -> str:
     """The alarm id of an alarm by hand: the same reference is the same alarm."""
     return f"hand-{hashlib.sha256(external_ref.encode()).hexdigest()[:12]}"
+
+
+def occurrence_id(number: str, at: float) -> str:
+    """The alarm id of an alarm of a source that came `at`. No number has a «~»."""
+    return f"{number}~{int(at):x}"

@@ -130,6 +130,19 @@ final class CrewPushTests: XCTestCase {
         }
     }
 
+    /// A test and its news say so; an alarm behind a test of the same id is an alarm.
+    func testOnlyATestSaysThatNobodyHasToCome() {
+        let text = CrewPush.Text(title: "Probe", address: "Teststrasse 1"), known = CrewAlarm.after(push("test"), text, known: nil, now: now)
+        let real = CrewAlarm.after(push("alarm"), text, known: nil, now: now)
+        for shown in [push("test").words(text), push("update", rev: 11).words(text, known)] {
+            XCTAssertEqual([shown.title, shown.body], ["Test – niemand muss kommen", "Probe\nTeststrasse 1"])
+        }
+        XCTAssertEqual(push("alarm", rev: 11).words(text, known).title, "Probe")
+        XCTAssertEqual(push("update", rev: 11).words(text, real).title, "Neue Angaben: Probe")
+        XCTAssertFalse(push("update").isTest(nil), "news of something unknown is an alarm")
+        XCTAssertTrue(push("test").rings(nil, now: now))
+    }
+
     /// Two hours wrong in either direction: the station's time decides.
     func testWrongPhoneClock() throws {
         let sent = now.timeIntervalSince1970

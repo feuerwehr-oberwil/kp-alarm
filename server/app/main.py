@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from pydantic import BaseModel
 from sqlalchemy import text
 
-from . import brand, jobs, ringing, web
+from . import brand, jobs, limits, ringing, web
 from .admin import api as admin_api
 from .crew import agenda_api, alarm_api
 from .crew import api as crew_api
@@ -51,6 +51,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
 
 
 app = FastAPI(title=brand.NAME, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+limits.guard(app)
 web.guard(app)
 for part in (crew_api, alarm_api, agenda_api, intake, consumers, admin_api):
     app.include_router(part.router)
@@ -74,6 +75,8 @@ class ConfigOut(BaseModel):
     #: None = the app's own colour
     accent: str | None
     center: Center | None
+    play_store_url: str | None = None
+    app_store_url: str | None = None
 
 
 @app.get("/api/config", response_model=ConfigOut)
@@ -85,6 +88,8 @@ async def config() -> ConfigOut:
         logo_url=settings.logo_url or None,
         accent=settings.accent or None,
         center=settings.center,
+        play_store_url=settings.play_store_url or None,
+        app_store_url=settings.app_store_url or None,
     )
 
 

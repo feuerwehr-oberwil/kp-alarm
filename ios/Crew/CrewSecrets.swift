@@ -48,6 +48,8 @@ extension CrewBox {
 extension CrewAlarm {
     /// The buttons «Ich komme» and «Ich komme nicht» (App/CrewNotices).
     static let category = "crew.alarm"
+    /// The one button «Gehört» of a test.
+    static let testCategory = "crew.test"
     static let sound = "pager"
     /// in a notice's `userInfo`: the sign-in it was shown for
     static let member = "member"

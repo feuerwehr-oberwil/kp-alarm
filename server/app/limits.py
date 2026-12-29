@@ -1,11 +1,63 @@
-"""Rate limits for what a stranger can call, and who a request comes from."""
+"""Limits for what a stranger can call – how often, and how much – and who a request comes from."""
 
 import ipaddress
 import time
 
-from fastapi import HTTPException, Request, status
+from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .settings import settings
+
+#: bytes of a request's body
+BODY = 128 * 1024
+#: for the ones that name many people, and for an alarm: it is never refused for the length of its text
+LONG_BODY = 1024 * 1024
+_LONG = ("/api/intake/", "/api/station/", "/api/admin/dispatch")
+
+
+class BodyLimit:
+    """Reads the whole body before anybody parses it, and answers 413 to one that is too long."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+        limit = LONG_BODY if scope["path"].startswith(_LONG) else BODY
+        body, more = bytearray(), True
+        while more:
+            message = await receive()
+            if message["type"] != "http.request":  # the caller is gone
+                return
+            body += message.get("body", b"")
+            more = message.get("more_body", False)
+            if len(body) > limit:
+                await JSONResponse({"detail": "Too long"}, status.HTTP_413_CONTENT_TOO_LARGE)(scope, receive, send)
+                return
+        whole: Message | None = {"type": "http.request", "body": bytes(body), "more_body": False}
+
+        async def replay() -> Message:
+            nonlocal whole
+            message, whole = whole, None
+            return message or await receive()
+
+        await self._app(scope, replay, send)
+
+
+async def _invalid(_request: Request, error: Exception) -> JSONResponse:
+    """Where a request is wrong and why, without what it said: that can be a secret."""
+    assert isinstance(error, RequestValidationError)  # noqa: S101
+    detail = [{k: e[k] for k in ("type", "loc", "msg")} for e in error.errors()]
+    return JSONResponse({"detail": detail}, status.HTTP_422_UNPROCESSABLE_CONTENT)
+
+
+def guard(app: FastAPI) -> None:
+    app.add_middleware(BodyLimit)
+    app.add_exception_handler(RequestValidationError, _invalid)
 
 
 class Limiter:

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from sqlalchemy import delete, func, insert, or_, select, text
+from sqlalchemy import and_, delete, func, insert, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from .book import INCIDENT_TTL_S, Book, Copy, Done, Event, Order, due_at, from_state
@@ -113,22 +113,16 @@ class Store:
             named = {e["alarm_id"] for e in events if "alarm_id" in e} | {p.alarm_id for p in results}
             found = await session.scalars(
                 select(SendAlarm).where(
-                    SendAlarm.mode == book.mode,
                     or_(
                         SendAlarm.alarm_id.in_(named),
                         SendAlarm.seen_at > now - INCIDENT_TTL_S,
-                        SendAlarm.due_at.is_not(None),
+                        and_(SendAlarm.mode == book.mode, SendAlarm.due_at.is_not(None)),
                     ),
                 )
             )
             alarms = {row.alarm_id: row for row in found}
             for alarm_id, row in alarms.items():
                 book.open[alarm_id] = from_state(row.data)
-            if by_hand := {e["alarm_id"] for e in events if e["name"] == "dispatch"}:
-                others = await session.scalars(
-                    select(SendAlarm).where(SendAlarm.alarm_id.in_(by_hand), SendAlarm.mode != book.mode)
-                )
-                book.earlier = {row.alarm_id: one for row in others if (one := from_state(row.data)).result}
             pushes = await self._pushes(session, book) if alarms else {}
 
             for push in results:
@@ -146,13 +140,14 @@ class Store:
                 if row_ := alarms.get(alarm_id):
                     _update(row_, fields)
                 else:
-                    await session.execute(insert(SendAlarm).values(alarm_id=alarm_id, mode=book.mode, **fields))
+                    of = {"alarm_id": alarm_id, "number": one.number, "mode": one.mode}
+                    await session.execute(insert(SendAlarm).values(**of, **fields))
                 for push in one.pushes.values():
                     fields = {name: getattr(push, name) for name in _PUSH}
                     if sent := pushes.get(push.key):
                         _update(sent, fields)
                     else:
-                        new.append({"at": datetime.fromtimestamp(push.at, UTC), "mode": book.mode, **fields})
+                        new.append({"at": datetime.fromtimestamp(push.at, UTC), "mode": one.mode, **fields})
             if new:
                 await session.execute(insert(SendPush), new)
         return Step(book, directory, done)
@@ -160,33 +155,28 @@ class Store:
     async def _pushes(self, session: AsyncSession, book: Book) -> dict[Any, SendPush]:
         """Give each open alarm its pushes, and return their rows by `Push.key`."""
         rows = {}
-        found = await session.scalars(
-            select(SendPush).where(SendPush.mode == book.mode, SendPush.alarm_id.in_(book.open))
-        )
-        for row in found:
+        for row in await session.scalars(select(SendPush).where(SendPush.alarm_id.in_(book.open))):
             push = Push(at=row.at.timestamp(), **{name: getattr(row, name) for name in _PUSH})
-            one = book.open[row.alarm_id]
-            # An earlier alarm can have had the same number.
-            if push.at > one.opened_at - 1:
-                one.pushes[push.key] = push
-                rows[push.key] = row
+            book.open[row.alarm_id].pushes[push.key] = push
+            rows[push.key] = row
         return rows
 
     async def result(self, alarm_id: str) -> dict[str, Any] | None:
         """What the caller of this alarm by hand got, in any mode. For while sending is off."""
         async with self.session() as session:
-            found = await session.scalars(select(SendAlarm).where(SendAlarm.alarm_id == alarm_id))
-            return next((one.result for row in found if (one := from_state(row.data)).result), None)
+            row = await session.get(SendAlarm, alarm_id)
+            return (from_state(row.data).result or None) if row else None
 
-    async def alarm(self, alarm_id: str, mode: str) -> Incident | None:
-        """One alarm of any age, with its pushes."""
+    async def latest(self, number: str) -> Incident | None:
+        """The last alarm with this number, of any age and mode, with its pushes."""
+        newest = select(SendAlarm).where(SendAlarm.number == number).order_by(SendAlarm.seen_at.desc()).limit(1)
         async with self.session() as session:
-            row = await session.get(SendAlarm, (alarm_id, mode))
+            row = await session.scalar(newest)
             if row is None:
                 return None
-            book = Book("", mode, open={alarm_id: from_state(row.data)})
+            book = Book("", row.mode, open={row.alarm_id: from_state(row.data)})
             await self._pushes(session, book)
-            return book.open[alarm_id]
+            return book.open[row.alarm_id]
 
     async def is_due(self, mode: str) -> bool:
         """Whether `take` has something to do."""
@@ -210,10 +200,12 @@ async def last_push(db: AsyncSession) -> SendPush | None:
 
 
 async def phones_sent(db: AsyncSession, alarm_ids: Sequence[str]) -> dict[str, int]:
-    """Alarm to the number of phones that Google took it for."""
+    """Alarm to the number of phones that Google took it for, or that a trial would have rung."""
     rows = await db.execute(
         select(SendPush.alarm_id, func.count(func.distinct(SendPush.device_id)))
-        .where(SendPush.alarm_id.in_(alarm_ids), SendPush.kind != "update", SendPush.outcome == "sent")
+        .where(
+            SendPush.alarm_id.in_(alarm_ids), SendPush.kind != "update", SendPush.outcome.in_(("sent", "would_ring"))
+        )
         .group_by(SendPush.alarm_id)
     )
     return dict(rows.all())

@@ -40,7 +40,7 @@ final class NotifyService: UNNotificationServiceExtension {
 
         // behind a faster update the newer words stay
         let known = box.alarm(push.id), alarm = CrewAlarm.after(push, text, known: known)
-        let words = push.words(push.kind == .message ? text : alarm.text)
+        let words = push.words(push.kind == .message ? text : alarm.text, known)
         change { $0.title = words.title; $0.body = words.body; $0.userInfo[CrewAlarm.member] = box.member }
         guard push.kind != .message else { return finish() }
         let rings = push.rings(known, muted: muted, now: shared.clock?.now())
@@ -54,7 +54,7 @@ final class NotifyService: UNNotificationServiceExtension {
             box.save(alarm)
         }
         lock.unlock()
-        if push.kind != .standdown { change { $0.categoryIdentifier = CrewAlarm.category } }
+        if push.kind != .standdown { change { $0.categoryIdentifier = push.isTest(known) ? CrewAlarm.testCategory : CrewAlarm.category } }
         clear(push, alarm) {
             guard Self.critical, rings else { return self.finish() }
             UNUserNotificationCenter.current().getNotificationSettings { now in

@@ -12,8 +12,11 @@ final class CrewNotices: NSObject, UNUserNotificationCenterDelegate {
         center.delegate = self
         // no option: neither unlocks the phone nor opens the app
         let actions = [UNNotificationAction(identifier: "coming", title: "Ich komme"), UNNotificationAction(identifier: "not_coming", title: "Ich komme nicht")]
-        center.setNotificationCategories([UNNotificationCategory(identifier: CrewAlarm.category, actions: actions, intentIdentifiers: [],
-                                                                 hiddenPreviewsBodyPlaceholder: "Adresse nach dem Entsperren", options: [.hiddenPreviewsShowTitle])])
+        // «Gehört» goes to the station as «coming», like the page's
+        let heard = [UNNotificationAction(identifier: "coming", title: "Gehört")]
+        center.setNotificationCategories(Set([(CrewAlarm.category, actions), (CrewAlarm.testCategory, heard)].map {
+            UNNotificationCategory(identifier: $0, actions: $1, intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: "Adresse nach dem Entsperren", options: [.hiddenPreviewsShowTitle])
+        }))
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,

@@ -83,13 +83,18 @@ struct CrewPush {
         }
     }
 
+    /// A test, or news of one: it rings like an alarm, but nobody has to come. An `alarm` never counts as one, whatever
+    /// the phone knows of it.
+    func isTest(_ known: CrewAlarm?) -> Bool { kind == .test || (kind == .update && known?.kind == .test) }
+
     /// The words on the lock screen. ⚠️ Of an alarm only its type and address: `text` is for the opened app.
-    func words(_ text: Text) -> (title: String, body: String) {
-        switch kind {
-        case .alarm: (text.title, text.address)
-        case .test: ("Testalarm: \(text.title)", text.address)
+    func words(_ text: Text, _ known: CrewAlarm? = nil) -> (title: String, body: String) {
+        let what = [text.title, text.address].filter { !$0.isEmpty }.joined(separator: "\n")
+        if isTest(known) { return ("Test – niemand muss kommen", what) }
+        return switch kind {
+        case .alarm, .test: (text.title, text.address)
         case .update: ("Neue Angaben: \(text.title)", text.address)
-        case .standdown: ("Nicht mehr einrücken", [text.title, text.address].filter { !$0.isEmpty }.joined(separator: "\n"))
+        case .standdown: ("Nicht mehr einrücken", what)
         case .message: (text.title, text.text)
         }
     }

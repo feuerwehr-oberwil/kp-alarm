@@ -62,6 +62,22 @@ test('from the first admin to an alarm that is answered', async ({ page: admin, 
   await admin.keyboard.press('Escape')
   await expect(admin.getByRole('region', { name: 'Letzter Alarm' })).toContainText('1 kommen')
 
+  // a test rings her too, asks for no answer, and is not the last alarm
+  await admin.getByRole('button', { name: 'Testalarm' }).click()
+  await admin.getByRole('button', { name: 'Gruppe Nord · 8' }).click()
+  await admin.getByRole('button', { name: '1 Telefon alarmieren' }).click()
+  await admin.getByRole('button', { name: 'Alarmieren', exact: true }).click()
+  await expect(admin.locator('[data-outcome=partial]')).toBeVisible()
+  await member.reload()
+  await expect(member.getByText('Niemand muss kommen')).toHaveCount(1)
+  await expect(member.getByRole('button', { name: /Ich komme/ })).toHaveCount(0)
+  await member.getByRole('button', { name: 'Gehört' }).click()
+  await expect(admin.getByRole('dialog').getByText(/^1 gehört/)).toBeVisible({ timeout: 12_000 })
+  await admin.keyboard.press('Escape')
+  await admin.reload()
+  await expect(admin.getByRole('region', { name: 'Letzter Alarm' })).toContainText('Nachalarm')
+  await expect(step(admin, 'intake')).toContainText('Von Hand')
+
   // a lost phone
   await admin.getByRole('button', { name: 'Leute' }).click()
   await admin.getByRole('button', { name: /^Muster Eva/ }).click()
@@ -84,6 +100,7 @@ test('a source brings an alarm, and a short file waits for the admin', async ({ 
   const compared = await page.request.post('/api/intake/alarms/2030-1/compare', { headers, data: { provider: 'musterdorf', ids: ['3', 'x-99'] } })
   expect(compared.ok(), await compared.text()).toBe(true)
   await page.getByRole('button', { name: /Brand klein, Lindenweg 4/ }).click()
+  await expect(page.getByRole('dialog')).toContainText('Nr. 2030-1')
   const comparison = page.getByRole('region', { name: 'Musterdorf hat auch erreicht' })
   await expect(comparison).toContainText('Beispiel Max')
   await expect(comparison).toContainText('Hier nicht in der Liste')
@@ -93,6 +110,7 @@ test('a source brings an alarm, and a short file waits for the admin', async ({ 
   await page.getByRole('button', { name: 'Verbindungen' }).click()
   await page.getByRole('button', { name: 'Jetzt lesen' }).click()
   await expect(page.locator('[data-file=groups]')).toContainText('zurückgehalten')
+  await expect(page.locator('[data-file=groups]')).toContainText('würden wegfallen')
   await page.getByRole('button', { name: 'Übersicht' }).click()
   await expect(step(page, 'people')).toContainText('1 Datei wartet')
   await step(page, 'people').getByRole('button', { name: 'Gruppen prüfen' }).click()

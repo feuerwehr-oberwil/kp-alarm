@@ -56,7 +56,7 @@ export function AlarmScreen({ alarm, other, onOther, onBack, onAnswer }: {
         <div>
           <h1 className={ask ? s.alarmTitle : s.pageTitle}>{alarm.title}</h1>
           <p className={s.address}>{alarm.address}</p>
-          {alarm.text && <p className={s.lead}>{alarm.text}</p>}
+          {alarm.text && alarm.text !== C.testText && <p className={s.lead}>{alarm.text}</p>}
           {alarm.test && open && <p className={s.lead}>{C.testText}</p>}
         </div>
         {!open && <p className={s.note} role="status">{alarm.closed ? C.closedText : C.overText}</p>}

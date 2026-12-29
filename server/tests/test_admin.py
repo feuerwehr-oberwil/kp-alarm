@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 
 from app import mail
 from app.admin.__main__ import grant
+from app.keys import hash_secret
 from app.models import AdminLink, AdminSession, Person
 from tests.support import (
     SOURCE_KEY,
@@ -61,7 +62,8 @@ async def test_a_link_by_mail_works_once_for_an_admin(client, mails, db):
     # the answer tells nobody who is an admin
     assert answers == [(202, "null")] * 3
     (sent,) = mails
-    assert sent["external_ref"].startswith("admin:") and sent["to"] == "anna@example.org"
+    # to the address on the list, not as it was typed
+    assert sent["purpose"] == "admin" and sent["external_ref"].startswith("admin:") and sent["to"] == "Anna@example.org"
     where, _, secret = sent["link"].partition("#")
     assert where == f"{URL}/admin" and sent["expires_at"] < datetime.now(UTC) + timedelta(minutes=16)
     assert secret not in (await db.scalars(select(AdminLink.token_hash))).one()
@@ -77,14 +79,17 @@ async def test_a_link_by_mail_works_once_for_an_admin(client, mails, db):
     assert (await client.get("/api/admin/me")).status_code == 401
 
 
-async def test_an_old_or_a_replaced_link_is_refused(client, mails, db):
-    for _ in range(2):
+async def test_asking_again_ends_no_link_but_using_one_ends_the_others(client, mails, db):
+    for _ in range(3):
         await _asks(client, "anna@example.org")
-    first, second = [m["link"].partition("#")[2] for m in mails]
-    assert (await client.post("/api/admin/session", json={"secret": first})).status_code == 401
-    (await db.scalars(select(AdminLink))).one().expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    first, second, third = [m["link"].partition("#")[2] for m in mails]
+    for row in await db.scalars(select(AdminLink).where(AdminLink.token_hash == hash_secret(first))):
+        row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await db.commit()
-    assert (await client.post("/api/admin/session", json={"secret": second})).status_code == 401
+    codes = [
+        (await browser().post("/api/admin/session", json={"secret": s})).status_code for s in (first, second, third)
+    ]
+    assert codes == [401, 204, 401]
 
 
 async def test_many_wishes_send_few_mails(client, mails):
@@ -143,12 +148,15 @@ async def test_the_overview_shows_the_way_of_an_alarm(client, google, village, d
     r = await client.put("/api/intake/alarms/A-1", json=fire(), headers=bearer(SOURCE_KEY))
     await google.settled()
     anna = await sign_in(db, village["anna"])
-    receipt = {"alarm_id": "A-1", "rev": r.json()["rev"], "device_id": "phone-anna", "rang": True}
+    alarm_id = r.json()["alarm_id"]
+    receipt = {"alarm_id": alarm_id, "rev": r.json()["rev"], "device_id": "phone-anna", "rang": True}
     await anna.post("/api/crew/receipts", json=[{**receipt, "received_at": datetime.now(UTC).isoformat()}])
-    await anna.put("/api/crew/alarms/A-1/answer", json={"answer": "coming", "at": datetime.now(UTC).isoformat()})
+    await anna.put(
+        f"/api/crew/alarms/{alarm_id}/answer", json={"answer": "coming", "at": datetime.now(UTC).isoformat()}
+    )
     got = await page.get("/api/admin/overview")
     seen = got.json()
-    assert (seen["mode"], seen["sources"][0]["alarm_id"], seen["last_push"]["outcome"]) == ("live", "A-1", "sent")
+    assert (seen["mode"], seen["sources"][0]["alarm_id"], seen["last_push"]["outcome"]) == ("live", alarm_id, "sent")
     last = seen["last_alarm"]
     assert (last["phones"], last["received"], last["rang"], last["counts"]["coming"]) == (2, 1, 1, 1)
     assert last["first_answer_at"]

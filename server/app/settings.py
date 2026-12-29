@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, m
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from . import brand
+from .sending.book import BY_HAND
 from .station.area import HomeArea
 from .station.next_group import NextGroupRule
 
@@ -86,6 +87,9 @@ class Settings(BaseSettings):
     #: language of the pages
     locale: str = Field(default="de-CH", pattern=r"^[a-z]{2}(-[A-Z]{2})?$")
     logo_url: str = ""
+    #: where the apps are; unset = no button
+    play_store_url: str = ""
+    app_store_url: str = ""
     #: colour of the pages, ``#rrggbb``; unset = the app's own
     accent: str = Field(default="", pattern=r"^(#[0-9a-fA-F]{6})?$")
     #: ``[longitude, latitude]``, where a map opens
@@ -111,7 +115,7 @@ class Settings(BaseSettings):
     def _public(cls, url: str) -> str:
         return _https(url, local=True).rstrip("/")
 
-    @field_validator("mail_url", "einsatz_url", "logo_url")
+    @field_validator("mail_url", "einsatz_url", "logo_url", "play_store_url", "app_store_url")
     @classmethod
     def _secure(cls, url: str) -> str:
         return _https(url)
@@ -127,6 +131,8 @@ class Settings(BaseSettings):
         keys = [*self.intake_keys.values(), *(c.key for c in self.consumer_keys.values())]
         if len({k.get_secret_value() for k in keys}) < len(keys):
             raise ValueError("two sources or consumers have the same key")
+        if BY_HAND in self.intake_keys:
+            raise ValueError(f"no source can have the name {BY_HAND}")
         if self.push_mode == "live":
             try:
                 account = json.loads(self.fcm_service_account.get_secret_value())

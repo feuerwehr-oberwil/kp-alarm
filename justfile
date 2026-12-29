@@ -63,6 +63,10 @@ web-ci:
 ios-ci:
     node ios/scripts/ci.mjs
 
+# The main paths in a browser, against a real server. Not part of `just ci`: it builds the pages and takes longer
+e2e: _db setup
+    cd web && pnpm e2e
+
 # The alarm sounds are what their script makes
 sounds-test:
     node --test sounds/make.test.mjs

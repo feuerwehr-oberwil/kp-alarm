@@ -44,6 +44,22 @@ final class NotifyTests: XCTestCase {
         XCTAssertEqual([end.title, end.categoryIdentifier], ["Nicht mehr einrücken", ""])
     }
 
+    /// It rings like an alarm and asks for no answer.
+    func testATestHasOneButton() async {
+        let test = await shown("test", "t", rev: 1)
+        XCTAssertNotNil(test.sound)
+        XCTAssertEqual(test.interruptionLevel, .timeSensitive)
+        XCTAssertEqual([test.title, test.body, test.categoryIdentifier], ["Test – niemand muss kommen", "Brand mittel\nMusterdorf, Teststrasse 37", CrewAlarm.testCategory])
+        let known = await UNUserNotificationCenter.current().notificationCategories()
+        func buttons(_ id: String) -> [String] { known.first { $0.identifier == id }?.actions.map(\.title) ?? [] }
+        XCTAssertEqual(buttons(test.categoryIdentifier), ["Gehört"])
+        XCTAssertEqual(buttons(CrewAlarm.category), ["Ich komme", "Ich komme nicht"])
+        // the same id in earnest
+        let alarm = await shown("alarm", "t", rev: 2)
+        XCTAssertNotNil(alarm.sound)
+        XCTAssertEqual([alarm.title, alarm.categoryIdentifier], ["Brand mittel", CrewAlarm.category])
+    }
+
     func testAnUpdateWithoutItsAlarmRings() async {
         let update = await shown("update", "b", rev: 5)
         XCTAssertNotNil(update.sound)

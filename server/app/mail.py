@@ -1,7 +1,8 @@
 """Handing links to the station's own mail service. This server sends no mail itself.
 
-``MAIL_URL`` is a service of the station: it gets one ``POST {external_ref, to, name, link, expires_at}`` per
-person with the key ``MAIL_KEY``, and any 2xx means it took the mail over. ``external_ref`` names the link
+``MAIL_URL`` is a service of the station: it gets one
+``POST {purpose, external_ref, to, name, link, expires_at}`` per person with the key ``MAIL_KEY``, and any 2xx means
+it took the mail over. It writes the text for each ``purpose``. ``external_ref`` names the link
 (``invite:…`` for a member, ``admin:…`` for the admin page), so a second try sends no second mail. ⚠️ ``to`` and
 ``link`` never go into a log or an error text: the link signs a person in.
 """
@@ -11,7 +12,7 @@ import contextlib
 import logging
 from collections.abc import Sequence
 from datetime import datetime
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 import httpx
 
@@ -27,6 +28,7 @@ ATTEMPTS = 2
 
 
 class Mail(NamedTuple):
+    purpose: Literal["invitation", "admin"]
     external_ref: str
     to: str
     name: str

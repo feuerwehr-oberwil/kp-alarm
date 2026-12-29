@@ -37,8 +37,9 @@ async def tick(number: int) -> None:
     """One failed job stops no other. Two processes at once do the same twice, which harms nothing."""
     for job in (_files, *(CLEAN if number % CLEAN_EVERY == 0 else ())):
         try:
-            async with sessions.begin() as db:
+            async with sessions() as db:
                 await job(db)
+                await db.commit()
         except Exception as e:  # noqa: BLE001 – the text of an error can quote a row
             logger.error("%s.%s failed: %s", job.__module__, job.__name__, type(e).__name__)
 
