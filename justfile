@@ -29,7 +29,7 @@ dev: _db setup
 
 # Every check, in parallel
 [parallel]
-ci: server-lint server-types server-schema server-test web-ci
+ci: server-lint server-types server-schema server-test web-ci sounds-test android-ci
 
 server-lint:
     cd server && uv run ruff format --check . && uv run ruff check .
@@ -58,6 +58,28 @@ server-test *args: _db
 # The web part's own `ci` script, once it exists
 web-ci:
     @if [ -f web/package.json ]; then cd web && pnpm run ci; else echo "web: nothing yet"; fi
+
+# The alarm sounds are what their script makes
+sounds-test:
+    node --test sounds/make.test.mjs
+
+# Tests and lint of the Android app. The pages stay out: the web part may be building them at this moment
+android-ci:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -z "${ANDROID_HOME:-}" ] || [ -z "${JAVA_HOME:-}" ]; then echo "android: SKIPPED, ANDROID_HOME and JAVA_HOME are not set"; exit; fi
+    cd android && ./gradlew -q testDebugUnitTest lintRelease -x web
+
+# The pages and a debug APK (android/app/build/outputs/apk/debug)
+android-debug:
+    cd web && pnpm build:android
+    cd android && ./gradlew -q assembleDebug
+
+# The signed Android release and its check: `just android-release`, `just android-release --without-firebase`
+android-release *args:
+    cd web && pnpm build:android
+    cd android && ./gradlew -q bundleRelease assembleRelease
+    python3 android/scripts/check-release.py {{args}}
 
 # Write server/openapi.json (the web part makes its types from it)
 openapi:

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One colour, for themed icons. Made by android/scripts/icons.mjs out of web/icons/icon.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="0.14" android:scaleY="0.14" android:translateX="18.16" android:translateY="18.16">
+        <group android:scaleX="1" android:translateX="256"><path android:strokeColor="#FFFFFFFF" android:strokeWidth="24" android:strokeLineCap="round" android:pathData="M116 206q26 46 0 92" /></group>
+        <group android:scaleX="1" android:translateX="256"><path android:strokeColor="#FFFFFFFF" android:strokeWidth="24" android:strokeLineCap="round" android:pathData="M154 176q46 76 0 152" /></group>
+        <group android:scaleX="-1" android:translateX="256"><path android:strokeColor="#FFFFFFFF" android:strokeWidth="24" android:strokeLineCap="round" android:pathData="M116 206q26 46 0 92" /></group>
+        <group android:scaleX="-1" android:translateX="256"><path android:strokeColor="#FFFFFFFF" android:strokeWidth="24" android:strokeLineCap="round" android:pathData="M154 176q46 76 0 152" /></group>
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="24" android:strokeLineCap="round" android:pathData="M202,92 H310 A34,34 0 0 1 344,126 V378 A34,34 0 0 1 310,412 H202 A34,34 0 0 1 168,378 V126 A34,34 0 0 1 202,92 Z" />
+    </group>
+</vector>

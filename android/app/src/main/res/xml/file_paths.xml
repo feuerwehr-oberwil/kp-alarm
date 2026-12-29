@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- web/src/lib/native/share.ts writes there; another app gets only the one file it is handed -->
+<paths>
+    <cache-path name="handed" path="." />
+</paths>
