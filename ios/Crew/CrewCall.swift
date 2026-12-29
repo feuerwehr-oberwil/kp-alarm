@@ -42,7 +42,7 @@ enum CrewCall {
     /// ⚠️ Only the station's own word settles anything: a proxy on the way answers too, also with 200 or 403. So a success
     /// is JSON, and a refusal is final only with the station's `detail.code`. `press`: an answer to an alarm is there once the station says which one it holds.
     static func outcome(_ status: Int?, _ body: Data, press: Bool = false) -> Outcome {
-        guard let status, let said = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return .later }
+        guard let status, (try? JSONSerialization.jsonObject(with: body)) is [String: Any] else { return .later }
         switch status {
         case 200..<300: return press && holds(body) == nil ? .later : .done
         case 401, 408, 425, 429: return .later

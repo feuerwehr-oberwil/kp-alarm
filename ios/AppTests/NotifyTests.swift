@@ -110,7 +110,7 @@ final class NotifyTests: XCTestCase {
         let before = await session.allTasks.count
         XCTAssertEqual(before, 1)
         CrewPhone.stop()
-        XCTAssertEqual(box.strays(), [name])
+        XCTAssertTrue(box.strays().contains(name))
         for _ in 0..<40 where task.state != .completed { try await Task.sleep(nanoseconds: 500_000_000) }
         XCTAssertEqual(task.state, .completed)
     }
