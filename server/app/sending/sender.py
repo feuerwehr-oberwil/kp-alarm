@@ -289,12 +289,14 @@ class Sender:
         person_ids: Sequence[str] = (),
         device_ids: Sequence[str] = (),
         person_id: str | None = None,
+        named: Sequence[str] = (),
     ) -> Reply:
         """An alarm, a test or a message by hand. The same `external_ref` gets the first result again
         (`repeated`), also after a restart or in another mode, and rings nobody; for other people it is
         refused. A new one is refused when the mode is not `expected_mode` (None for any), when a target is not
         there, or when `device_ids` are not the phones of `person_id`. All this is decided in the step that
         takes the order. Without the database it is refused too, and never sent later: the caller tries again.
+        `named`: what the caller called some of `person_ids`; a repeat is compared by that.
         Returns before the pushes end: `phones` ring now, and of the people it names `without_phone` have none
         and `not_on_list` are not rung by the station."""
         order = _event(
@@ -307,6 +309,7 @@ class Sender:
             person_ids=list(person_ids),
             device_ids=list(device_ids),
             person_id=person_id,
+            named=list(named),
         )
         arrived = time.monotonic()
         done = await self._write([order])

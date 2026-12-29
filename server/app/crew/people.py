@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..db import execute_dml
 from ..models import PERSONAL_SECRETS, Device, Invite, InviteClick, Person, PhoneSession
 from ..station import files
-from .schemas import TargetGroup
 
 #: The group whose members may write messages.
 OFFICERS_KEY = "officers"
@@ -51,11 +50,6 @@ async def lock(db: AsyncSession, person_ids: Iterable[uuid.UUID]) -> set[uuid.UU
         .with_for_update(key_share=True)
     )
     return {person_id for person_id, active in rows if active}
-
-
-def targets(groups: Iterable[Group]) -> list[TargetGroup]:
-    """The groups as a page or a program offers them."""
-    return [TargetGroup(key=g.key, name=g.name, short=g.short, kind=g.kind, people=len(g.members)) for g in groups]
 
 
 async def groups(db: AsyncSession) -> list[Group]:

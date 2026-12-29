@@ -254,7 +254,7 @@ class Book:
     def _on_dispatch(self, event: Event, directory: Directory, now: float) -> Done:
         """An alarm, a test or a message by hand. A reference that was taken before gets its first result,
         whatever has changed since – but not for other people. Only the database decides one."""
-        target = [sorted(set(event[k])) for k in ("group_keys", "person_ids", "device_ids")]
+        target = [sorted(set(event[k])) for k in ("group_keys", "named", "device_ids")]
         known = self.open.get(event["alarm_id"])
         first = known if known and known.result else self.earlier.get(event["alarm_id"])
         if first:

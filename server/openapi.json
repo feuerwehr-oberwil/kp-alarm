@@ -1545,13 +1545,62 @@
         }
       }
     },
+    "/api/station/state": {
+      "get": {
+        "tags": [
+          "station"
+        ],
+        "summary": "State",
+        "operationId": "state_api_station_state_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StateOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/station/groups": {
       "get": {
         "tags": [
           "station"
         ],
         "summary": "Groups",
-        "description": "The groups an alarm or a message can go to.",
+        "description": "The groups an alarm or a message can go to, and how many phones it would ring now.",
         "operationId": "groups_api_station_groups_get",
         "parameters": [
           {
@@ -3104,6 +3153,13 @@
             "type": "string",
             "title": "Name"
           },
+          "identities": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalId"
+            },
+            "type": "array",
+            "title": "Identities"
+          },
           "answer": {
             "anyOf": [
               {
@@ -3178,6 +3234,7 @@
         "required": [
           "person_id",
           "name",
+          "identities",
           "answer",
           "answered_at",
           "received",
@@ -3788,6 +3845,14 @@
             "type": "array",
             "maxItems": 5000,
             "title": "Person Ids"
+          },
+          "identities": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalId"
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "title": "Identities"
           }
         },
         "type": "object",
@@ -3822,6 +3887,14 @@
             "title": "Not On List",
             "default": 0
           },
+          "unknown": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalId"
+            },
+            "type": "array",
+            "title": "Unknown",
+            "default": []
+          },
           "repeated": {
             "type": "boolean",
             "title": "Repeated",
@@ -3835,7 +3908,7 @@
               "none"
             ],
             "title": "Outcome",
-            "description": "``all``: sent to everybody it names. ``partial``: not to some, see ``without_phone`` and\n``not_on_list``. ``none``: sent to nobody.",
+            "description": "``all``: sent to everybody it names. ``partial``: not to some, see ``without_phone`` and\n``not_on_list`` and ``unknown``. ``none``: sent to nobody.",
             "readOnly": true
           }
         },
@@ -3938,6 +4011,29 @@
         ],
         "title": "ExpectedMode",
         "description": "What the page showed when the person tapped. It rings only when the server still runs like that."
+      },
+      "ExternalId": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Provider"
+          },
+          "external_id": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "External Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "external_id"
+        ],
+        "title": "ExternalId",
+        "description": "One person's id at one provider, as the station's roster has it."
       },
       "FileState": {
         "properties": {
@@ -5313,6 +5409,24 @@
         "title": "SourceState",
         "description": "One source of alarms."
       },
+      "StateOut": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "shadow",
+              "live"
+            ],
+            "title": "Mode"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "title": "StateOut"
+      },
       "StationAlarm": {
         "properties": {
           "id": {
@@ -5631,6 +5745,14 @@
           "people": {
             "type": "integer",
             "title": "People"
+          },
+          "phones": {
+            "type": "integer",
+            "title": "Phones"
+          },
+          "without_phone": {
+            "type": "integer",
+            "title": "Without Phone"
           }
         },
         "type": "object",
@@ -5639,7 +5761,9 @@
           "name",
           "short",
           "kind",
-          "people"
+          "people",
+          "phones",
+          "without_phone"
         ],
         "title": "TargetGroup"
       },
