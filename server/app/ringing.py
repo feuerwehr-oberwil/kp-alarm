@@ -24,7 +24,6 @@ from .sending.book import Copy, Reply
 from .sending.rules import (
     MESSAGE,
     NO_PHONE,
-    NOT_ON_LIST,
     PHONE_DOES_NOT_RING,
     SWITCHED_OFF,
     Device,
@@ -49,7 +48,7 @@ MESSAGE_DELAYS_S = (0, 10, 60, 300)
 def _hindered(rings: bool, phones: Sequence[Phone]) -> str:
     """Why no phone of this person would ring for an alarm, by what is known now; "" when one would."""
     if not rings:
-        return NOT_ON_LIST
+        return SWITCHED_OFF
     if not phones:
         return NO_PHONE
     if any(people.phone_rings(d) for d in phones):
