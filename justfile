@@ -68,7 +68,7 @@ android-ci:
     #!/usr/bin/env bash
     set -euo pipefail
     if [ -z "${ANDROID_HOME:-}" ] || [ -z "${JAVA_HOME:-}" ]; then echo "android: SKIPPED, ANDROID_HOME and JAVA_HOME are not set"; exit; fi
-    cd android && ./gradlew -q testDebugUnitTest lintRelease -x web
+    cd android && ./gradlew -q testDebugUnitTest lintRelease -x web && echo "✓ android"
 
 # The pages and a debug APK (android/app/build/outputs/apk/debug)
 android-debug:
