@@ -9,7 +9,7 @@ from contextlib import suppress
 from typing import Annotated
 
 import httpx
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, status
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +20,7 @@ from .crew.schemas import DispatchIn, DispatchOut, ExternalId, MessageIn, Messag
 from .db import after_commit, sessions
 from .models import Device as Phone
 from .models import Identity, Person, Receipt
+from .refusals import Refusal
 from .sending.book import Copy, Reply
 from .sending.rules import (
     MESSAGE,
@@ -83,7 +84,7 @@ class ThisStation:
             ),
             people={str(p): rings and p not in muted for p, rings in listed.items()},
             devices=tuple(
-                Device(d.id, str(d.person_id), d.platform, d.push_token, d.payload_key)
+                Device(d.id, str(d.person_id), d.platform, d.push_token, d.payload_key, d.checks.get("loud") is True)
                 for d in sorted(phones, key=lambda d: d.id)
                 if d.push_token and not d.muted
             ),
@@ -151,37 +152,39 @@ Sending = Annotated[Sender, Depends(sender)]
 # --- by hand -------------------------------------------------------------------------------------
 
 
-def _refused(reply: Reply) -> HTTPException:
+def _refused(reply: Reply) -> Refusal:
     """Nothing was sent, but for ``unknown``. The pages know the ``code``."""
     if reply.refused == "mode":
-        return HTTPException(
+        return Refusal(
             status.HTTP_409_CONFLICT,
-            {
-                "code": "crew_sender_mode",
-                "message": "Der Alarmversand läuft jetzt anders als angezeigt. Es wurde nichts gesendet.",
-                "mode": settings.push_mode,
-            },
+            "crew_sender_mode",
+            "Der Alarmversand läuft jetzt anders als angezeigt. Es wurde nichts gesendet.",
+            mode=settings.push_mode,
         )
     if reply.refused == "other_target":
-        return HTTPException(
+        return Refusal(
             status.HTTP_409_CONFLICT,
-            {
-                "code": "crew_other_target",
-                "message": "Dieser Alarm wurde schon anders gesendet. Bitte als neuen Alarm senden.",
-            },
+            "crew_other_target",
+            "Dieser Alarm wurde schon anders gesendet. Bitte als neuen Alarm senden.",
         )
     if reply.refused == "target":
-        return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Eine der Gruppen oder Personen gibt es nicht")
-    if reply.refused == "unknown":
-        return HTTPException(
-            status.HTTP_503_SERVICE_UNAVAILABLE,
-            {
-                "code": "unknown",
-                "message": "Die Datenbank antwortet nicht. Der Alarm wurde vielleicht gesendet. Nochmals senden zeigt es.",
-            },
+        return Refusal(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown_target", "Eine der Gruppen oder Personen gibt es nicht"
         )
-    return HTTPException(
-        status.HTTP_503_SERVICE_UNAVAILABLE, "Die Datenbank antwortet nicht. Es wurde nichts gesendet."
+    if reply.refused == "unknown":
+        return Refusal(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "unknown",
+            "Die Datenbank antwortet nicht. Der Alarm wurde vielleicht gesendet. Nochmals senden zeigt es.",
+        )
+    return not_sent()
+
+
+def not_sent() -> Refusal:
+    return Refusal(
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        "not_sent",
+        "Die Datenbank antwortet nicht. Es wurde nichts gesendet.",
     )
 
 
@@ -231,17 +234,22 @@ async def by_hand(order: DispatchIn) -> DispatchOut:
     """An alarm by hand. Safe to repeat with the same ``external_ref``, also while sending is off."""
     sending = sender()
     if sending.mode == "off":
-        if first := await sending.earlier(order.external_ref):
+        try:
+            async with asyncio.timeout(LOOK_UP_S):
+                first = await sending.earlier(order.external_ref)
+        except (SQLAlchemyError, OSError, TimeoutError) as e:
+            raise _refused(Reply(refused="unknown")) from e
+        if first:
             return DispatchOut(**first, repeated=True)
         require_mode(order.expected_mode)
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Der Alarmversand ist ausgeschaltet")
+        raise Refusal(status.HTTP_503_SERVICE_UNAVAILABLE, "sending_off", "Der Alarmversand ist ausgeschaltet")
     try:
         async with asyncio.timeout(LOOK_UP_S):
             who, unknown = await _who(order.identities)
     except (SQLAlchemyError, OSError, TimeoutError) as e:
-        raise _refused(Reply(refused="store")) from e
+        raise not_sent() from e
     if not (order.group_keys or order.person_ids or who):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Niemand in der Mannschaft hat diese Kennungen")
+        raise Refusal(status.HTTP_422_UNPROCESSABLE_CONTENT, "nobody", "Niemand in der Mannschaft hat diese Kennungen")
     reply = await sending.dispatch(
         order.external_ref,
         order.expected_mode,

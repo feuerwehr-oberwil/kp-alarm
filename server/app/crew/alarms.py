@@ -45,6 +45,7 @@ LIST_LIMIT = 50
 #: what the station's list shows
 STATION_LIMIT = 200
 
+#: without a code: a push can be faster than the alarm it is about, so the phone tries again
 _not_found = HTTPException(status.HTTP_404_NOT_FOUND, "Alarm nicht gefunden")
 
 
@@ -109,6 +110,7 @@ def _counts(rows: Sequence[tuple[AlarmPerson, str]]) -> AlarmCounts:
 
 
 def _running(alarm: Alarm, now: datetime) -> bool:
+    """By its arrival here: the time of the source is only shown."""
     return alarm.closed_at is None and alarm.opened_at > now - OPEN_FOR[alarm.kind]
 
 
@@ -150,6 +152,7 @@ async def _out(db: AsyncSession, member: Member, alarms: Sequence[Alarm]) -> lis
     officer = any(g.officers and member.person.id in g.members for g in groups)
     call_out = await _call_out(db, alarms) if officer else {}
     nothing: tuple[None, None] = (None, None)
+    now = datetime.now(UTC)
     return [
         AlarmOut(
             id=a.id,
@@ -163,6 +166,7 @@ async def _out(db: AsyncSession, member: Member, alarms: Sequence[Alarm]) -> lis
             groups=[names[k] for k in a.group_keys if k in names],
             dispatched_at=a.dispatched_at,
             closed_at=a.closed_at,
+            open=_running(a, now),
             my_answer=next(r.answer for r, _name in rows[a.id] if r.person_id == member.person.id),
             counts=_counts(rows[a.id]),
             coming=[name for r, name in rows[a.id] if r.answer == "coming"] if officer else None,

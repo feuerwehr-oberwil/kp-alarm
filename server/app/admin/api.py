@@ -5,8 +5,9 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Path, Query, Request, Response, status
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Path, Query, Request, Response, status
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import comparison, doors, mail, ringing
@@ -256,8 +257,15 @@ async def alarm_answers(
     return AlarmAnswersOut(**dict(answers), comparisons=await comparison.of_alarm(db, alarm_id))
 
 
+async def _who_rings(db: Db, admin_session: Annotated[str | None, Cookie()] = None) -> auth.Admin:
+    try:
+        return await auth.get_admin(db, admin_session)
+    except (SQLAlchemyError, OSError, TimeoutError) as e:
+        raise ringing.not_sent() from e
+
+
 @router.post("/dispatch", response_model=DispatchOut)
-async def dispatch(body: DispatchIn, _admin: CurrentAdmin) -> DispatchOut:
+async def dispatch(body: DispatchIn, _admin: Annotated[auth.Admin, Depends(_who_rings)]) -> DispatchOut:
     """Ring groups or people by hand. Safe to repeat with the same ``external_ref``; other groups or people
     need a new one. ``expected_mode`` is what the page showed: nobody rings in a trial by mistake."""
     return await ringing.by_hand(body)

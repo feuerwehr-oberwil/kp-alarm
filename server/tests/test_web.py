@@ -53,7 +53,8 @@ async def test_a_body_is_limited_before_it_is_read(client, monkeypatch):
             yield b"x" * 60_000
 
     for body in (b"x" * 200_000, chunks()):
-        assert (await client.post("/api/crew/session", content=body)).status_code == 413
+        r = await client.post("/api/crew/session", content=body)
+        assert (r.status_code, r.json()["detail"]["code"]) == (413, "too_long")
     # an alarm may be longer
     r = await client.put("/api/intake/alarms/A-1", content=b"x" * 200_000)
     assert r.status_code == 403
@@ -62,7 +63,9 @@ async def test_a_body_is_limited_before_it_is_read(client, monkeypatch):
 
 async def test_a_refused_request_is_not_quoted(client):
     r = await client.post("/api/crew/session", json={"invite": "too-short-secret"})
-    assert r.status_code == 422 and "secret" not in r.text and r.json()["detail"][0]["loc"] == ["body", "invite"]
+    assert (
+        r.status_code == 422 and "secret" not in r.text and r.json()["detail"]["errors"][0]["loc"] == ["body", "invite"]
+    )
 
 
 def _request(peer: str, forwarded: str | None) -> Request:

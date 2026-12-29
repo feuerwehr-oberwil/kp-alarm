@@ -25,6 +25,7 @@ from ..db import Db, execute_dml
 from ..keys import hash_secret, set_cookie
 from ..limits import Limiter, client_ip
 from ..models import Device, Invite, InviteClick, Person, PhoneSession
+from ..refusals import Refusal
 from ..settings import settings
 from . import people
 
@@ -42,8 +43,9 @@ SEEN_EVERY = timedelta(minutes=10)
 invite_limiter = Limiter(100, 2)
 
 _not_signed_in = HTTPException(status.HTTP_401_UNAUTHORIZED, "Nicht angemeldet")
-_bad_invite = HTTPException(
+_bad_invite = Refusal(
     status.HTTP_401_UNAUTHORIZED,
+    "bad_invite",
     "Dieser Anmelde-Link ist abgelaufen oder schon benutzt. Bitte einen neuen verlangen.",
 )
 
@@ -106,7 +108,7 @@ async def hold(db: AsyncSession, member: Member, *others: uuid.UUID) -> None:
 
 async def get_officer(member: Annotated[Member, Depends(get_member)], db: Db) -> Member:
     if not any(g.officers and member.person.id in g.members for g in await people.groups(db)):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Nur Offiziere schreiben Mitteilungen")
+        raise Refusal(status.HTTP_403_FORBIDDEN, "officers_only", "Nur Offiziere schreiben Mitteilungen")
     return member
 
 

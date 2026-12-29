@@ -9,7 +9,7 @@ import secrets
 import uuid
 from datetime import UTC, date, datetime, timedelta
 
-from fastapi import HTTPException, Request, status
+from fastapi import Request, status
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,6 +19,7 @@ from ..db import execute_dml
 from ..keys import hash_secret
 from ..limits import Limiter, client_ip
 from ..models import Calendar, Person
+from ..refusals import Refusal
 from ..station.files import last_day
 from .schemas import EventOut
 
@@ -50,7 +51,7 @@ async def owner(db: AsyncSession, request: Request, secret: str) -> uuid.UUID:
         )
     ).scalar_one_or_none()
     if person_id is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Kalender nicht gefunden")
+        raise Refusal(status.HTTP_404_NOT_FOUND, "calendar_unknown", "Kalender nicht gefunden")
     return person_id
 
 

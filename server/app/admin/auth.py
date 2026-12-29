@@ -20,6 +20,7 @@ from ..db import Db, execute_dml
 from ..keys import hash_secret, set_cookie
 from ..limits import Limiter
 from ..models import AdminLink, AdminSession, Person
+from ..refusals import Refusal
 from ..settings import settings
 
 COOKIE = "admin_session"
@@ -58,7 +59,7 @@ async def get_admin(db: Db, admin_session: Annotated[str | None, Cookie()] = Non
         )
         row = found.one_or_none()
     if row is None:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Nicht angemeldet")
+        raise Refusal(status.HTTP_401_UNAUTHORIZED, "signed_out", "Nicht angemeldet")
     return Admin(person=row[1], session_id=row[0])
 
 

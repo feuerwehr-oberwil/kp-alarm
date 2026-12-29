@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import execute_dml
 from ..models import Device
+from ..refusals import Refusal
 from . import people
 from .auth import Member, hold
 from .schemas import DeviceIn, DeviceOut
@@ -16,6 +17,7 @@ from .schemas import DeviceIn, DeviceOut
 #: More phones than anybody carries; the bound keeps one session from filling the table.
 MAX_DEVICES = 10
 
+#: without a code: the phone tries again
 _again = HTTPException(status.HTTP_409_CONFLICT, "Bitte nochmals versuchen")
 
 
@@ -40,7 +42,7 @@ async def of_person(db: AsyncSession, member: Member) -> list[Device]:
 async def own(db: AsyncSession, member: Member, device_id: str) -> Device:
     device = await db.get(Device, device_id)
     if device is None or device.person_id != member.person.id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Gerät nicht gefunden")
+        raise Refusal(status.HTTP_404_NOT_FOUND, "phone_unknown", "Gerät nicht gefunden")
     return device
 
 
@@ -64,7 +66,7 @@ async def register(db: AsyncSession, member: Member, device_id: str, body: Devic
     device = await db.get(Device, device_id, populate_existing=True)
     itself = device is not None and device.push_token is not None and device.push_token == body.push_token
     if device is not None and device.person_id != member.person.id and not itself:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Dieses Gerät gehört zu einer anderen Anmeldung")
+        raise Refusal(status.HTTP_409_CONFLICT, "phone_of_another", "Dieses Gerät gehört zu einer anderen Anmeldung")
     if body.push_token:
         # one token is one phone: an older entry of it would ring it twice
         await execute_dml(
@@ -75,7 +77,7 @@ async def register(db: AsyncSession, member: Member, device_id: str, body: Devic
         )
     if device is None:
         if len(await of_person(db, member)) >= MAX_DEVICES:
-            raise HTTPException(status.HTTP_409_CONFLICT, "Zu viele Geräte – bitte eines abmelden")
+            raise Refusal(status.HTTP_409_CONFLICT, "too_many_phones", "Zu viele Geräte – bitte eines abmelden")
         device = Device(id=device_id, muted=False)
         db.add(device)
     elif device.person_id != member.person.id:

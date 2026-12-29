@@ -3,12 +3,13 @@
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Header, HTTPException, Path, Response, status
+from fastapi import APIRouter, Header, Path, Response, status
 from pydantic import Field
 
 from .. import ringing
 from ..db import Db
 from ..limits import Limiter
+from ..refusals import Refusal
 from ..settings import settings
 from . import alarms, availability, devices
 from .auth import CurrentMember
@@ -65,9 +66,9 @@ async def test_device(device_id: DeviceId, body: ExpectedMode, member: CurrentMe
     """Ring this phone in some seconds, also when the station does not ring its owner."""
     device = await devices.own(db, member, device_id)
     if not device.push_token:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Dieses Handy kann noch keine Alarme empfangen")
+        raise Refusal(status.HTTP_409_CONFLICT, "phone_not_registered", "Dieses Handy kann noch keine Alarme empfangen")
     if device.muted:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Die Alarme sind auf diesem Telefon ausgeschaltet")
+        raise Refusal(status.HTTP_409_CONFLICT, "phone_muted", "Die Alarme sind auf diesem Telefon ausgeschaltet")
     ringing.require_mode(body.expected_mode)
     test_limiter.check(str(member.person.id))
     ringing.ring_test(device.id, member.person.id, body.expected_mode)
@@ -89,7 +90,7 @@ async def home_area(
     area = settings.home_area
     version = availability.home_area_version(area)
     if area is None or version is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Die Station hat kein Gebiet hinterlegt")
+        raise Refusal(status.HTTP_404_NOT_FOUND, "no_home_area", "Die Station hat kein Gebiet hinterlegt")
     if version in (if_none_match or ""):
         return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers={"ETag": f'"{version}"'})
     response.headers["ETag"] = f'"{version}"'

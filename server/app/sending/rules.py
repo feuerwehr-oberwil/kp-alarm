@@ -70,6 +70,8 @@ class Device:
     platform: str
     push_token: str = field(repr=False)
     payload_key: str = field(repr=False)
+    #: an iPhone that may ring with its ring switch on silent (Apple's critical alerts)
+    loud: bool
 
 
 @dataclass(frozen=True)
@@ -398,12 +400,23 @@ def payload(
 # What an iPhone shows when its extension cannot decrypt the push. The extension quiets an update
 # of an alarm that rang already; when it fails, ringing twice is better than not at all. A
 # message has the normal tone of a notification.
-_IOS = {
-    ALARM: ("Alarm – Feuerwehr", "critical"),
-    TEST: ("Testalarm – Feuerwehr", "critical"),
-    UPDATE: ("Alarm – Feuerwehr", "critical"),
-    MESSAGE: ("Mitteilung – Feuerwehr", "active"),
+_IOS_TITLE = {
+    ALARM: "Alarm – Feuerwehr",
+    TEST: "Testalarm – Feuerwehr",
+    UPDATE: "Alarm – Feuerwehr",
+    MESSAGE: "Mitteilung – Feuerwehr",
 }
+# The app's own file (sounds/, ios/Crew · CrewAlarm.sound)
+_IOS_SOUND = "pager.wav"
+
+
+def _ios_sound(kind: str, loud: bool) -> dict[str, Any]:
+    """⚠️ iOS plays no critical sound for an app without the permission, so only a loud phone gets it."""
+    if kind == MESSAGE:
+        return {"interruption-level": "active", "sound": "default"}
+    if not loud:
+        return {"interruption-level": "time-sensitive", "sound": _IOS_SOUND}
+    return {"interruption-level": "critical", "sound": {"critical": 1, "name": _IOS_SOUND, "volume": 1.0}}
 
 
 def fcm_message(device: Device, data: dict[str, str], ends_at: float, now: float) -> dict[str, Any]:
@@ -412,16 +425,11 @@ def fcm_message(device: Device, data: dict[str, str], ends_at: float, now: float
     replace an alarm that waits for a phone without network."""
     message: dict[str, Any] = {"token": device.push_token, "data": data}
     if device.platform == "ios":
-        title, level = _IOS[data["k"]]
         aps: dict[str, Any] = {
-            "alert": {"title": title},
+            "alert": {"title": _IOS_TITLE[data["k"]]},
             "mutable-content": 1,
-            "interruption-level": level,
+            **_ios_sound(data["k"], device.loud),
         }
-        if level == "critical":
-            aps["sound"] = {"critical": 1, "name": "default", "volume": 1.0}
-        else:
-            aps["sound"] = "default"
         message["apns"] = {
             "headers": {
                 "apns-push-type": "alert",

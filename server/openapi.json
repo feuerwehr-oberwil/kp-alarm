@@ -3089,6 +3089,11 @@
             ],
             "title": "Closed At"
           },
+          "open": {
+            "type": "boolean",
+            "title": "Open",
+            "default": false
+          },
           "my_answer": {
             "anyOf": [
               {
