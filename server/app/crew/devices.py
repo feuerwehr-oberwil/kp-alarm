@@ -1,0 +1,108 @@
+"""The phones of the members."""
+
+from datetime import UTC, datetime
+
+from fastapi import HTTPException, status
+from sqlalchemy import delete, or_, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..db import execute_dml
+from ..models import Device
+from . import people
+from .auth import Member, hold
+from .schemas import DeviceIn, DeviceOut
+
+#: More phones than anybody carries; the bound keeps one session from filling the table.
+MAX_DEVICES = 10
+
+_again = HTTPException(status.HTTP_409_CONFLICT, "Bitte nochmals versuchen")
+
+
+def device_out(device: Device) -> DeviceOut:
+    return DeviceOut(
+        id=device.id,
+        platform=device.platform,
+        app_version=device.app_version,
+        checks=device.checks,
+        rings=people.phone_rings(device),
+        registered=device.push_token is not None,
+        muted=device.muted,
+        last_seen_at=device.last_seen_at,
+    )
+
+
+async def of_person(db: AsyncSession, member: Member) -> list[Device]:
+    rows = await db.execute(people.live_phones().where(Device.person_id == member.person.id))
+    return list(rows.scalars())
+
+
+async def own(db: AsyncSession, member: Member, device_id: str) -> Device:
+    device = await db.get(Device, device_id)
+    if device is None or device.person_id != member.person.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Gerät nicht gefunden")
+    return device
+
+
+async def register(db: AsyncSession, member: Member, device_id: str, body: DeviceIn) -> Device:
+    """Create or renew this phone. The app calls it at every start.
+
+    A phone somebody else is signed in on is only taken over by whoever holds its push token, i.e. by
+    the phone itself; knowing its id is not enough to silence another member.
+
+    Without a token the stored one stays: the phone could not read it this time, and the old one may
+    well ring. It goes when the phone signs out, an admin ends it, or the push service refuses it.
+    """
+    this = Device.id == device_id
+    owners = select(Device.person_id).where(
+        or_(this, Device.push_token == body.push_token) if body.push_token else this
+    )
+    held = {member.person.id, *(await db.execute(owners)).scalars()}
+    await hold(db, member, *held)
+    if set((await db.execute(owners)).scalars()) - held:
+        raise _again  # another person's phone since the first look
+    device = await db.get(Device, device_id, populate_existing=True)
+    itself = device is not None and device.push_token is not None and device.push_token == body.push_token
+    if device is not None and device.person_id != member.person.id and not itself:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Dieses Gerät gehört zu einer anderen Anmeldung")
+    if body.push_token:
+        # one token is one phone: an older entry of it would ring it twice
+        await execute_dml(
+            db,
+            delete(Device)
+            .where(Device.push_token == body.push_token, Device.id != device_id)
+            .execution_options(synchronize_session=False),
+        )
+    if device is None:
+        if len(await of_person(db, member)) >= MAX_DEVICES:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Zu viele Geräte – bitte eines abmelden")
+        device = Device(id=device_id, muted=False)
+        db.add(device)
+    elif device.person_id != member.person.id:
+        device.muted = False  # that was the other member's word
+    if body.muted is not None:
+        device.muted = body.muted
+    device.person_id, device.session_id = member.person.id, member.session.id
+    device.platform, device.app_version = body.platform, body.app_version
+    device.push_token, device.payload_key = body.push_token or device.push_token, body.payload_key
+    device.checks = body.checks.model_dump()
+    device.last_seen_at = datetime.now(UTC)
+    try:
+        await db.flush()
+    except IntegrityError as e:
+        # The same phone or token registered at the same moment. The app registers at every start.
+        raise _again from e
+    return device
+
+
+async def forget_token(db: AsyncSession, device_id: str, push_token: str) -> None:
+    """The push service called it dead. A newer token of the same phone stays."""
+    owners = select(Device.person_id).where(Device.id == device_id)
+    await people.lock(db, (await db.execute(owners)).scalars().all())
+    await execute_dml(
+        db,
+        update(Device)
+        .where(Device.id == device_id, Device.push_token == push_token)
+        .values(push_token=None)
+        .execution_options(synchronize_session=False),
+    )

@@ -1,10 +1,13 @@
 """A real Postgres for every test: one database per worker, emptied after each test."""
 
 import asyncio
+import json
 import os
 from collections.abc import AsyncGenerator
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import make_url, pool, text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
@@ -19,9 +22,23 @@ os.environ |= {
 
 import httpx
 
-from app import models  # noqa: F401 – registers the tables
+from app import models, ringing
+from app.admin import auth as admin_auth
+from app.crew import alarm_api, calendar, messages
+from app.crew import auth as crew_auth
 from app.db import Base, engine, sessions
 from app.main import app
+from tests import support
+from tests.google import Google
+
+LIMITERS = (
+    admin_auth.limiter,
+    admin_auth.mail_limiter,
+    alarm_api.test_limiter,
+    calendar.limiter,
+    crew_auth.invite_limiter,
+    messages.write_limiter,
+)
 
 
 async def _admin(sql: str) -> None:
@@ -65,3 +82,52 @@ async def client() -> AsyncGenerator[httpx.AsyncClient]:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="https://alarm.example.org") as http:
         yield http
+
+
+@pytest.fixture(autouse=True)
+def _full_buckets():
+    for limiter in LIMITERS:
+        limiter.reset()
+
+
+@pytest.fixture(scope="session")
+def service_account() -> str:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    )
+    return json.dumps({"client_email": "push@example.org", "project_id": "musterdorf", "private_key": key.decode()})
+
+
+@pytest.fixture
+async def google(monkeypatch, service_account) -> AsyncGenerator[Google]:
+    """Sending in live mode, with a Google of its own and nothing that runs by the clock."""
+    fake = Google(service_account)
+    support.configure(
+        monkeypatch,
+        push_mode="live",
+        fcm_service_account=service_account,
+        intake_keys={"centre": support.SOURCE_KEY, "pager": support.OTHER_SOURCE_KEY},
+    )
+    ringing.use(fake.process())
+    yield fake
+    await fake.end()
+    ringing.use(None)
+
+
+@pytest.fixture
+async def village(db) -> dict[str, models.Person]:
+    """Four people with a phone each, and whom a code calls: RIC-1 Anna and Beat, RIC-2 Beat and Carla, RIC-T
+    a test group of Dora."""
+    who = {}
+    for n, name in enumerate(("anna", "beat", "carla", "dora"), 1):
+        who[name] = await support.person(db, f"Muster {name.title()}", str(n), rings=True, other=f"o-{n}")
+        await support.give_phone(db, who[name], name)
+    await support.set_groups(
+        db,
+        [
+            support.group("g1", "1", "2", codes=["RIC-1"]),
+            support.group("g2", "2", "3", codes=["RIC-2"]),
+            support.group("t1", "4", codes=["RIC-T"], kind="test"),
+        ],
+    )
+    return who

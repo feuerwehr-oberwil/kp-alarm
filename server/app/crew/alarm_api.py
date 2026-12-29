@@ -1,0 +1,114 @@
+"""``/api/crew`` – a member's alarms, answers and availability."""
+
+import uuid
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Header, HTTPException, Path, Response, status
+from pydantic import Field
+
+from .. import ringing
+from ..db import Db
+from ..limits import Limiter
+from ..settings import settings
+from . import alarms, availability, devices
+from .auth import CurrentMember
+from .schemas import (
+    AbsenceIn,
+    AlarmOut,
+    AnswerIn,
+    AvailabilityOut,
+    DeviceId,
+    ExpectedMode,
+    HomeAreaOut,
+    PhoneTestOut,
+    ReceiptIn,
+    ReceiptsOut,
+    StatusIn,
+    StatusOut,
+)
+
+router = APIRouter(prefix="/api/crew", tags=["crew"])
+
+AlarmId = Annotated[str, Path(max_length=100)]
+
+#: Per person: three tests, then one every 20 seconds.
+test_limiter = Limiter(3, 1 / 20)
+
+
+@router.get("/alarms", response_model=list[AlarmOut])
+async def my_alarms(member: CurrentMember, db: Db) -> list[AlarmOut]:
+    return await alarms.of_member(db, member)
+
+
+@router.get("/alarms/{alarm_id}", response_model=AlarmOut)
+async def my_alarm(alarm_id: AlarmId, member: CurrentMember, db: Db) -> AlarmOut:
+    return await alarms.one_of_member(db, member, alarm_id)
+
+
+@router.put("/alarms/{alarm_id}/answer", response_model=AlarmOut)
+async def put_answer(alarm_id: AlarmId, body: AnswerIn, member: CurrentMember, db: Db) -> AlarmOut:
+    """The answer of a phone, also late. 404 can mean «not yet»: the push may arrive before the
+    server knows the alarm, so the phone keeps its answer and tries again."""
+    await alarms.answer(db, member, alarm_id, body)
+    return await alarms.one_of_member(db, member, alarm_id)
+
+
+@router.post("/receipts", response_model=ReceiptsOut)
+async def post_receipts(
+    body: Annotated[list[ReceiptIn], Field(max_length=200)], member: CurrentMember, db: Db
+) -> ReceiptsOut:
+    return await alarms.receive(db, member, body)
+
+
+@router.post("/devices/{device_id}/test", response_model=PhoneTestOut, status_code=status.HTTP_202_ACCEPTED)
+async def test_device(device_id: DeviceId, body: ExpectedMode, member: CurrentMember, db: Db) -> PhoneTestOut:
+    """Ring this phone in some seconds, also when the station does not ring its owner."""
+    device = await devices.own(db, member, device_id)
+    if not device.push_token:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Dieses Handy kann noch keine Alarme empfangen")
+    if device.muted:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Die Alarme sind auf diesem Telefon ausgeschaltet")
+    ringing.require_mode(body.expected_mode)
+    test_limiter.check(str(member.person.id))
+    ringing.ring_test(device.id, member.person.id, body.expected_mode)
+    return PhoneTestOut(in_seconds=ringing.TEST_DELAY_S)
+
+
+@router.get("/availability", response_model=AvailabilityOut)
+async def who_is_there(member: CurrentMember, db: Db) -> AvailabilityOut:
+    """Numbers per alarm group. An officer also gets the names."""
+    return await availability.overview(db, member)
+
+
+@router.get("/home-area", response_model=HomeAreaOut, responses={304: {"description": "Not modified"}})
+async def home_area(
+    _member: CurrentMember, response: Response, if_none_match: Annotated[str | None, Header()] = None
+) -> Any:
+    """Where «at home» is, as the station set it. 404 = the station has none. The member's own area
+    stays on their phone."""
+    area = settings.home_area
+    version = availability.home_area_version(area)
+    if area is None or version is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Die Station hat kein Gebiet hinterlegt")
+    if version in (if_none_match or ""):
+        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers={"ETag": f'"{version}"'})
+    response.headers["ETag"] = f'"{version}"'
+    return HomeAreaOut(version=version, area=area)
+
+
+@router.put("/status", response_model=StatusOut)
+async def put_status(body: StatusIn, member: CurrentMember, db: Db) -> StatusOut:
+    await availability.put(db, member, body)
+    return await availability.of_member(db, member)
+
+
+@router.post("/absences", response_model=StatusOut, status_code=status.HTTP_201_CREATED)
+async def post_absence(body: AbsenceIn, member: CurrentMember, db: Db) -> StatusOut:
+    await availability.add_absence(db, member, body)
+    return await availability.of_member(db, member)
+
+
+@router.delete("/absences/{absence_id}", response_model=StatusOut)
+async def delete_absence(absence_id: uuid.UUID, member: CurrentMember, db: Db) -> StatusOut:
+    await availability.drop_absence(db, member, absence_id)
+    return await availability.of_member(db, member)

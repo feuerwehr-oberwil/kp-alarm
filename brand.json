@@ -1,6 +1,6 @@
 {
   "name": "KP Alarm",
   "shortName": "Alarm",
-  "appId": "app.kpalarm",
+  "appId": "ch.kpalarm.app",
   "repo": "kp-alarm"
 }

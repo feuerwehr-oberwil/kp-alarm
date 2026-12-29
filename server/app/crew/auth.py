@@ -1,0 +1,241 @@
+"""The session of a member's phone, and the invitation that opens it.
+
+⚠️ A member's session is not an admin's (admin/auth.py). It has its own cookie, and the cookie holds a random
+secret whose hash is a row in ``phone_sessions`` – not a token this server signs. Deleting the row ends it with
+the next request.
+
+A session is good while its person is on the roster. The check runs on every request.
+"""
+
+import base64
+import hashlib
+import hmac
+import secrets
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Literal, NamedTuple
+
+from fastapi import Cookie, Depends, HTTPException, Request, Response, status
+from sqlalchemy import delete, select, update
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..db import Db, execute_dml
+from ..keys import hash_secret, set_cookie
+from ..limits import Limiter, client_ip
+from ..models import Device, Invite, InviteClick, Person, PhoneSession
+from ..settings import settings
+from . import people
+
+CREW_COOKIE = "crew_session"
+#: No route outside reads the cookie, so the browser sends it nowhere else.
+CREW_COOKIE_PATH = "/api/crew"
+#: The longest a browser keeps a cookie. Each day of use starts it again (``touch``).
+SESSION_TTL = timedelta(days=400)
+INVITE_TTL = timedelta(days=14)
+#: ``last_seen_at`` moves at most this often, so reading does not write each time
+SEEN_EVERY = timedelta(minutes=10)
+
+#: Wide on purpose: on an introduction evening the whole brigade signs in behind one address. The
+#: secrets are 256 random bits; this only keeps a script from keeping the database busy.
+invite_limiter = Limiter(100, 2)
+
+_not_signed_in = HTTPException(status.HTTP_401_UNAUTHORIZED, "Nicht angemeldet")
+_bad_invite = HTTPException(
+    status.HTTP_401_UNAUTHORIZED,
+    "Dieser Anmelde-Link ist abgelaufen oder schon benutzt. Bitte einen neuen verlangen.",
+)
+
+
+@dataclass(frozen=True)
+class Member:
+    """The caller of a member's route."""
+
+    person: Person
+    session: PhoneSession
+
+
+async def _live_session(db: AsyncSession, cookie: str | None) -> Member | None:
+    if not cookie:
+        return None
+    row = (
+        await db.execute(
+            select(PhoneSession, Person)
+            .join(Person, Person.id == PhoneSession.person_id)
+            .where(
+                PhoneSession.token_hash == hash_secret(cookie),
+                PhoneSession.expires_at > datetime.now(UTC),
+                Person.is_active.is_(True),
+            )
+            .execution_options(populate_existing=True)
+        )
+    ).one_or_none()
+    return Member(person=row[1], session=row[0]) if row else None
+
+
+async def get_member(
+    db: Db,
+    crew_session: Annotated[str | None, Cookie()] = None,
+) -> Member:
+    member = await _live_session(db, crew_session)
+    if member is None:
+        raise _not_signed_in
+    now = datetime.now(UTC)
+    if now - member.session.last_seen_at > SEEN_EVERY:
+        await _update_session(db, member, last_seen_at=now)
+        # Done before the request's own work: that locks the person first (people.lock).
+        await db.commit()
+    return member
+
+
+async def _update_session(db: AsyncSession, member: Member, **values: datetime) -> None:
+    """Nothing happens when the session ended meanwhile."""
+    stmt = update(PhoneSession).where(PhoneSession.id == member.session.id).values(**values)
+    await execute_dml(db, stmt.execution_options(synchronize_session=False))
+
+
+async def hold(db: AsyncSession, member: Member, *others: uuid.UUID) -> None:
+    """Before a member's request gives or takes access: lock the people it touches, and check that
+    this session was not ended since the request came in."""
+    on_roster = await people.lock(db, {member.person.id, *others})
+    alive = select(PhoneSession.id).where(PhoneSession.id == member.session.id)
+    if member.person.id not in on_roster or (await db.execute(alive)).first() is None:
+        raise _not_signed_in
+
+
+async def get_officer(member: Annotated[Member, Depends(get_member)], db: Db) -> Member:
+    if not any(g.officers and member.person.id in g.members for g in await people.groups(db)):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Nur Offiziere schreiben Mitteilungen")
+    return member
+
+
+CurrentMember = Annotated[Member, Depends(get_member)]
+Officer = Annotated[Member, Depends(get_officer)]
+
+
+# --- the invitation and the session it opens --------------------------------------------------
+
+
+class Invitation(NamedTuple):
+    id: uuid.UUID
+    #: None = the link works no more
+    secret: str | None
+    expires_at: datetime | None
+    state: Literal["new", "open", "used", "ended"]
+
+
+def _invite_secret(invite_id: uuid.UUID) -> str:
+    """Made from the server's own key, so that a link that is still open can be shown again. The table
+    has only its hash."""
+    digest = hmac.new(settings.secret_key.encode(), f"crew-invite:{invite_id}".encode(), hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(digest).decode().rstrip("=")
+
+
+async def mint_invite(db: AsyncSession, person_id: uuid.UUID) -> Invitation:
+    """A new link for this person, whom the caller locked (``people.lock``). An older one that nobody
+    used stops working."""
+    await execute_dml(db, delete(Invite).where(Invite.person_id == person_id, Invite.used_at.is_(None)))
+    invite_id, expires_at = uuid.uuid4(), datetime.now(UTC) + INVITE_TTL
+    secret = _invite_secret(invite_id)
+    db.add(Invite(id=invite_id, person_id=person_id, token_hash=hash_secret(secret), expires_at=expires_at))
+    await db.flush()
+    return Invitation(invite_id, secret, expires_at, "new")
+
+
+def _still_open(row: Invite) -> str | None:
+    """The secret of a link that works. None too for one made under another server key: it cannot be
+    shown any more."""
+    secret = _invite_secret(row.id)
+    works = row.used_at is None and row.expires_at > datetime.now(UTC) and row.token_hash == hash_secret(secret)
+    return secret if works else None
+
+
+async def invite(db: AsyncSession, person_id: uuid.UUID, replaces: uuid.UUID | None) -> Invitation:
+    """The open link of this person, whom the caller locked, or a new one if they have none. ``replaces``
+    names the open link that a new one shall end; if that is no longer the open one, the open one stays.
+    """
+    for row in (await db.execute(select(Invite).where(Invite.person_id == person_id))).scalars():
+        if row.id != replaces and (secret := _still_open(row)):
+            return Invitation(row.id, secret, row.expires_at, "open")
+    return await mint_invite(db, person_id)
+
+
+async def click(db: AsyncSession, operation_id: uuid.UUID, person_id: uuid.UUID | None) -> tuple[InviteClick, bool]:
+    """The record of one click on «Einladen», and whether this call is the first with its id. The same
+    click twice at once: the second waits here for the first."""
+    target = str(person_id) if person_id else "all"
+    stmt = insert(InviteClick).values(id=operation_id, target=target, made={})
+    first = (await db.execute(stmt.on_conflict_do_nothing().returning(InviteClick.id))).first() is not None
+    row = await db.get_one(InviteClick, operation_id, populate_existing=True)
+    if row.target != target:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Diese operation_id gehört zu einer anderen Einladung")
+    return row, first
+
+
+async def made_before(db: AsyncSession, row: InviteClick) -> dict[uuid.UUID, Invitation]:
+    """What this click made, as it is now. Nothing new: a link that is gone stays gone."""
+    await people.lock(db, map(uuid.UUID, row.made))
+    out = {}
+    for person_id, (invite_id, state) in row.made.items():
+        link = await db.get(Invite, uuid.UUID(invite_id), populate_existing=True)
+        secret = _still_open(link) if link else None
+        if secret is None or link is None:
+            state = "used" if link and link.used_at else "ended"
+        out[uuid.UUID(person_id)] = Invitation(uuid.UUID(invite_id), secret, link.expires_at if link else None, state)
+    return out
+
+
+def _set_cookie(response: Response, secret: str) -> None:
+    set_cookie(response, CREW_COOKIE, secret, SESSION_TTL, CREW_COOKIE_PATH, "lax")
+
+
+async def redeem(db: AsyncSession, request: Request, response: Response, invite: str, old_cookie: str | None) -> None:
+    """Turn one invitation into one session."""
+    invite_limiter.check(client_ip(request))
+    this = Invite.token_hash == hash_secret(invite)
+    person_id = (await db.execute(select(Invite.person_id).where(this))).scalar_one_or_none()
+    if person_id is None:
+        raise _bad_invite
+    old = await _live_session(db, old_cookie)
+    on_roster = await people.lock(db, {person_id, *([old.person.id] if old else [])})
+    now = datetime.now(UTC)
+    used = await execute_dml(
+        db,
+        update(Invite)
+        .where(this, Invite.used_at.is_(None), Invite.expires_at > now)
+        .values(used_at=now)
+        .execution_options(synchronize_session=False),
+    )
+    if person_id not in on_roster or not used.rowcount:
+        raise _bad_invite
+    secret = secrets.token_urlsafe(32)
+    session = PhoneSession(person_id=person_id, token_hash=hash_secret(secret), expires_at=now + SESSION_TTL)
+    db.add(session)
+    await db.flush()
+    if old := await _live_session(db, old_cookie):
+        # The phone signs in again. For the same person it keeps ringing meanwhile; for another
+        # person its device goes with the old session.
+        if old.person.id == person_id:
+            await execute_dml(
+                db,
+                update(Device)
+                .where(Device.session_id == old.session.id)
+                .values(session_id=session.id)
+                .execution_options(synchronize_session=False),
+            )
+        await end_session(db, old.session.id)
+    _set_cookie(response, secret)
+
+
+async def end_session(db: AsyncSession, session_id: uuid.UUID) -> None:
+    """Sign one phone out. Its devices go with it (foreign key), so it stops ringing."""
+    await execute_dml(db, delete(PhoneSession).where(PhoneSession.id == session_id))
+
+
+async def touch(db: AsyncSession, member: Member, response: Response, cookie: str | None) -> None:
+    """Start the session's lifetime again, at most once a day."""
+    now = datetime.now(UTC)
+    if cookie and member.session.expires_at - now < SESSION_TTL - timedelta(days=1):
+        await _update_session(db, member, expires_at=now + SESSION_TTL)
+        _set_cookie(response, cookie)
