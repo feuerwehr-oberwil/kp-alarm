@@ -78,11 +78,13 @@ async def sign_in(db, who: Person) -> AsyncClient:
 
 
 async def admin_browser(db, who: Person | None = None) -> AsyncClient:
-    """Somebody with the mark ``admin``, signed in by a link. Without ``who``: nobody of the test's people, and
-    not on its lists."""
+    """Somebody with the mark ``admin``, signed in by a link. Without ``who``: one more person,
+    whom nobody has to invite."""
     if who is None:
         who = Person(display_name="Muster Zora", is_active=True)
         db.add(who)
+        await db.flush()
+        await give_phone(db, who, "zora", muted=True)
     who.admin = True
     await db.flush()
     _, url = await admin_auth.new_link(db, who)

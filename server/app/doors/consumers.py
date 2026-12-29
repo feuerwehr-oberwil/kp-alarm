@@ -5,9 +5,10 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, status
+from pydantic import BaseModel
 
 from .. import ringing
-from ..crew import alarms, messages, people
+from ..crew import alarms, messages
 from ..crew.schemas import (
     DispatchIn,
     DispatchOut,
@@ -20,7 +21,7 @@ from ..crew.schemas import (
 )
 from ..db import Db
 from ..keys import bearer, matches
-from ..settings import Right, settings
+from ..settings import PushMode, Right, settings
 
 router = APIRouter(prefix="/api/station", tags=["station"])
 
@@ -59,10 +60,20 @@ def _program(caller: Caller) -> messages.Program:
     return messages.Program(caller.name, asks="messages" in caller.rights)
 
 
+class StateOut(BaseModel):
+    #: ``expected_mode`` for ``dispatch``. Other than ``live`` = no phone rings
+    mode: PushMode
+
+
+@router.get("/state", response_model=StateOut)
+async def state(_caller: Annotated[Caller, Depends(get_caller)]) -> StateOut:
+    return StateOut(mode=settings.push_mode)
+
+
 @router.get("/groups", response_model=list[TargetGroup])
 async def groups(_caller: Annotated[Caller, Depends(get_caller)], db: Db) -> list[TargetGroup]:
-    """The groups an alarm or a message can go to."""
-    return people.targets(await people.groups(db))
+    """The groups an alarm or a message can go to, and how many phones it would ring now."""
+    return await ringing.targets(db)
 
 
 @router.get("/alarms", response_model=list[StationAlarm])

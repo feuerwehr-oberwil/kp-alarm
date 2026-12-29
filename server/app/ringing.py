@@ -10,15 +10,16 @@ from typing import Annotated
 
 import httpx
 from fastapi import Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .crew import alarms, devices, messages, people
 from .crew.auth import Member
-from .crew.schemas import DispatchIn, DispatchOut, MessageIn, MessageSentOut
-from .db import after_commit
+from .crew.schemas import DispatchIn, DispatchOut, ExternalId, MessageIn, MessageSentOut, TargetGroup
+from .db import after_commit, sessions
 from .models import Device as Phone
-from .models import Person, Receipt
+from .models import Identity, Person, Receipt
 from .sending.book import Copy, Reply
 from .sending.rules import (
     MESSAGE,
@@ -39,6 +40,8 @@ logger = logging.getLogger(__name__)
 NOTICE_LIMIT_S = 10
 #: Time to put the phone into the pocket and lock it.
 TEST_DELAY_S = 10
+#: How long an alarm by hand looks for the people it names.
+LOOK_UP_S = 3
 #: When a message is offered to the phones again.
 MESSAGE_DELAYS_S = (0, 10, 60, 300)
 
@@ -181,6 +184,42 @@ def require_mode(expected: str) -> None:
         raise _refused(Reply(refused="mode"))
 
 
+async def targets(db: AsyncSession) -> list[TargetGroup]:
+    """The groups as a page or a program offers them, with the phones of now."""
+    directory = await ThisStation().directory(db)
+    owners = [d.person_id for d in directory.devices]
+    out = []
+    for g in await people.groups(db):
+        listed = {p for p in map(str, g.members) if directory.rings(p)}
+        out.append(
+            TargetGroup(
+                key=g.key,
+                name=g.name,
+                short=g.short,
+                kind=g.kind,
+                people=len(g.members),
+                phones=sum(1 for p in owners if p in listed),
+                without_phone=len(listed.difference(owners)),
+            )
+        )
+    return out
+
+
+async def _who(identities: Sequence[ExternalId]) -> tuple[set[uuid.UUID], list[ExternalId]]:
+    """The people on the roster with these ids, and the ids that nobody has."""
+    if not identities:
+        return set(), []
+    pairs = {(i.provider, i.external_id) for i in identities}
+    async with sessions() as db:
+        rows = await db.execute(
+            select(Identity.provider, Identity.external_id, Identity.person_id)
+            .join(Person, Person.id == Identity.person_id)
+            .where(Person.is_active.is_(True), tuple_(Identity.provider, Identity.external_id).in_(pairs))
+        )
+        found = {(provider, external_id): person_id for provider, external_id, person_id in rows}
+    return set(found.values()), [i for i in identities if (i.provider, i.external_id) not in found]
+
+
 async def by_hand(order: DispatchIn) -> DispatchOut:
     """An alarm by hand. Safe to repeat with the same ``external_ref``, also while sending is off."""
     sending = sender()
@@ -189,17 +228,25 @@ async def by_hand(order: DispatchIn) -> DispatchOut:
             return DispatchOut(**first, repeated=True)
         require_mode(order.expected_mode)
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Der Alarmversand ist ausgeschaltet")
+    try:
+        async with asyncio.timeout(LOOK_UP_S):
+            who, unknown = await _who(order.identities)
+    except (SQLAlchemyError, OSError, TimeoutError) as e:
+        raise _refused(Reply(refused="store")) from e
+    if not (order.group_keys or order.person_ids or who):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Niemand in der Mannschaft hat diese Kennungen")
     reply = await sending.dispatch(
         order.external_ref,
         order.expected_mode,
         "alarm",
         order.model_dump(include={"title", "address", "text", "lat", "lng"}),
         order.group_keys,
-        [str(p) for p in order.person_ids],
+        [str(p) for p in who.union(order.person_ids)],
+        named=[*map(str, order.person_ids), *(f"{i.provider}:{i.external_id}" for i in order.identities)],
     )
     if reply.refused:
         raise _refused(reply)
-    return DispatchOut(**reply.result)
+    return DispatchOut(**reply.result, unknown=unknown)
 
 
 async def _message(message_id: uuid.UUID, title: str, text: str, person_ids: Sequence[uuid.UUID]) -> None:

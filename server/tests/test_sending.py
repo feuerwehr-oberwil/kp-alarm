@@ -17,7 +17,18 @@ from app.sending import sender as sending
 from app.sending.store import Store
 from app.sending.tables import SendPush
 from tests.google import GONE
-from tests.support import SOURCE_KEY, bearer, configure, consumer, device, give_phone, key_of, sign_in
+from tests.support import (
+    PROVIDER,
+    SOURCE_KEY,
+    bearer,
+    configure,
+    consumer,
+    device,
+    give_phone,
+    key_of,
+    person,
+    sign_in,
+)
 from tests.test_intake import BOTH, fire, later
 
 CONTENT = {"title": "Brand", "address": "Beispielweg 1", "text": "", "lat": None, "lng": None}
@@ -352,6 +363,40 @@ async def test_one_reference_is_one_alarm_for_the_same_people(order, google, mon
     assert (await order(group_keys=["g1"])).json() == again
     assert (await order(group_keys=["g1"], external_ref="nachalarm-2")).status_code == 409
     assert google.took() == []
+
+
+async def test_people_are_named_by_an_id_that_their_provider_gave(order, google, village, client, db, monkeypatch):
+    configure(monkeypatch, consumer_keys=consumer("board", "dispatch", "read", "names"))
+    anna = {"provider": "other", "external_id": "o-1"}
+    stranger = {"provider": "other", "external_id": "o-99"}
+    got = (await order(identities=[anna, stranger], person_ids=[str(village["beat"].id)])).json()
+    assert google.took() == BOTH
+    assert (got["phones"], got["unknown"], got["outcome"]) == (2, [stranger], "partial")
+    r = await client.get(f"/api/station/alarms/{got['alarm_id']}/answers", headers=bearer(key_of("board")))
+    assert r.json()["people"][0]["identities"] == [{"provider": PROVIDER, "external_id": "1"}, anna]
+    # the same order again, also when the roster knows the stranger by now
+    village["carla"].is_active = False
+    await person(db, "Muster Neu", "9", other="o-99")
+    again = (await order(identities=[stranger, anna], person_ids=[str(village["beat"].id)])).json()
+    assert again["repeated"] and (again["alarm_id"], google.took()) == (got["alarm_id"], [])
+    # nobody is left to ring
+    nobody = await order(identities=[{"provider": "other", "external_id": "o-3"}], external_ref="nachalarm-2")
+    assert (nobody.status_code, google.took()) == (422, [])
+
+
+async def test_a_board_sees_the_phones_of_each_group_and_the_mode(order, village, client, db):
+    village["beat"].rings = False
+    await db.execute(update(Device).where(Device.id == "phone-anna").values(push_token=None))
+    await db.commit()
+    await give_phone(db, village["carla"], "second")
+    key = bearer(key_of("board"))
+    groups = {g["key"]: g for g in (await client.get("/api/station/groups", headers=key)).json()}
+    assert [(g["people"], g["phones"], g["without_phone"]) for g in groups.values()] == [
+        (2, 0, 1),
+        (2, 2, 0),
+        (1, 1, 0),
+    ]
+    assert (await client.get("/api/station/state", headers=key)).json() == {"mode": "live"}
 
 
 async def test_a_page_that_shows_another_mode_rings_nobody(order, google):
