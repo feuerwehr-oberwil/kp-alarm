@@ -54,24 +54,30 @@ class CrewScreen : Activity() {
         val other = other(ring)
         this.other = other
         say(R.id.crew_more, other?.let { getString(R.string.crew_more, listOf(it.title, it.address).filter(String::isNotBlank).joinToString(", ")) }.orEmpty())
-        say(R.id.crew_kind, getString(if (now.kind == "test") R.string.crew_test else R.string.crew_alarm))
+        say(R.id.crew_kind, getString(if (now.test) R.string.crew_test else R.string.crew_alarm))
         say(R.id.crew_group, if (locked) "" else now.group)
         say(R.id.crew_time, DateFormat.getTimeFormat(this).format(Date(now.receivedAt)))
         say(R.id.crew_title, now.title)
         say(R.id.crew_address, now.address)
-        say(R.id.crew_text, if (locked) "" else now.text)
+        say(R.id.crew_text, if (now.test) getString(R.string.crew_test_text) else if (locked) "" else now.text)
         val done = now.given != null && !rings
         say(R.id.crew_said, when {
+            now.test -> if (done) getString(R.string.crew_heard) else ""
             now.refused -> getString(R.string.crew_refused)
             done -> getString(if (now.answer == CrewStore.COMING) R.string.crew_you_come else R.string.crew_you_do_not)
             else -> ""
         })
         val open = !done && now.id.isNotEmpty()
-        for (button in intArrayOf(R.id.crew_coming, R.id.crew_not_coming)) findViewById<View>(button).visibility = if (open) View.VISIBLE else View.GONE
+        findViewById<TextView>(R.id.crew_coming).run {
+            text = if (now.test) getString(R.string.crew_heard) else getText(R.string.crew_coming_long)
+            visibility = if (open) View.VISIBLE else View.GONE
+        }
+        findViewById<View>(R.id.crew_not_coming).visibility = if (open && !now.test) View.VISIBLE else View.GONE
         // the word is said: time to read it, then the next one, or the phone goes dark again
         main.removeCallbacks(next)
         if (done) main.postDelayed(next, 6_000)
-        findViewById<View>(R.id.crew_quiet).visibility = if (ring != null) View.VISIBLE else View.GONE
+        // «Gehört» ends the ring of a test as well
+        findViewById<View>(R.id.crew_quiet).visibility = if (ring != null && !(rings && now.test)) View.VISIBLE else View.GONE
         // after the ring the phone goes dark as usual
         if (ring != null) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }

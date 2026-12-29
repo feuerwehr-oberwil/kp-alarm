@@ -1,6 +1,7 @@
 // The alarm on this phone: it rings at the alarm volume, also on silent, locked and with the app
 // closed, until somebody answers, takes «Ton aus» or a minute is over. Then it stays as a silent notice with
 // the same two answers. Nothing here needs the page or the network.
+// A test rings the same and asks for one press, «Gehört».
 //
 // `CrewRing` plays the sound itself, so it knows that it sounds. Where that does not work (Android refuses the service, or
 // «Bitte nicht stören» mutes alarms) the notice does it: Android plays its channel's sound again and again, and
@@ -236,9 +237,10 @@ object CrewAlarms {
         .setWhen(alarm.receivedAt).setShowWhen(true).setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
         // one notice each: folded together, their answers are taps away
         .setGroup("crew-${alarm.id}").setContentIntent(open(context, alarm.id))
-    /** None for the general alarm: the phone does not know which one it is. */
+    /** None for the general alarm: the phone does not know which one it is. A test asks for nothing but «Gehört». */
     private fun NotificationCompat.Builder.answers(context: Context, alarm: CrewAlarm) = apply {
         if (alarm.id.isEmpty()) return@apply
+        if (alarm.test) { addAction(0, context.getString(R.string.crew_heard), act(context, CrewStore.COMING, alarm.id)); return@apply }
         addAction(0, context.getString(R.string.crew_coming), act(context, CrewStore.COMING, alarm.id))
         addAction(0, context.getString(R.string.crew_not_coming), act(context, CrewStore.NOT_COMING, alarm.id))
     }
@@ -248,8 +250,9 @@ object CrewAlarms {
         val alarm = shown(context, ring)
         val screen = PendingIntent.getActivity(context, 0, Intent(context, CrewScreen::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION), FIXED)
         return note(context, if (ring.loud) ringChannel(context) else SCREEN, alarm).answers(context, alarm)
-            .addAction(0, context.getString(R.string.crew_quiet), quietIntent(context, ring))
-            .setSubText(if (alarm.kind == "test") context.getString(R.string.crew_test) else null)
+            // «Gehört» ends the ring of a test as well
+            .apply { if (!alarm.test) addAction(0, context.getString(R.string.crew_quiet), quietIntent(context, ring)) }
+            .setSubText(if (alarm.test) context.getString(R.string.crew_test_text) else null)
             .setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX)
             .setFullScreenIntent(screen, true).setOngoing(true).setOnlyAlertOnce(again)
             // Android ends the notice that rings alone, also when it holds the timer back; it leaves a service's notice alone
@@ -263,9 +266,10 @@ object CrewAlarms {
     /** The alarm without its ring, silent. */
     @SuppressLint("MissingPermission") private fun show(context: Context, alarm: CrewAlarm) {
         if (!CrewChecks.mayShow(context) || CrewStore.muted(context)) return
+        if (alarm.test && alarm.given != null) return NotificationManagerCompat.from(context).cancel(alarm.id, OPEN_ID)
         channels(context)
         val note = note(context, NOTICES, alarm).setAutoCancel(true).setSilent(true).setCategory(NotificationCompat.CATEGORY_EVENT)
-        note.answers(context, alarm).setSubText(context.getString(if (alarm.refused) R.string.crew_refused else when (alarm.answer) {
+        note.answers(context, alarm).setSubText(context.getString(if (alarm.test) R.string.crew_test_text else if (alarm.refused) R.string.crew_refused else when (alarm.answer) {
             CrewStore.COMING -> R.string.crew_you_come
             CrewStore.NOT_COMING -> R.string.crew_you_do_not
             else -> R.string.crew_open

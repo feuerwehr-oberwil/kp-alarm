@@ -1481,7 +1481,7 @@
           "intake"
         ],
         "summary": "Compare",
-        "description": "Whom another system addressed for the same alarm, against what was decided here at the time. Ids only,\nno names. The last one stays with the alarm, for the admin page. 404 = this alarm never came here.",
+        "description": "Whom another system addressed for the same alarm, against what was decided here at the time. Ids only,\nno names. The last one stays with the alarm, for the admin page. ``number`` can be the ``alarm_id`` of the\nintake's answer: a number alone means its last alarm. 404 = this alarm never came here.",
         "operationId": "compare_api_intake_alarms__number__compare_post",
         "parameters": [
           {
@@ -1490,7 +1490,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^[A-Za-z0-9._:-]{1,90}$",
+              "pattern": "^[A-Za-z0-9._:-]{1,90}(~[0-9a-f]{1,16})?$",
               "title": "Number"
             }
           },
@@ -2777,7 +2777,7 @@
     "/api/health": {
       "get": {
         "summary": "Health",
-        "description": "Up, and the database answers.",
+        "description": "Whether this process can ring. A new one cannot until it has read the phones and Google took its account.\n⚠️ One that can stays healthy without the database: a host restarts what is not, and a new process would have\nnothing to ring from.",
         "operationId": "health_api_health_get",
         "responses": {
           "200": {
@@ -2785,14 +2785,13 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "type": "object",
-                  "title": "Response Health Api Health Get"
+                  "$ref": "#/components/schemas/HealthOut"
                 }
               }
             }
+          },
+          "503": {
+            "description": "It cannot take an alarm"
           }
         }
       }
@@ -4327,6 +4326,23 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "HealthOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "memory"
+            ],
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "HealthOut"
       },
       "HomeAreaOut": {
         "properties": {
