@@ -15,7 +15,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import execute_dml
-from ..models import Alarm, AlarmPerson, Person, Receipt
+from ..models import Alarm, AlarmPerson, Comparison, Identity, Person, Receipt
 from ..sending.book import INCIDENT_TTL_S, Copy
 from ..sending.store import phones_sent
 from ..settings import settings
@@ -29,6 +29,7 @@ from .schemas import (
     AnsweredPerson,
     AnswerIn,
     AnswersOut,
+    ExternalId,
     ReceiptIn,
     ReceiptsOut,
     StationAlarm,
@@ -71,7 +72,7 @@ async def keep(db: AsyncSession, copy: Copy) -> None:
     goes_live = alarm.mode == "shadow" and copy.mode == "live" and copy.rev >= alarm.rev
     another = opened_at - alarm.opened_at > timedelta(seconds=INCIDENT_TTL_S)
     if goes_live or another:
-        for table in (AlarmPerson, Receipt):
+        for table in (AlarmPerson, Receipt, Comparison):
             await execute_dml(
                 db, delete(table).where(table.alarm_id == alarm.id).execution_options(synchronize_session=False)
             )
@@ -289,6 +290,10 @@ async def answers(db: AsyncSession, alarm_id: str) -> AnswersOut:
     for receipt in (await db.execute(select(Receipt).where(Receipt.alarm_id == alarm_id))).scalars():
         receipts[receipt.person_id].append(receipt)
     rows = (await _people(db, [alarm_id]))[alarm_id]
+    ids: dict[uuid.UUID, list[ExternalId]] = defaultdict(list)
+    known = select(Identity).where(Identity.person_id.in_([row.person_id for row, _name in rows]))
+    for i in await db.scalars(known.order_by(Identity.provider)):
+        ids[i.person_id].append(ExternalId(provider=i.provider, external_id=i.external_id))
     return AnswersOut(
         alarm_id=alarm.id,
         kind=alarm.kind,
@@ -298,6 +303,7 @@ async def answers(db: AsyncSession, alarm_id: str) -> AnswersOut:
             AnsweredPerson(
                 person_id=row.person_id,
                 name=name,
+                identities=ids[row.person_id],
                 answer=row.answer,
                 answered_at=row.answered_at,
                 received=bool(receipts[row.person_id]),

@@ -226,9 +226,18 @@ class ReceiptsOut(BaseModel):
     refused: list[str]
 
 
+class ExternalId(BaseModel):
+    """One person's id at one provider, as the station's roster has it."""
+
+    provider: str = Field(min_length=1, max_length=32)
+    external_id: str = Field(min_length=1, max_length=255)
+
+
 class AnsweredPerson(BaseModel):
     person_id: uuid.UUID
     name: str
+    #: the ids that providers have for this person
+    identities: list[ExternalId]
     answer: Answer | None
     answered_at: datetime | None
     #: one of this person's phones confirmed the alarm, at any ``rev``
@@ -306,11 +315,13 @@ class DispatchIn(ExpectedMode):
     lng: FiniteFloat | None = None
     group_keys: list[str] = Field(default_factory=list, max_length=500)
     person_ids: list[uuid.UUID] = Field(default_factory=list, max_length=5000)
+    #: People by an id of a provider. One that nobody has stops no alarm: it comes back in ``unknown``.
+    identities: list[ExternalId] = Field(default_factory=list, max_length=5000)
 
     @model_validator(mode="after")
     def _somebody(self) -> "DispatchIn":
-        if not (self.group_keys or self.person_ids):
-            raise ValueError("give group_keys or person_ids")
+        if not (self.group_keys or self.person_ids or self.identities):
+            raise ValueError("give group_keys, person_ids or identities")
         return self
 
 
@@ -327,6 +338,8 @@ class DispatchOut(BaseModel):
     #: People it names whom the station does not ring (``rings: false``), who switched all their phones off,
     #: or whom the roster does not have.
     not_on_list: int = 0
+    #: ``identities`` that nobody on the roster has
+    unknown: list[ExternalId] = []
     #: this ``external_ref`` was sent before; the rest is the result of that time
     repeated: bool = False
 
@@ -334,10 +347,10 @@ class DispatchOut(BaseModel):
     @property
     def outcome(self) -> Literal["all", "partial", "none"]:
         """``all``: sent to everybody it names. ``partial``: not to some, see ``without_phone`` and
-        ``not_on_list``. ``none``: sent to nobody."""
+        ``not_on_list`` and ``unknown``. ``none``: sent to nobody."""
         if self.mode != "live" or not self.phones:
             return "none"
-        return "partial" if self.without_phone or self.not_on_list else "all"
+        return "partial" if self.without_phone or self.not_on_list or self.unknown else "all"
 
 
 class PhoneTestOut(BaseModel):
@@ -500,6 +513,10 @@ class TargetGroup(BaseModel):
     kind: str
     #: how many are in it
     people: int
+    #: phones that an alarm for it would ring now
+    phones: int
+    #: people it would ring now who have no phone
+    without_phone: int
 
 
 class GroupAvailability(BaseModel):

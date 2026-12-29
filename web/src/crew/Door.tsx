@@ -4,7 +4,7 @@ import { lazy, Suspense, useState } from 'react'
 import { Button } from '../components/Button'
 import { NoticePage } from '../components/NoticePage'
 import { Splash } from '../components/Splash'
-import { brand, STORES } from '../config/brand'
+import { brand } from '../config/brand'
 import { crewText, words } from '../config/copy'
 import { ApiError, isRefusedStatus } from '../lib/api'
 import { fillTemplate } from '../lib/format'
@@ -24,6 +24,7 @@ export function Door({ invite, onInvite, onIn }: { invite: string; onInvite: (in
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
   const C = crewText()
+  const { play_store_url: play, app_store_url: apple } = station()
 
   if (!invite) {
     if (state.out) {
@@ -75,10 +76,10 @@ export function Door({ invite, onInvite, onIn }: { invite: string; onInvite: (in
         <>
           <ol className={s.steps}>{C.door.appSteps.map((step) => <li key={step}>{fillTemplate(step, { app: brand.name })}</li>)}</ol>
           <Button variant="primary" size="lg" block onClick={() => void attempt(async () => { await navigator.clipboard.writeText(personalLink(invite)); toast(C.settings.copied, { tone: 'success' }) })}>{C.door.copyLink}</Button>
-          {STORES.android && <a className="ip-btn lg block" href={STORES.android}>{C.door.getAndroid}</a>}
-          {STORES.ios && <a className="ip-btn lg block" href={STORES.ios}>{C.door.getApple}</a>}
+          {play && <a className="ip-btn lg block" href={play}>{C.door.getAndroid}</a>}
+          {apple && <a className="ip-btn lg block" href={apple}>{C.door.getApple}</a>}
           <Button size="lg" block disabled={busy} onClick={() => void signIn()}>{busy ? C.door.signingIn : C.door.browser}</Button>
-          <p className="ip-hint">{C.door.browserNote}</p>
+          <p className="ip-hint">{C.door.browserNote} <a href="/datenschutz">{C.settings.privacy}</a></p>
         </>
       )}
       {state.me && <Button size="lg" block disabled={busy} onClick={() => onInvite('')}>{C.back}</Button>}

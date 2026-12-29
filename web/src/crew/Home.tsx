@@ -9,7 +9,6 @@ import { cx } from '../lib/cx'
 import { fillTemplate } from '../lib/format'
 import { Icon } from '../lib/icons'
 import { onIphone } from '../lib/native/crewPhone'
-import { station } from '../lib/station'
 import { useFetched } from '../lib/useFetched'
 import { AwaySheet } from './AwaySheet'
 import { isOpen, type CrewAlarm } from './alarms'
@@ -37,7 +36,7 @@ export function Home({ onOpen, onAlarm }: { onOpen: (page: Page) => void; onAlar
   const { status } = me
   const shape = area.data && watched(area.data)
   const ready = phoneReady(state, !!phone, onIphone())
-  const einsatz = station().einsatz_url
+  const einsatz = me.einsatz_url
   const running = alarms.filter((a) => isOpen(a, now))
 
   return (

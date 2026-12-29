@@ -1,3 +1,4 @@
 /dist-*/
 /test-results/
 *.tsbuildinfo
+/src/lib/wire.gen.ts

@@ -9,7 +9,17 @@ The member's pages and the admin page. The server serves them; the phones carry 
 | `pnpm build:android` | `dist-android/`: the member's pages for the Android app |
 | `pnpm build:ios` | `dist-ios/`: the member's pages for the iPhone app |
 | `pnpm icons` | Makes `public/icons/` from `icons/icon.svg` |
+| `pnpm wire` | Types of the server's answers from `server/openapi.json`; `pnpm types` runs it |
+| `pnpm e2e` | The main paths in a browser, against the real server on `:8190` with an invented station. Needs Docker; nothing leaves the computer. |
 | `pnpm run ci` | Types, lint, tests and the three builds, as in `just ci` |
+
+## Pages
+
+| Path | Page | Start |
+| --- | --- | --- |
+| `/`, `/crew#<invitation>` | «Meine Seite», the member's own pages | `src/crewStart.tsx` |
+| `/admin`, `/admin#<sign-in link>` | People and phones, alarms by hand, the server's doors | `src/admin/start.tsx` |
+| `/datenschutz` | What is stored and who sees it, for everybody | `src/privacy/start.tsx` |
 
 ## In the app
 

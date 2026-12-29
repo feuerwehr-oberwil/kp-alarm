@@ -10,7 +10,7 @@ from .. import ringing
 from ..db import Db
 from ..settings import settings
 from ..station import files
-from . import agenda, calendar, messages, people
+from . import agenda, calendar, messages
 from .auth import CurrentMember, Officer, hold
 from .schemas import (
     CalendarOut,
@@ -91,7 +91,7 @@ async def write_message(body: MessageIn, officer: Officer, db: Db) -> MessageSen
 @router.get("/messages/groups", response_model=list[TargetGroup])
 async def message_groups(_officer: Officer, db: Db) -> list[TargetGroup]:
     """The groups a message can go to."""
-    return people.targets(await people.groups(db))
+    return await ringing.targets(db)
 
 
 @router.get("/messages/{message_id}/answers", response_model=MessageAnswersOut)

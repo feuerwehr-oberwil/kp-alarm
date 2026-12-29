@@ -2,19 +2,17 @@
 
 import logging
 from contextlib import suppress
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, status
 from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, FiniteFloat, model_validator
-from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from .. import doors
+from .. import comparison, doors
+from ..comparison import Reason
 from ..db import Db, sessions
 from ..keys import bearer, matches
-from ..models import Identity, Person
 from ..ringing import Sending
-from ..sending import rules
 from ..settings import settings
 
 logger = logging.getLogger(__name__)
@@ -103,9 +101,6 @@ async def put_alarm(number: Number, body: IntakeIn, source: Source, sending: Sen
     return IntakeOut(**reply.result)
 
 
-Reason = Literal["rings", "not_on_list", "no_phone", "phone_does_not_ring", "switched_off", "other_group"]
-
-
 class CompareIn(BaseModel):
     #: the other system, as the station's roster names it beside a person's id there
     provider: str = Field(pattern=r"^[a-z0-9_-]{1,32}$")
@@ -114,7 +109,6 @@ class CompareIn(BaseModel):
 
 
 class CompareOut(BaseModel):
-    #: ``not_on_list`` also for an id that nobody on the roster has
     ids: dict[str, Reason]
     #: people this alarm rings here whom the other system did not name
     extra: int
@@ -123,7 +117,7 @@ class CompareOut(BaseModel):
 @router.post("/alarms/{number}/compare", response_model=CompareOut)
 async def compare(number: Number, body: CompareIn, _source: Source, sending: Sending, db: Db) -> CompareOut:
     """Whom another system addressed for the same alarm, against what was decided here at the time. Ids only,
-    no names. 404 = this alarm never came here."""
+    no names. The last one stays with the alarm, for the admin page. 404 = this alarm never came here."""
     if sending.mode == "off":
         raise _off
     try:
@@ -132,12 +126,5 @@ async def compare(number: Number, body: CompareIn, _source: Source, sending: Sen
         raise _no_database from e
     if alarm is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown alarm")
-    found = await db.execute(
-        select(Identity.external_id, Identity.person_id)
-        .join(Person, Person.id == Identity.person_id)
-        .where(Identity.provider == body.provider, Identity.external_id.in_(body.ids), Person.is_active.is_(True))
-    )
-    who = {external_id: str(person_id) for external_id, person_id in found}
-    ids: dict[str, Any] = {i: alarm.reason(who[i]) if i in who else rules.NOT_ON_LIST for i in body.ids}
-    rung = {p for p in alarm.with_phone() if alarm.reason(p) == rules.RINGS}
-    return CompareOut(ids=ids, extra=len(rung - set(who.values())))
+    reasons, extra = await comparison.compare(db, alarm, body.provider, body.ids)
+    return CompareOut(ids=reasons, extra=extra)

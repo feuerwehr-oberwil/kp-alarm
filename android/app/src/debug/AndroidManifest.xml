@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- debug builds only: a push without Firebase (CrewTrial.kt) -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application>
+        <receiver android:name=".CrewTrial" android:directBootAware="true" android:exported="true" tools:ignore="ExportedReceiver">
+            <intent-filter>
+                <action android:name="crew.phone.TRIAL" />
+            </intent-filter>
+        </receiver>
+        <provider android:name=".TrialAddress" android:authorities="${applicationId}.trial" android:exported="false" />
+    </application>
+</manifest>
