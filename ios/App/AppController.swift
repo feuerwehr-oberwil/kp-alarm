@@ -57,6 +57,7 @@ extension StationProxy {
         let protocols: [AnyClass] = []
         #endif
         return StationProxy(folder: folder, vault: .init(read: { CrewSecrets.session }, write: { CrewSecrets.session = $0 }),
+                            notes: .init(read: { CrewSecrets.endings }, write: { CrewSecrets.endings = $0 }),
                             kind: Bundle.main.object(forInfoDictionaryKey: "StationKind") as? String ?? "", protocols: protocols)
     }()
 }

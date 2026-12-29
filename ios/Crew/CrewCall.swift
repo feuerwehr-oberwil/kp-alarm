@@ -37,17 +37,30 @@ enum CrewCall {
     }
 
     enum Outcome { case done, later, never }
-    /// 404: the push can be faster than the station's own note of the alarm. ⚠️ 401 ends nothing here: it can come from
+    /// A 404 without a code: the push can be faster than the station's own note of the alarm. ⚠️ 401 ends nothing here: it can come from
     /// a proxy on the way. Whether the sign-in is over is the page's to find out, and then it calls `stop`.
-    /// ⚠️ Only the station's own JSON settles anything: a proxy on the way answers with pages of its own, also with 200 or
-    /// 403. `press`: an answer to an alarm is there once the station says which one it holds.
+    /// ⚠️ Only the station's own word settles anything: a proxy on the way answers too, also with 200 or 403. So a success
+    /// is JSON, and a refusal is final only with the station's `detail.code`. `press`: an answer to an alarm is there once the station says which one it holds.
     static func outcome(_ status: Int?, _ body: Data, press: Bool = false) -> Outcome {
         guard let status, let said = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return .later }
         switch status {
         case 200..<300: return press && holds(body) == nil ? .later : .done
-        case 401, 404, 408, 425, 429, 500...: return .later
-        default: return said["detail"] == nil ? .later : .never
+        case 401, 408, 425, 429: return .later
+        case 400..<500: return refused(body) ? .never : .later
+        default: return .later
         }
+    }
+    /// The station's own refusal: `{"detail": {"code": …}}`.
+    private static func refused(_ body: Data) -> Bool {
+        let said = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        return ((said?["detail"] as? [String: Any])?["code"] as? String)?.isEmpty == false
+    }
+
+    static let session = "/api/crew/session"
+    /// Whether the station has ended the session it was asked to end, or knows none like it.
+    static func ended(_ status: Int?, _ body: Data) -> Bool {
+        guard let status else { return false }
+        return status == 204 || (![408, 425, 429].contains(status) && (400..<500).contains(status) && refused(body))
     }
     /// The answer that the station holds after a press.
     static func holds(_ body: Data) -> String? {

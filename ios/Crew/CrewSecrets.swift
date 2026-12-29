@@ -19,6 +19,11 @@ enum CrewSecrets {
         get { read("session") }
         set { write("session", newValue) }
     }
+    /// Sessions the station still has to end (StationProxy · Ending).
+    static var endings: Data? {
+        get { read("endings") }
+        set { write("endings", newValue) }
+    }
     /// 32 random bytes; nil when the system has none, and then there is no key rather than a weak one.
     static func newKey() -> Data? {
         var bytes = [UInt8](repeating: 0, count: 32)
@@ -77,5 +82,6 @@ extension CrewCall {
         task.taskDescription = item.mark
         return task
     }
+    /// The start of a receipt's own session of transfers; its name follows (CrewBox · sends).
     static let receiptTransfers = "\(AppGroup.id).crew.receipt."
 }

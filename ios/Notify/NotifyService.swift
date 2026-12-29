@@ -123,9 +123,13 @@ final class NotifyService: UNNotificationServiceExtension {
     private func report(_ push: CrewPush, _ rings: Bool, _ box: CrewBox, _ pass: CrewPass) {
         let now = Date()
         guard let file = box.receipt(push, rang: rings, now: now) else { return }
-        let session = URLSession(configuration: CrewCall.transfers(CrewCall.receiptTransfers + UUID().uuidString))
+        // ⚠️ the app must find it after a sign-out: noted first, and after the start one more look, because the app may have
+        // searched just before
+        let name = UUID().uuidString
+        guard box.sends(name), box.active else { return }
+        let session = URLSession(configuration: CrewCall.transfers(CrewCall.receiptTransfers + name))
         let item = CrewBox.Waiting(name: "receipts/\(file.lastPathComponent)", member: box.member, method: "POST", path: "/api/crew/receipts", body: Data(), at: now)
         CrewCall.transfer(item, file, in: session, pass)?.resume()
-        session.finishTasksAndInvalidate()
+        if box.active { session.finishTasksAndInvalidate() } else { session.invalidateAndCancel() }
     }
 }

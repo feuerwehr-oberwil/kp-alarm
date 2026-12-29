@@ -97,6 +97,32 @@ final class NotifyTests: XCTestCase {
         XCTAssertEqual(out.title, "Dieses iPhone ist abgemeldet")
     }
 
+    /// A receipt that iOS holds for the extension does not leave after the sign-out.
+    func testASignOutTakesWaitingReceiptsBack() async throws {
+        let name = UUID().uuidString, id = CrewCall.receiptTransfers + name
+        XCTAssertTrue(box.sends(name))
+        let file = try XCTUnwrap(box.receipt(XCTUnwrap(CrewPush(Lab.push("alarm", "r", rev: 1, key: key).userInfo)), rang: true))
+        let session = URLSession(configuration: CrewCall.transfers(id)), pass = CrewPass(station: "https://station.invalid", cookie: "x")
+        let item = CrewBox.Waiting(name: "receipts/r", member: box.member, method: "POST", path: "/api/crew/receipts", body: Data(), at: Date())
+        let task = try XCTUnwrap(CrewCall.transfer(item, file, in: session, pass))
+        task.earliestBeginDate = Date().addingTimeInterval(3600)
+        task.resume()
+        let before = await session.allTasks.count
+        XCTAssertEqual(before, 1)
+        CrewPhone.stop()
+        XCTAssertEqual(box.strays(), [name])
+        for _ in 0..<40 where task.state != .completed { try await Task.sleep(nanoseconds: 500_000_000) }
+        XCTAssertEqual(task.state, .completed)
+    }
+
+    /// Without Apple's permission in the build the phone never asks for the critical sound.
+    func testLoudNeedsThePermission() async {
+        let checks = await CrewPhone.checks()
+        XCTAssertEqual(checks["loud"], false)
+        let notice = await shown("alarm", "l", rev: 1)
+        XCTAssertEqual(notice.interruptionLevel, .timeSensitive)
+    }
+
     /// iOS looks for the tone of a notice from an extension in the app group.
     func testTheSoundsAreWhereIosLooks() throws {
         CrewSound.share()
