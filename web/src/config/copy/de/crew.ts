@@ -41,7 +41,8 @@ export const crewCopy = {
         notifications: { title: 'Alarme anzeigen', text: 'Der Alarm erscheint auf dem Sperrbildschirm. Dort kannst du gleich antworten.', why: 'Ohne das merkst du einen Alarm erst, wenn du die App öffnest.' },
         loud: { title: 'Laut, auch auf stumm', text: 'Der Alarm klingelt auch, wenn das Telefon stumm ist oder «Nicht stören» läuft.', why: 'Nachts liegt das Telefon meist auf stumm.' },
         battery: { title: 'Im Hintergrund laufen', text: 'Sonst hält das Telefon Alarme zurück, um Akku zu sparen.', why: 'Ein Alarm kommt oft, wenn du das Telefon seit Stunden nicht gebraucht hast.' },
-        location: { title: 'Von selbst verfügbar', text: 'Das Telefon merkt, ob du in deinem Gebiet bist. Die Feuerwehr erfährt nur «da» oder «nicht da», nie den Ort. Wähle «Immer».', why: 'So stimmt «Wer ist da», ohne dass du daran denkst.' },
+        // ⚠️ Google demands that this names the closed app, before Android asks
+        location: { title: 'Von selbst verfügbar', text: 'Die App prüft den Standort dieses Telefons, auch wenn sie geschlossen ist oder nicht benutzt wird. So merkt sie, ob du in deinem Gebiet bist. Nur «im Gebiet» oder «ausserhalb» verlässt das Telefon, nie der Ort. Wähle «Immer».', why: 'So stimmt «Wer ist da», ohne dass du daran denkst.' },
       },
     },
     test: {

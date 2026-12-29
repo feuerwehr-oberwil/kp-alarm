@@ -42,7 +42,7 @@ export const crewCopy: Localizable<CrewCopy> = {
         notifications: { title: 'Afficher les alarmes', text: 'L’alarme apparaît sur l’écran verrouillé. Tu peux y répondre directement.', why: 'Sinon tu ne remarques une alarme qu’en ouvrant l’app.' },
         loud: { title: 'Fort, même en silencieux', text: 'L’alarme sonne aussi quand le téléphone est en silencieux ou en «Ne pas déranger».', why: 'La nuit, le téléphone est souvent en silencieux.' },
         battery: { title: 'Fonctionner en arrière-plan', text: 'Sinon le téléphone retient les alarmes pour économiser la batterie.', why: 'Une alarme arrive souvent quand le téléphone n’a pas servi depuis des heures.' },
-        location: { title: 'Disponible tout seul', text: 'Le téléphone remarque si tu es dans ta zone. Les pompiers apprennent seulement «là» ou «pas là», jamais le lieu. Choisis «Toujours».', why: 'Ainsi «Qui est là» est juste sans que tu y penses.' },
+        location: { title: 'Disponible tout seul', text: 'L’app vérifie la position de ce téléphone, même quand elle est fermée ou pas utilisée. Elle sait ainsi si tu es dans ta zone. Seul «dans la zone» ou «hors de la zone» quitte le téléphone, jamais le lieu. Choisis «Toujours».', why: 'Ainsi «Qui est là» est juste sans que tu y penses.' },
       },
     },
     test: {
