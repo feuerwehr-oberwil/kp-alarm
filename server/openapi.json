@@ -2747,6 +2747,25 @@
           }
         }
       }
+    },
+    "/api/config": {
+      "get": {
+        "summary": "Config",
+        "description": "Before anybody signs in, and without the database.",
+        "operationId": "config_api_config_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigOut"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3510,6 +3529,81 @@
           "extra"
         ],
         "title": "CompareOut"
+      },
+      "ConfigOut": {
+        "properties": {
+          "app": {
+            "type": "string",
+            "const": "kp-alarm",
+            "title": "App",
+            "default": "kp-alarm"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "locale": {
+            "type": "string",
+            "title": "Locale"
+          },
+          "logo_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Url"
+          },
+          "accent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accent"
+          },
+          "center": {
+            "anyOf": [
+              {
+                "prefixItems": [
+                  {
+                    "type": "number",
+                    "maximum": 180.0,
+                    "minimum": -180.0
+                  },
+                  {
+                    "type": "number",
+                    "maximum": 90.0,
+                    "minimum": -90.0
+                  }
+                ],
+                "type": "array",
+                "maxItems": 2,
+                "minItems": 2
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Center"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "locale",
+          "logo_url",
+          "accent",
+          "center"
+        ],
+        "title": "ConfigOut",
+        "description": "What the station says about itself to anybody. Never anything about people or doors."
       },
       "DeviceIn": {
         "properties": {
