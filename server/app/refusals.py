@@ -1,0 +1,56 @@
+"""Refusals that a phone or a program can tell apart.
+
+A phone keeps what a member pressed until the server took it, or refused it for good. ⚠️ Only a 4xx with a
+``detail.code`` is for good: a proxy on the way refuses without one, and so does this server when the same call can
+succeed later (an alarm it does not know yet, too many calls, a sign-in that is over).
+
+An order to ring by hand names every refusal, also a 503.
+"""
+
+from typing import Any, Literal
+
+from fastapi import HTTPException
+
+#: README.md lists them
+Code = Literal[
+    "absence_over",
+    "absence_unknown",
+    "answer_closed",
+    "attachment_unknown",
+    "bad_invite",
+    "calendar_unknown",
+    "crew_other_target",
+    "crew_sender_mode",
+    "invalid",
+    "key_wrong",
+    "no_consumer",
+    "no_home_area",
+    "nobody",
+    "not_a_choice",
+    "not_sent",
+    "officers_only",
+    "phone_muted",
+    "phone_not_registered",
+    "phone_of_another",
+    "phone_unknown",
+    "right_missing",
+    "sending_off",
+    "signed_out",
+    "too_long",
+    "too_many_absences",
+    "too_many_phones",
+    "unknown",
+    "unknown_group",
+    "unknown_target",
+]
+
+
+def body(code: Code, message: str, **more: Any) -> dict[str, Any]:
+    return {"code": code, "message": message, **more}
+
+
+class Refusal(HTTPException):
+    """``message`` is for people, ``code`` for the apps."""
+
+    def __init__(self, status: int, code: Code, message: str, **more: Any) -> None:
+        super().__init__(status, body(code, message, **more))

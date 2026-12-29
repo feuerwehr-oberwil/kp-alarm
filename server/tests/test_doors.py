@@ -2,10 +2,13 @@
 
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import get_args
 
 import pytest
 from fastapi.routing import APIRoute
 
+from app import refusals
 from app.admin import auth as admin_auth
 from app.main import app
 from tests.support import (
@@ -96,6 +99,11 @@ class Caller:
 
 def _routes() -> set[str]:
     return {f"{m} {path}" for path, operations in app.openapi()["paths"].items() for m in map(str.upper, operations)}
+
+
+def test_the_readme_lists_every_code_of_a_refusal():
+    readme = (Path(__file__).parents[1] / "README.md").read_text()
+    assert set(re.findall(r"^\| `(\w+)` \| \d{3} \|", readme, re.M)) == set(get_args(refusals.Code))
 
 
 def test_every_route_has_a_row():

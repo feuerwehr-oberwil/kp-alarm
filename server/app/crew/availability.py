@@ -12,13 +12,14 @@ import uuid
 from collections import defaultdict
 from datetime import UTC, datetime
 
-from fastapi import HTTPException, status
+from fastapi import status
 from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import execute_dml
 from ..models import Absence, Device, Person, Status
+from ..refusals import Refusal
 from ..station.area import HomeArea
 from . import people, press
 from .auth import Member
@@ -160,10 +161,10 @@ async def put(db: AsyncSession, member: Member, body: StatusIn) -> None:
 
 async def add_absence(db: AsyncSession, member: Member, body: AbsenceIn) -> None:
     if body.to <= datetime.now(UTC):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Diese Abwesenheit ist schon vorbei")
+        raise Refusal(status.HTTP_422_UNPROCESSABLE_CONTENT, "absence_over", "Diese Abwesenheit ist schon vorbei")
     mine = await db.execute(select(Absence.id).where(Absence.person_id == member.person.id))
     if len(mine.all()) >= MAX_ABSENCES:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Zu viele Abwesenheiten")
+        raise Refusal(status.HTTP_409_CONFLICT, "too_many_absences", "Zu viele Abwesenheiten")
     db.add(Absence(person_id=member.person.id, starts_at=body.from_, ends_at=body.to))
     await db.flush()
 
@@ -171,7 +172,7 @@ async def add_absence(db: AsyncSession, member: Member, body: AbsenceIn) -> None
 async def drop_absence(db: AsyncSession, member: Member, absence_id: uuid.UUID) -> None:
     done = await execute_dml(db, delete(Absence).where(Absence.id == absence_id, Absence.person_id == member.person.id))
     if not done.rowcount:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Abwesenheit nicht gefunden")
+        raise Refusal(status.HTTP_404_NOT_FOUND, "absence_unknown", "Abwesenheit nicht gefunden")
 
 
 async def prune(db: AsyncSession) -> None:

@@ -8,6 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from . import refusals
 from .settings import settings
 
 #: bytes of a request's body
@@ -15,6 +16,9 @@ BODY = 128 * 1024
 #: for the ones that name many people, and for an alarm: it is never refused for the length of its text
 LONG_BODY = 1024 * 1024
 _LONG = ("/api/intake/", "/api/station/", "/api/admin/dispatch")
+
+#: whose refusals carry a code
+_CODED = ("/api/crew/", "/api/station/", "/api/admin/dispatch")
 
 
 class BodyLimit:
@@ -36,7 +40,9 @@ class BodyLimit:
             body += message.get("body", b"")
             more = message.get("more_body", False)
             if len(body) > limit:
-                await JSONResponse({"detail": "Too long"}, status.HTTP_413_CONTENT_TOO_LARGE)(scope, receive, send)
+                coded = scope["path"].startswith(_CODED)
+                detail = refusals.body("too_long", "Too long") if coded else "Too long"
+                await JSONResponse({"detail": detail}, status.HTTP_413_CONTENT_TOO_LARGE)(scope, receive, send)
                 return
         whole: Message | None = {"type": "http.request", "body": bytes(body), "more_body": False}
 
@@ -48,10 +54,12 @@ class BodyLimit:
         await self._app(scope, replay, send)
 
 
-async def _invalid(_request: Request, error: Exception) -> JSONResponse:
+async def _invalid(request: Request, error: Exception) -> JSONResponse:
     """Where a request is wrong and why, without what it said: that can be a secret."""
     assert isinstance(error, RequestValidationError)  # noqa: S101
-    detail = [{k: e[k] for k in ("type", "loc", "msg")} for e in error.errors()]
+    errors = [{k: e[k] for k in ("type", "loc", "msg")} for e in error.errors()]
+    coded = request.url.path.startswith(_CODED)
+    detail = refusals.body("invalid", "Diese Angaben sind ungültig", errors=errors) if coded else errors
     return JSONResponse({"detail": detail}, status.HTTP_422_UNPROCESSABLE_CONTENT)
 
 

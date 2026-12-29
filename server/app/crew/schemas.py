@@ -192,6 +192,8 @@ class AlarmOut(BaseModel):
     groups: list[str]
     dispatched_at: datetime
     closed_at: datetime | None
+    #: it still asks for an answer. The server says it, no phone reckons it.
+    open: bool = False
     my_answer: Answer | None
     counts: AlarmCounts
     #: names of who comes, for an officer; None for everybody else, who gets the counts

@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..db import execute_dml
 from ..limits import Limiter
 from ..models import Identity, Message, MessagePerson, Person, Snapshot
+from ..refusals import Refusal
 from ..sending.book import Copy
 from ..station import files
 from . import people
@@ -32,6 +33,7 @@ write_limiter = Limiter(10, 1 / 60)
 #: ``Message.program`` of what came through the intake; no key can have this name
 INTAKE = ":intake"
 
+#: without a code, as in alarms.py
 _not_found = HTTPException(status.HTTP_404_NOT_FOUND, "Mitteilung nicht gefunden")
 
 
@@ -51,7 +53,9 @@ async def _recipients(db: AsyncSession, body: MessageIn) -> tuple[set[uuid.UUID]
     is asked, rather than the wrong person."""
     groups = {g.key: g for g in await people.groups(db)}
     if missing := sorted(set(body.group_keys) - set(groups)):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"Unbekannte Gruppe: {', '.join(missing)}")
+        raise Refusal(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown_group", f"Unbekannte Gruppe: {', '.join(missing)}"
+        )
     who = {p for key in body.group_keys for p in groups[key].members}
     found: dict[str, uuid.UUID] = {}
     if body.person_external_ids:
@@ -77,8 +81,8 @@ async def write(db: AsyncSession, author: Member | Program, body: MessageIn) -> 
     program = author if isinstance(author, Program) else None
     writer = author.person.id if isinstance(author, Member) else None
     if program is None and (body.external_ref or body.person_external_ids):
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, "external_ref und person_external_ids sind für Programme"
+        raise Refusal(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid", "external_ref und person_external_ids sind für Programme"
         )
     if program and not program.asks and body.choices:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Dieser Schlüssel stellt keine Fragen")
@@ -91,7 +95,7 @@ async def write(db: AsyncSession, author: Member | Program, body: MessageIn) -> 
         write_limiter.check(str(writer))
     who, unknown = await _recipients(db, body)
     if not who:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Niemand empfängt diese Mitteilung")
+        raise Refusal(status.HTTP_422_UNPROCESSABLE_CONTENT, "nobody", "Niemand empfängt diese Mitteilung")
     message_id = uuid.uuid4()
     stmt = insert(Message).values(
         id=message_id,
@@ -194,9 +198,9 @@ async def choose(db: AsyncSession, member: Member, message_id: uuid.UUID, choice
     message = await db.get_one(Message, message_id)
     now = datetime.now(UTC)
     if choice not in message.choices:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Diese Antwort steht nicht zur Wahl")
+        raise Refusal(status.HTTP_422_UNPROCESSABLE_CONTENT, "not_a_choice", "Diese Antwort steht nicht zur Wahl")
     if message.answer_until and message.answer_until < now:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Die Antwortfrist ist vorbei")
+        raise Refusal(status.HTTP_409_CONFLICT, "answer_closed", "Die Antwortfrist ist vorbei")
     row.choice, row.answered_at = choice, now
     row.read_at = row.read_at or now
 

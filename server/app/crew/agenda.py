@@ -11,6 +11,7 @@ from typing import Any
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..refusals import Refusal
 from ..station import files, index
 from .schemas import EventOut
 
@@ -84,7 +85,7 @@ async def attachment(db: AsyncSession, person_id: uuid.UUID, uid: str, name: str
         None,
     )
     if found is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Anhang nicht gefunden")
+        raise Refusal(status.HTTP_404_NOT_FOUND, "attachment_unknown", "Anhang nicht gefunden")
     await db.commit()  # no transaction waits for the download
     try:
         raw = await index.read(index.resolve(found["url_path"]))
