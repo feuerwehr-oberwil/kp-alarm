@@ -86,8 +86,9 @@ final class AlarmUITests: XCTestCase {
         XCTAssert(system.buttons["Ich komme"].waitForExistence(timeout: 10))
         shot("5-buttons")
         system.buttons["Ich komme"].tap()
-        // the closed app has no station here, so the answer waits; the next start takes it there
-        sleep(15)
+        // iOS starts the closed app for it, which takes a busy simulator half a minute. That start has no station here, so the
+        // answer waits; the next one takes it there
+        sleep(40)
         let after = try ask("""
         for (let i = 0; i < 20 && (await P.state()).waiting; i++) await new Promise((r) => setTimeout(r, 1000))
         return JSON.stringify({ waiting: (await P.state()).waiting, alarms: (await P.alarms()).alarms })
