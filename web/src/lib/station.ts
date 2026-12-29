@@ -3,22 +3,17 @@
 import { brand } from '../config/brand'
 import { setLocale } from '../config/copy'
 import { apiGet } from './api'
+import type { Wire } from './wire'
 
-export interface StationConfig {
-  name: string
-  locale: string
-  logo_url: string | null
-  /** CSS colour, null = the app's own */
-  accent: string | null
-  /** `[lng, lat]`: where the map opens, and the sunset that turns the page dark */
-  center: [number, number] | null
-  /** The app or page for the Einsatz, for officers; null = none */
-  einsatz_url: string | null
+export type StationConfig = Omit<Wire<'ConfigOut'>, 'app'> & {
+  /** The pages of the phone apps in the stores; missing until there are some */
+  play_store_url?: string | null
+  app_store_url?: string | null
 }
 
 const KEEP = 'station'
 const START_MS = 4_000
-let config: StationConfig = { name: brand.name, locale: 'de-CH', logo_url: null, accent: null, center: null, einsatz_url: null }
+let config: StationConfig = { name: brand.name, locale: 'de-CH', logo_url: null, accent: null, center: null }
 export const station = () => config
 
 const kept = (): Partial<StationConfig> => {
