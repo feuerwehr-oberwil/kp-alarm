@@ -1,0 +1,38 @@
+// The phone app's first screen. No station and with it no language is known yet, so German only.
+import { brand } from '../../brand'
+
+export const stationCopy = {
+  title: 'Mit deiner Feuerwehr verbinden',
+  intro: `${brand.name} läuft auf dem Server deiner Feuerwehr. Diese App braucht einmal seine Adresse.`,
+  scan: 'QR-Code scannen',
+  scanSub: 'Den Code bekommst du von deiner Feuerwehr.',
+  type: 'Adresse eingeben',
+  typeSub: 'Zum Beispiel alarm.feuerwehr.ch.',
+  back: 'Zurück',
+  scanTitle: 'QR-Code scannen',
+  scanHint: 'Halte die Kamera auf den QR-Code.',
+  scanStarting: 'Kamera startet …',
+  scanDenied: 'Die Kamera ist nicht erlaubt. Du kannst die Adresse auch eintippen.',
+  scanNoCamera: 'Die Kamera ist nicht verfügbar. Du kannst die Adresse auch eintippen.',
+  address: 'Adresse',
+  addressPlaceholder: 'alarm.feuerwehr.ch',
+  search: 'Weiter',
+  searching: 'Feuerwehr wird gesucht …',
+  found: 'Feuerwehr gefunden',
+  connect: 'Verbinden',
+  other: 'Andere Adresse',
+  problem: {
+    address: 'Das ist keine gültige Adresse.',
+    unreachable: 'Unter {host} antwortet niemand. Prüfe die Adresse und das Netz.',
+    other: `Unter {host} läuft kein ${brand.name}.`,
+  },
+  connected: 'Verbunden mit {host}',
+  change: 'Feuerwehr wechseln',
+  changeTitle: 'Feuerwehr wechseln?',
+  changeBody: 'Du wirst abgemeldet, und dieses Telefon klingelt nicht mehr. Alles, was die App von {host} gespeichert hat, wird gelöscht.',
+  changeFailed: 'Nicht alles konnte gelöscht werden. Starte die App neu und versuche es noch einmal.',
+  changeConfirm: 'Abmelden und wechseln',
+  licenses: 'Lizenzen',
+  licensesSub: 'Offene Software in dieser App',
+  licensesFailed: 'Die Liste konnte nicht geladen werden.',
+}

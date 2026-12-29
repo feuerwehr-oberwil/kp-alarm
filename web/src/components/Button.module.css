@@ -1,0 +1,21 @@
+/* THE button and THE icon button. These two components are where a button's look lives now — new buttons use
+   them, old ones move onto them surface by surface. Built only from tokens. ⚠️ <Button>'s look is NOT here: it
+   is the global `.ip-btn` family, which <Button> renders, so the component and the ~150 hand-written `.ip-btn`
+   are ONE definition — 44px always, 52 for the one big action of a screen. */
+
+/* ── IconButton: a glyph, a word for the ear and the hold-tooltip (lib/holdTooltip), the 44px floor ── */
+.icon {
+  display: inline-grid; place-items: center; flex: none; box-sizing: border-box;
+  width: var(--tap); height: var(--tap); padding: 0;
+  border: 1px solid transparent; border-radius: var(--r-ctl);
+  background: none; color: var(--ink); cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.icon svg { width: 20px; height: 20px; }
+/* hovers set `background-color`: the `background` shorthand would reset the press wash below */
+@media (hover: hover) { .icon:hover { background-color: var(--ink-8); } }
+.icon:active:not(:disabled) { background-image: linear-gradient(var(--press), var(--press)); }
+.icon:disabled { opacity: var(--disabled); cursor: default; }
+/* secondary: a free-standing control on a bar or the map — the surface and its hairline */
+.icon.iconSecondary { background: var(--surface); border-color: var(--glass-edge); }
+@media (hover: hover) { .icon.iconSecondary:hover { background-color: var(--hover-strong); } }
