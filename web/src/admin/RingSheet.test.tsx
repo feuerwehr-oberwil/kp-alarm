@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ApiError, apiGet, apiPost } from '../lib/api'
 import { confirmDialog } from '../lib/ui'
 import type { Mode } from './ring'
-import { RingSheet } from './RingSheet'
+import { RingSheet, WhoComes } from './RingSheet'
 import { AdminContext, type Admin } from './state'
 
 vi.mock('../lib/api', async (original) => ({ ...await original<typeof import('../lib/api')>(), apiGet: vi.fn(), apiPost: vi.fn() }))
@@ -63,6 +63,32 @@ it('repeats an unanswered order under its reference, and makes a new one for a c
   const [first, second, third] = sent().map((b) => b.external_ref)
   expect(second).toBe(first)
   expect(third).not.toBe(first)
+})
+
+it('says «perhaps sent» when the database did not answer, and repeats under the same reference', async () => {
+  vi.mocked(apiPost).mockRejectedValueOnce(new ApiError(503, '', 'unknown')).mockResolvedValue({ ...said, repeated: true })
+  compose('Lindenweg 9')
+  await ring()
+  await screen.findByText(/^Vielleicht gesendet/)
+  await ring()
+  await waitFor(() => expect(onShow).toHaveBeenCalled())
+  const [first, second] = sent()
+  expect(second.external_ref).toBe(first.external_ref)
+})
+
+it('sends a test as a test, and tells where it arrived instead of who comes', async () => {
+  vi.mocked(apiPost).mockResolvedValue(said)
+  const groups = [{ ...data.groups[0], kind: 'test' }]
+  const { unmount } = render(<AdminContext value={{ data: { ...data, groups } } as unknown as Admin}><RingSheet test onShow={onShow} onClose={() => undefined} /></AdminContext>)
+  await ring()
+  await waitFor(() => expect(onShow).toHaveBeenCalled())
+  expect(sent()[0]).toMatchObject({ kind: 'test', group_keys: ['g1'] })
+  unmount()
+  const person = { answer: null, received: true, rang: true }
+  vi.mocked(apiGet).mockResolvedValue({ counts: { coming: 1, not_coming: 0, open: 1 }, comparisons: [], people: [{ ...person, person_id: 'a', name: 'Muster Anna', answer: 'coming' }, { ...person, person_id: 'b', name: 'Beispiel Beat', rang: false }] })
+  render(<WhoComes alarm={vi.mocked(onShow).mock.calls[0][0]} onAnother={() => undefined} onClose={() => undefined} />)
+  expect(await screen.findByText('1 gehört · 1 klingelten · 2 von 2 angekommen')).toBeTruthy()
+  expect(screen.queryByText(/Wer kommt|kommen ·/)).toBeNull()
 })
 
 it('keeps that reference over a reload for ten minutes, then says that it is a new alarm', async () => {

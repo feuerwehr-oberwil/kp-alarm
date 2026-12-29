@@ -7,7 +7,7 @@ import { Icon } from '../lib/icons'
 import { phoneCount } from './RingSheet'
 import { useAdmin } from './state'
 import { adminText } from './text'
-import { ago, wayOf, type LastAlarm, type Step, type StepId } from './way'
+import { ago, originName, wayOf, type LastAlarm, type Step, type StepId } from './way'
 import s from './Admin.module.css'
 
 const ICONS: Record<StepId, string> = { people: 'people', intake: 'radio', phones: 'device', answers: 'check' }
@@ -69,7 +69,7 @@ function Last({ alarm, now }: { alarm: LastAlarm; now: number }) {
   return (
     <section className={cx(s.card, s.last)} aria-label={C.last}>
       <div>
-        <span className="eyebrow">{C.last}</span>
+        <span className="eyebrow">{C.last} · {originName(alarm.origin)}</span>
         <h2>{[alarm.title, alarm.address].filter(Boolean).join(', ')}</h2>
         <small>{alarm.mode === 'live' ? fillTemplate(C.lastLine, { when, phones: phoneCount(alarm.phones), received: alarm.received }) : fillTemplate(C.lastShadow, { when })}</small>
       </div>

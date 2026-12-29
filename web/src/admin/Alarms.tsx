@@ -8,17 +8,15 @@ import { fillTemplate } from '../lib/format'
 import { Icon } from '../lib/icons'
 import { useFetched } from '../lib/useFetched'
 import { adminApi } from './api'
-import { useAdmin } from './state'
+import { ALARM_DAYS, useAdmin } from './state'
 import { adminText } from './text'
-import { ago } from './way'
+import { ago, originName } from './way'
 import s from './Admin.module.css'
-
-const DAYS = 90
 
 /** The alarms of the last months, those of a trial too; a tap shows who came. */
 export function Alarms() {
   const { data: { at }, ring, show } = useAdmin()
-  const { data: alarms, failed, reload } = useFetched(() => adminApi.alarms(DAYS))
+  const { data: alarms, failed, reload } = useFetched(() => adminApi.alarms(ALARM_DAYS))
   const T = adminText(), C = T.alarms
   return (
     <>
@@ -33,7 +31,7 @@ export function Alarms() {
         <ListCard>
           {alarms.map((a) => (
             <ListRow key={a.id} title={[a.title, a.address].filter(Boolean).join(', ')} onClick={() => show(a)}
-              sub={[ago(a.dispatched_at, at), a.mode === 'shadow' && T.ring.shadow, a.kind === 'test' ? C.test : fillTemplate(T.ring.counts, { coming: a.counts.coming, no: a.counts.not_coming, open: a.counts.open })].filter(Boolean).join(' · ')} />
+              sub={[ago(a.dispatched_at, at), originName(a.origin), a.mode === 'shadow' && T.ring.shadow, a.kind === 'test' ? C.test : fillTemplate(T.ring.counts, { coming: a.counts.coming, no: a.counts.not_coming, open: a.counts.open })].filter(Boolean).join(' · ')} />
           ))}
         </ListCard>
       )}

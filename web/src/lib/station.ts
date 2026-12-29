@@ -5,11 +5,7 @@ import { setLocale } from '../config/copy'
 import { apiGet } from './api'
 import type { Wire } from './wire'
 
-export type StationConfig = Omit<Wire<'ConfigOut'>, 'app'> & {
-  /** The pages of the phone apps in the stores; missing until there are some */
-  play_store_url?: string | null
-  app_store_url?: string | null
-}
+export type StationConfig = Omit<Wire<'ConfigOut'>, 'app'>
 
 const KEEP = 'station'
 const START_MS = 4_000

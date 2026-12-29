@@ -37,7 +37,8 @@ export function Home({ onOpen, onAlarm }: { onOpen: (page: Page) => void; onAlar
   const shape = area.data && watched(area.data)
   const ready = phoneReady(state, !!phone, onIphone())
   const einsatz = me.einsatz_url
-  const running = alarms.filter((a) => isOpen(a, now))
+  // a heard test has nothing more to say
+  const running = alarms.filter((a) => isOpen(a, now) && !(a.test && a.answer))
 
   return (
     <main className={s.home}>
@@ -109,7 +110,7 @@ function pillWord(ready: PhoneReady): string {
 /** The alarm somebody answered or put aside, one tap away as long as it runs. */
 function RunningAlarm({ alarm, onOpen }: { alarm: CrewAlarm; onOpen: () => void }) {
   const C = crewText().alarm
-  return <CallCard live={!alarm.test} icon="bell" kicker={alarm.answer ? (alarm.answer === 'coming' ? C.youCome : C.youDont) : C.unanswered} title={alarm.title} text={alarm.address} onClick={onOpen} />
+  return <CallCard live={!alarm.test} icon="bell" kicker={alarm.test ? C.test : alarm.answer ? (alarm.answer === 'coming' ? C.youCome : C.youDont) : C.unanswered} title={alarm.title} text={alarm.address} onClick={onOpen} />
 }
 
 function CallCard({ live, icon, kicker, title, text, onClick }: { live?: boolean; icon: string; kicker: string; title: string; text: string; onClick: () => void }) {
