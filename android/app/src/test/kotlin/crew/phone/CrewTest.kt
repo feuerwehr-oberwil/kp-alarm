@@ -552,6 +552,33 @@ class CrewTest {
         assertTrue(CrewStore.active(context))
     }
 
+    @Test fun `a test rings like an alarm and asks for one «Gehört»`() {
+        for (locked in listOf(true, false)) {
+            shadowOf(context.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(locked)
+            receive(push("test", rev = if (locked) 100 else 101, title = "Testalarm"))
+            assertTrue(rang())
+            val note = CrewAlarms.ringNote(context, CrewStore.ringing(context)!!)
+            assertNotNull(note.fullScreenIntent)
+            assertEquals(listOf("Gehört"), note.actions.map { it.title })
+            assertEquals("Test – niemand muss kommen", note.extras.getString(Notification.EXTRA_SUB_TEXT))
+            val page = Robolectric.buildActivity(CrewScreen::class.java).setup().get()
+            val said = words(page.findViewById(android.R.id.content))
+            assertTrue(said, "niemand muss kommen" in said && "Gehört" in said && "Ich komme" !in said && "Ton aus" !in said)
+            page.finish()
+        }
+        // nobody pressed for a minute: the silent notice asks for the same
+        CrewAlarms.quiet(context)
+        assertEquals(listOf("Gehört"), notice("a")!!.actions.map { it.title })
+        press(notice("a")!!, "Gehört")
+        waitFor { asked.any { it.second == "alarms/a/answer" } }
+        assertEquals("coming", answers("a").last().getString("answer"))
+        assertNull("heard, so it is gone", notice("a"))
+        // a late one that the station refuses changes nothing
+        CrewAlarms.settled(context, "a", "coming", true)
+        assertNull(notice("a"))
+        assertTrue(CrewStore.open(context, now).isEmpty())
+    }
+
     @Test fun `the ring wants the whole screen, answers without unlocking, and ends after its minute`() {
         receive(push())
         val ring = CrewStore.ringing(context)!!
