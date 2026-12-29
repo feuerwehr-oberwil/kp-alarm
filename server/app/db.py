@@ -1,11 +1,11 @@
 """The database: engine, sessions, and the base of the models."""
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from typing import Annotated, Any, cast
 
 import anyio
 from fastapi import Depends
-from sqlalchemy import Delete, Update
+from sqlalchemy import Delete, Update, event
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
@@ -41,3 +41,8 @@ async def _request_session() -> AsyncGenerator[AsyncSession]:
 #: One transaction per request. ⚠️ `scope="function"`: it commits before the answer goes out, so a phone that
 #: got a 200 can rely on it.
 Db = Annotated[AsyncSession, Depends(_request_session, scope="function")]
+
+
+def after_commit(db: AsyncSession, do: Callable[[], None]) -> None:
+    """Run ``do`` once this request's transaction is stored; never when it is rolled back."""
+    event.listen(db.sync_session, "after_commit", lambda _session: do(), once=True)

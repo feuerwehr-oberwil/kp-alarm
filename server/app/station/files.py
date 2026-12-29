@@ -1,0 +1,452 @@
+"""The station's files that the server keeps whole: alarm groups, contacts and Termine – and the run that
+reads them all, the roster (roster.py) first.
+
+A bad file changes nothing. The last good one stays when the new one cannot be read, does not validate, is
+incomplete, is older than the last or comes from the future – and when it is short: it would take away more
+than ``STATION_MAX_LOST_PERCENT`` of what is there, or a whole group. A short or older file waits for a person
+(``release``, POST /api/admin/sync).
+
+Who an ``external_id`` is gets decided when a file is taken, and is stored with it.
+"""
+
+import logging
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
+from typing import Any, Literal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, model_validator
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .. import doors
+from ..models import DoorState, Identity, Person, Snapshot
+from ..settings import settings
+from . import index, roster
+from .index import Provider, RelativePath, Sha256
+
+logger = logging.getLogger(__name__)
+
+#: the time stamp of a calendar without a file
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+#: how far the clock of a publisher may run ahead
+FUTURE = timedelta(minutes=5)
+#: Names the lock of a run in Postgres: one at a time, by hand or by the clock.
+LOCK = 0x4B504649
+
+
+class _File(BaseModel):
+    """The envelope every file shares. Unknown keys are dropped, so nothing unexpected is stored."""
+
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+    generated_at: AwareDatetime
+    provider: Provider
+    complete: Literal[True]
+    count: int = Field(ge=0)
+
+
+class Group(BaseModel):
+    key: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=200)
+    short: str | None = Field(default=None, max_length=32)
+    #: the names an alarm source uses for this group
+    codes: list[str] = Field(default_factory=list, max_length=50)
+    kind: Literal["alarm", "function", "test"]
+    members: list[str] = Field(max_length=5000)
+
+
+class GroupsFile(_File):
+    schema_: Literal["groups-snapshot/1"] = Field(alias="schema")
+    groups: list[Group] = Field(max_length=500)
+
+    @model_validator(mode="after")
+    def _check(self) -> "GroupsFile":
+        if self.count != len(self.groups):
+            raise ValueError(f"count is {self.count}, the file has {len(self.groups)} groups")
+        if len({g.key for g in self.groups}) != len(self.groups):
+            raise ValueError("a group key is used twice")
+        return self
+
+
+class Contact(BaseModel):
+    external_id: str = Field(min_length=1, max_length=200)
+    email: str = Field(min_length=3, max_length=320, pattern=r"^[^@\s,;<>]+@[^@\s,;<>]+$")
+
+
+class ContactsFile(_File):
+    schema_: Literal["contacts-snapshot/1"] = Field(alias="schema")
+    people: list[Contact] = Field(max_length=5000)
+
+    @model_validator(mode="after")
+    def _check(self) -> "ContactsFile":
+        if self.count != len(self.people):
+            raise ValueError(f"count is {self.count}, the file has {len(self.people)} people")
+        if len({p.external_id for p in self.people}) != len(self.people):
+            raise ValueError("a person is listed twice")
+        return self
+
+
+#: ``external_id`` → the person on the roster
+Who = dict[str, uuid.UUID]
+
+
+class Attachment(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    #: relative to the index's folder, like a ``path`` in the index
+    url_path: RelativePath
+    sha256: Sha256
+
+
+class Note(BaseModel):
+    external_id: str = Field(min_length=1, max_length=200)
+    text: str = Field(max_length=4000)
+
+
+class Event(BaseModel):
+    uid: str = Field(min_length=1, max_length=200)
+    title: str = Field(min_length=1, max_length=500)
+    start: AwareDatetime
+    end: AwareDatetime
+    all_day: bool
+    place: str = Field(max_length=500)
+    text: str = Field(max_length=20_000)
+    cancelled: bool
+    attachments: list[Attachment] = Field(max_length=50)
+    people: list[str] = Field(max_length=5000)
+    #: one line for one person
+    notes: list[Note] = Field(max_length=5000)
+
+    @model_validator(mode="after")
+    def _order(self) -> "Event":
+        if self.end < self.start:
+            raise ValueError("an event ends before it starts")
+        return self
+
+
+class AgendaFile(_File):
+    schema_: Literal["agenda-snapshot/1"] = Field(alias="schema")
+    events: list[Event] = Field(max_length=20_000)
+
+    @model_validator(mode="after")
+    def _check(self) -> "AgendaFile":
+        if self.count != len(self.events):
+            raise ValueError(f"count is {self.count}, the file has {len(self.events)} events")
+        if len({e.uid for e in self.events}) != len(self.events):
+            raise ValueError("a uid is used twice")
+        return self
+
+
+def _memberships(doc: dict[str, Any], who: Who, _now: datetime) -> set[str]:
+    return {f"{g['key']}\n{who[m]}" for g in doc["groups"] for m in g["members"] if m in who}
+
+
+def _contacts(doc: dict[str, Any], who: Who, _now: datetime) -> set[str]:
+    return {str(who[p["external_id"]]) for p in doc["people"] if p["external_id"] in who}
+
+
+def _lost_group(old: dict[str, Any], new: dict[str, Any], old_who: Who, new_who: Who) -> str | None:
+    """A group that is gone, or whose members in the file are nobody on the roster any more."""
+    members = {g["key"]: new_who.keys() & g["members"] for g in new["groups"]}
+    for group in old["groups"]:
+        if group["key"] not in members:
+            return f"group «{group['name']}» ({group['key']}) is not in the file"
+        if old_who.keys() & group["members"] and not members[group["key"]]:
+            return f"group «{group['name']}» ({group['key']}) would have no member on the roster"
+    return None
+
+
+def _coming_events(doc: dict[str, Any], who: Who, now: datetime) -> set[str]:
+    """Who is expected at what is still to come. Single ones may go; many at once mean a short file."""
+    coming = (e for e in doc["events"] if datetime.fromisoformat(e["end"]) > now)
+    return {f"{e['uid']}\n{who.get(p, p)}" for e in coming for p in e["people"]}
+
+
+def last_day(start: datetime, end: datetime) -> date:
+    """By the station's own offset. An end at midnight belongs to the day before, unless it is the start."""
+    return max((end - timedelta(minutes=1)).date(), start.date())
+
+
+def day_over(start: datetime, end: datetime, now: datetime) -> bool:
+    return datetime.combine(last_day(start, end) + timedelta(days=1), time.min, end.tzinfo) <= now
+
+
+def _keep_removed(
+    old: dict[str, Any], old_people: dict[str, str], new: dict[str, Any], new_people: dict[str, str], now: datetime
+) -> None:
+    """Add ``removed`` to the new agenda: who is no longer expected at what, until its day is over.
+    A calendar program only drops an entry that it sees cancelled (crew/calendar.py). ``persons`` are ids of
+    our own, so one entry per ``uid`` is enough whichever publisher it came from."""
+
+    def _persons(ids: list[str], people: dict[str, str]) -> set[str]:
+        return {people[i] for i in ids if i in people}
+
+    expected = {e["uid"]: _persons(e["people"], new_people) for e in new["events"]}
+    was = [({**e, "people": []}, _persons(e["people"], old_people)) for e in old["events"]]
+    gone: dict[str, dict[str, Any]] = {}
+    for event, persons in [*((e, set(e["persons"])) for e in old.get("removed", [])), *was]:
+        left = persons - expected.get(event["uid"], set())
+        start, end = datetime.fromisoformat(event["start"]), datetime.fromisoformat(event["end"])
+        if left and not day_over(start, end, now):
+            left |= set(gone.get(event["uid"], {}).get("persons", ()))
+            gone[event["uid"]] = {**event, "persons": sorted(left), "text": "", "notes": [], "attachments": []}
+    new["removed"] = list(gone.values())
+
+
+@dataclass(frozen=True)
+class Kind:
+    model: type[_File]
+    schema: str
+    #: what must not disappear in number
+    items: Callable[[dict[str, Any], Who, datetime], set[str]]
+    #: the ids that are resolved when the file is taken
+    ids: Callable[[dict[str, Any]], set[str]]
+    #: a further reason to hold a file back: the old and the new file, and who is who in each
+    hold: Callable[[dict[str, Any], dict[str, Any], Who, Who], str | None] = lambda *_: None
+    #: What the stored file keeps of the one before: the old and the new file, each with its ``people``.
+    carry: Callable[[dict[str, Any], dict[str, str], dict[str, Any], dict[str, str], datetime], None] = lambda *_: None
+
+
+KINDS: dict[str, Kind] = {
+    "groups": Kind(
+        GroupsFile,
+        "groups-snapshot/1",
+        _memberships,
+        lambda doc: {m for g in doc["groups"] for m in g["members"]},
+        _lost_group,
+    ),
+    "contacts": Kind(
+        ContactsFile, "contacts-snapshot/1", _contacts, lambda doc: {p["external_id"] for p in doc["people"]}
+    ),
+    "agenda": Kind(
+        AgendaFile,
+        "agenda-snapshot/1",
+        _coming_events,
+        lambda doc: {p for e in doc["events"] for p in e["people"]},
+        carry=_keep_removed,
+    ),
+}
+
+
+class RefusedError(ValueError):
+    """The file is not taken. ``held`` = a person may release it. Never quotes a value of the file."""
+
+    def __init__(self, reason: str, *, held: bool = False) -> None:
+        super().__init__(reason)
+        self.held = held
+
+
+class Release(BaseModel):
+    """The held file an admin looked at. A newer one of the same kind is held again."""
+
+    kind: str = Field(max_length=32)
+    #: as ``files[kind].sha256`` gave it
+    sha256: str = Field(max_length=64)
+
+
+def _parse[F: BaseModel](kind: str, model: type[F], raw: bytes) -> F:
+    try:
+        return model.model_validate_json(raw)
+    except ValidationError as e:
+        raise RefusedError(f"{kind} file is not valid at {index.why(e)}") from None
+
+
+async def roster_ids(db: AsyncSession, provider: str) -> dict[str, str]:
+    """Everybody one publisher knows, by its own id, also who left."""
+    rows = await db.execute(select(Identity.external_id, Identity.person_id).where(Identity.provider == provider))
+    return {external_id: str(person_id) for external_id, person_id in rows}
+
+
+async def on_roster(db: AsyncSession, resolved: dict[str, str]) -> Who:
+    """``Snapshot.people`` without who left the roster."""
+    active = set((await db.execute(select(Person.id).where(Person.is_active.is_(True)))).scalars())
+    return {e: p for e, p in ((e, uuid.UUID(p)) for e, p in resolved.items()) if p in active}
+
+
+async def _resolve(
+    db: AsyncSession, kind: str, old: Snapshot | None, provider: str, doc: dict[str, Any]
+) -> dict[str, str]:
+    """Who is who in a new file. An id that the roster lacks right now, for example in the middle of an
+    import, stays who it was in the file before."""
+    before = old.people if old is not None and old.provider == provider else {}
+    known = before | await roster_ids(db, provider)
+    return {e: known[e] for e in KINDS[kind].ids(doc) if e in known}
+
+
+async def complete(db: AsyncSession) -> None:
+    """Fill in who came to the roster after the file that names them. Nobody is taken out or
+    exchanged. The caller commits."""
+    for kind in KINDS:
+        row = await db.get(Snapshot, kind, with_for_update=True, populate_existing=True)
+        if row is None:
+            continue
+        there = set((await db.execute(select(Person.id))).scalars())
+        kept = {e: p for e, p in row.people.items() if uuid.UUID(p) in there}
+        now = await roster_ids(db, row.provider)
+        row.people = {e: now[e] for e in KINDS[kind].ids(row.doc) if e in now} | kept
+    await db.flush()
+
+
+class Match(BaseModel):
+    """A file in use beside the roster of now."""
+
+    #: ⚠️ People in the file whom the roster knows by another id by now, or whose id is somebody else's.
+    #: They stay in their groups; the roster and the file no longer belong together.
+    changed: int
+    #: ids in the file that nobody on the roster has
+    unknown: int
+
+
+async def compare_with_roster(db: AsyncSession) -> dict[str, Match]:
+    out = {}
+    for kind in KINDS:
+        if (row := await stored(db, kind)) is None:
+            continue
+        now = await roster_ids(db, row.provider)
+        changed = {p for e, p in (await on_roster(db, row.people)).items() if now.get(e) != str(p)}
+        out[kind] = Match(changed=len(changed), unknown=len(KINDS[kind].ids(row.doc) - row.people.keys()))
+    return out
+
+
+def allowed(before: int) -> int:
+    """How many of ``before`` a file may take away unasked. At least one, unless the share is 0 %: a small
+    station can lose somebody too."""
+    share = settings.station_max_lost_percent
+    return max(1, before * share // 100) if share else 0
+
+
+async def check(db: AsyncSession, kind: str, old: Snapshot | None, new: _File, who: Who, *, now: datetime) -> None:
+    """Raise when ``new`` must not replace ``old``. ``who`` is who is on the roster by its ids."""
+    if new.generated_at > now + FUTURE:
+        raise RefusedError(f"{kind} file is from the future – check the publisher's clock")
+    if old is None:
+        return
+    if new.provider == old.provider and new.generated_at < old.generated_at:
+        raise RefusedError(f"held: {kind} file is older than the one in use", held=True)
+    doc = new.model_dump(mode="json", by_alias=True)
+    old_who = await on_roster(db, old.people)
+    if reason := KINDS[kind].hold(old.doc, doc, old_who, who):
+        raise RefusedError(f"held: {reason}", held=True)
+    before = KINDS[kind].items(old.doc, old_who, now)
+    lost = len(before - KINDS[kind].items(doc, who, now))
+    if lost and (lost == len(before) or lost > allowed(len(before))):
+        raise RefusedError(f"held: {kind} file would remove {lost} of {len(before)} entries", held=True)
+
+
+async def stored(db: AsyncSession, kind: str) -> Snapshot | None:
+    return await db.get(Snapshot, kind)
+
+
+async def _take_roster(db: AsyncSession, raw: bytes, last: dict[str, Any], released: bool) -> dict[str, Any]:
+    file = _parse("roster", roster.RosterSnapshot, raw)
+    if file.generated_at > datetime.now(UTC) + FUTURE:
+        raise RefusedError("roster file is from the future – check the publisher's clock")
+    if not released and last.get("provider") == file.provider and str(last.get("generated_at")) > _stamp(file):
+        raise RefusedError("held: roster file is older than the one in use", held=True)
+    todo = await roster.plan(db, file)
+    if todo.active_before and todo.active_after <= 0:
+        raise RefusedError("roster file would leave nobody")
+    if not released and len(todo.leaving) > allowed(todo.active_before):
+        raise RefusedError(
+            f"held: roster file would remove {len(todo.leaving)} of {todo.active_before} people", held=True
+        )
+    await roster.apply(db, file, todo)
+    return {
+        "state": "applied",
+        "count": file.count,
+        "unclear": todo.unclear,
+        "provider": file.provider,
+        "generated_at": _stamp(file),
+    }
+
+
+def _stamp(file: roster.RosterSnapshot) -> str:
+    """In UTC, so that two of them compare as text."""
+    return file.generated_at.astimezone(UTC).isoformat()
+
+
+async def _take(db: AsyncSession, kind: str, raw: bytes, released: bool) -> dict[str, Any]:
+    old = await db.get(Snapshot, kind, populate_existing=True)
+    new = _parse(kind, KINDS[kind].model, raw)
+    doc = new.model_dump(mode="json", by_alias=True)
+    who = await _resolve(db, kind, old, new.provider, doc)
+    result: dict[str, Any] = {"state": "applied", "count": new.count, "generated_at": doc["generated_at"]}
+    try:
+        await check(db, kind, old, new, await on_roster(db, who), now=datetime.now(UTC))
+    except RefusedError as e:
+        if not (e.held and released):
+            raise
+        result["released"] = str(e)
+        logger.warning("Station files: an admin released the %s file (%s)", kind, e)
+    if old is not None:
+        KINDS[kind].carry(old.doc, old.people, doc, who, datetime.now(UTC))
+    row = old or Snapshot(kind=kind)
+    row.provider, row.generated_at, row.doc, row.people = new.provider, new.generated_at, doc, who
+    db.add(row)
+    return result
+
+
+async def _read(db: AsyncSession, entry: index.IndexFile, last: dict[str, Any], released: bool) -> dict[str, Any]:
+    """One listed file. ``last`` = what the run before said about this kind."""
+    schema = "roster-snapshot/1" if entry.kind == "roster" else KINDS[entry.kind].schema
+    if entry.schema_ != schema:
+        raise RefusedError(f"index lists {entry.kind} as {entry.schema_!r}; this version reads {schema!r}")
+    if last.get("used") == entry.sha256:
+        return {**last, "state": "unchanged", "reason": None, "sha256": None}
+    raw = await index.read_entry(entry)
+    if entry.kind == "roster":
+        result = await _take_roster(db, raw, last, released)
+    else:
+        result = await _take(db, entry.kind, raw, released)
+    return {**result, "used": entry.sha256, "at": datetime.now(UTC).isoformat()}
+
+
+async def run(db: AsyncSession, *, release: Release | None = None) -> dict[str, Any]:
+    """Read every kind once and record the outcome (``door_states``). One bad file does not stop the others.
+    Commits. Returns ``{kind: {state, reason, count, generated_at, at, used, sha256}}``: ``used`` is the
+    checksum of the file in use and ``at`` when it came; ``sha256`` names a held one."""
+    if not index.configured():
+        raise ValueError("no station index configured")
+    await db.execute(text("select pg_advisory_xact_lock(:lock)"), {"lock": LOCK})
+    door = await db.get(DoorState, doors.PEOPLE, populate_existing=True)
+    before: dict[str, Any] = door.detail if door else {}
+    detail: dict[str, Any] = dict(before)
+    error: str | None = None
+    try:
+        listed = await index.read_index()
+        for kind in ("roster", *KINDS):
+            last = before.get(kind, {})
+            entry = listed.entry(kind)
+            if entry is None:
+                detail[kind] = {**last, "state": "not_listed", "reason": None, "sha256": None}
+                continue
+            released = release is not None and (release.kind, release.sha256) == (kind, entry.sha256)
+            try:
+                async with db.begin_nested():
+                    detail[kind] = await _read(db, entry, last, released)
+            except ValueError as e:
+                held = isinstance(e, RefusedError) and e.held
+                detail[kind] = {
+                    **last,
+                    "state": "held" if held else "refused",
+                    "reason": str(e)[:400],
+                    "sha256": entry.sha256 if held else None,
+                }
+                error = error or str(e)[:400]
+        await complete(db)
+    except ValueError as e:
+        error = str(e)[:400]
+    for kind, match in (await compare_with_roster(db)).items():
+        if match.changed:
+            error = error or f"{kind} file: the roster knows {match.changed} of its people by other ids now"
+    await doors.came(db, doors.PEOPLE, error=error, detail=detail)
+    await db.commit()
+    if error:
+        logger.warning("Station files: %s", error)
+    return detail
+
+
+async def due(db: AsyncSession) -> bool:
+    """``STATION_INDEX_MINUTES`` passed since the last attempt."""
+    door = await db.get(DoorState, doors.PEOPLE, populate_existing=True)
+    return door is None or datetime.now(UTC) - door.last_attempt >= timedelta(minutes=settings.station_index_minutes)

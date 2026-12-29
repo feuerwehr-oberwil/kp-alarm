@@ -1,0 +1,93 @@
+"""Request and answer bodies of the admin page."""
+
+import uuid
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from ..crew.schemas import StationAlarm
+from ..settings import PushMode
+from ..station.files import Match, Release
+
+
+class LinkIn(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+
+
+class SignIn(BaseModel):
+    #: what stands after the «#» of the link
+    secret: str = Field(min_length=20, max_length=200)
+
+
+class AdminOut(BaseModel):
+    person_id: uuid.UUID
+    name: str
+    #: the server's present mode; only its environment changes it
+    mode: PushMode
+
+
+class FileState(BaseModel):
+    """One file of the station."""
+
+    #: ``applied``: taken by the last read. ``unchanged``: the same as before. ``held``: short or older, an admin
+    #: can release it. ``refused``: not usable, the last good one stays. ``not_listed``: the station has none.
+    state: Literal["applied", "unchanged", "held", "refused", "not_listed"]
+    reason: str | None = None
+    #: entries of the file in use
+    count: int | None = None
+    #: when the publisher made the file in use, and when it came here
+    generated_at: datetime | None = None
+    at: datetime | None = None
+    #: names a held file, for ``release``
+    sha256: str | None = None
+    #: entries of the roster that fit nobody for sure
+    unclear: int = 0
+
+
+class PeopleDoor(BaseModel):
+    """The station's files."""
+
+    configured: bool
+    last_attempt: datetime | None
+    last_success: datetime | None
+    last_error: str | None
+    #: by kind: ``roster``, ``groups``, ``contacts``, ``agenda``
+    files: dict[str, FileState]
+    #: by kind that names people
+    roster: dict[str, Match]
+
+
+class SyncIn(BaseModel):
+    release: Release | None = None
+
+
+class SourceState(BaseModel):
+    """One source of alarms."""
+
+    name: str
+    #: the last alarm or message that it brought, None = none yet
+    last_at: datetime | None
+    alarm_id: str | None
+
+
+class PushState(BaseModel):
+    """The last push that ended."""
+
+    at: datetime
+    kind: Literal["alarm", "update", "test", "message"]
+    #: ``sent``: Google took it. ``would_ring``: shadow mode, nothing was sent.
+    outcome: Literal["sent", "would_ring", "failed", "timeout", "dead_token"]
+
+
+class OverviewOut(BaseModel):
+    """The way of an alarm: people, sources, phones, answers. Phones and open invitations: ``GET people``."""
+
+    mode: PushMode
+    people: PeopleDoor
+    sources: list[SourceState]
+    last_push: PushState | None
+    #: a mail service is set up
+    mail: bool
+    #: with its receipts and the time of the first answer; no tests
+    last_alarm: StationAlarm | None
