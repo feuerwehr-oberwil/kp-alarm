@@ -10,6 +10,7 @@ from ..comparison import ComparisonOut
 from ..crew.schemas import AnswersOut, StationAlarm
 from ..settings import PushMode
 from ..station.files import Match, Release
+from ..station.index import Problem
 
 
 class LinkIn(BaseModel):
@@ -28,13 +29,24 @@ class AdminOut(BaseModel):
     mode: PushMode
 
 
-class FileState(BaseModel):
+class ReadProblem(BaseModel):
+    """Why something was not taken. The page makes the sentence from the code."""
+
+    code: Problem | None = None
+    #: ``shrinks``: ``lost`` and ``before``. ``unreadable``: ``status``, when there is one.
+    numbers: dict[str, int] = {}
+    #: name of the group of ``group_gone`` and ``group_empty``
+    group: str | None = None
+    #: the same in English, for IT
+    reason: str | None = None
+
+
+class FileState(ReadProblem):
     """One file of the station."""
 
     #: ``applied``: taken by the last read. ``unchanged``: the same as before. ``held``: short or older, an admin
     #: can release it. ``refused``: not usable, the last good one stays. ``not_listed``: the station has none.
     state: Literal["applied", "unchanged", "held", "refused", "not_listed"]
-    reason: str | None = None
     #: entries of the file in use
     count: int | None = None
     #: when the publisher made the file in use, and when it came here
@@ -52,7 +64,10 @@ class PeopleDoor(BaseModel):
     configured: bool
     last_attempt: datetime | None
     last_success: datetime | None
+    #: of the last read, in English, for IT
     last_error: str | None
+    #: the index itself; what is wrong with one file stands there
+    index: ReadProblem
     #: by kind: ``roster``, ``groups``, ``contacts``, ``agenda``
     files: dict[str, FileState]
     #: by kind that names people

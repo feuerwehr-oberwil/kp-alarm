@@ -166,3 +166,7 @@ async def test_only_an_officer_sees_the_groups_and_the_next_one(db, monkeypatch)
     assert await _seen(crewman) == [(None, None)] * 4
     await _put(db, *who.values(), rev=1_800_000_001, group_keys=["a", "b"])
     assert (await _seen(officer))[1][1] == "all"
+    # an unknown code rang everybody: nobody is left to call
+    await _put(db, *who.values(), rev=1_800_000_002, group_keys=["a"], everybody=True)
+    groups, following = (await _seen(officer))[1]
+    assert (following, {g["alarmed"] for g in groups}) == (None, {True})

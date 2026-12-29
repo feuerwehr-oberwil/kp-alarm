@@ -283,7 +283,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "maxLength": 100,
+              "maxLength": 120,
               "title": "Alarm Id"
             }
           },
@@ -343,7 +343,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "maxLength": 100,
+              "maxLength": 120,
               "title": "Alarm Id"
             }
           },
@@ -1730,7 +1730,7 @@
           "station"
         ],
         "summary": "Alarm Answers",
-        "description": "Who comes. ``number`` is the source's number, or the ``alarm_id`` of an alarm by hand. ``people`` is\nNone without the right ``names``.",
+        "description": "Who comes. ``number`` is the source's number – then of its last alarm – or an ``alarm_id``. ``people`` is\nNone without the right ``names``.",
         "operationId": "alarm_answers_api_station_alarms__number__answers_get",
         "parameters": [
           {
@@ -1739,7 +1739,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "maxLength": 100,
+              "maxLength": 120,
               "title": "Number"
             }
           },
@@ -2560,7 +2560,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "maxLength": 100,
+              "maxLength": 120,
               "title": "Alarm Id"
             }
           },
@@ -3691,6 +3691,28 @@
               }
             ],
             "title": "Center"
+          },
+          "play_store_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Play Store Url"
+          },
+          "app_store_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "App Store Url"
           }
         },
         "type": "object",
@@ -3830,6 +3852,15 @@
             "maxLength": 200,
             "minLength": 8,
             "title": "External Ref"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "alarm",
+              "test"
+            ],
+            "title": "Kind",
+            "default": "alarm"
           },
           "title": {
             "type": "string",
@@ -4079,16 +4110,49 @@
       },
       "FileState": {
         "properties": {
-          "state": {
-            "type": "string",
-            "enum": [
-              "applied",
-              "unchanged",
-              "held",
-              "refused",
-              "not_listed"
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "unreadable",
+                  "needs_https",
+                  "too_large",
+                  "invalid",
+                  "not_as_listed",
+                  "other_version",
+                  "future",
+                  "older",
+                  "shrinks",
+                  "group_gone",
+                  "group_empty",
+                  "nobody_left"
+                ]
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "State"
+            "title": "Code"
+          },
+          "numbers": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Numbers",
+            "default": {}
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
           },
           "reason": {
             "anyOf": [
@@ -4100,6 +4164,17 @@
               }
             ],
             "title": "Reason"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "applied",
+              "unchanged",
+              "held",
+              "refused",
+              "not_listed"
+            ],
+            "title": "State"
           },
           "count": {
             "anyOf": [
@@ -5210,6 +5285,9 @@
             ],
             "title": "Last Error"
           },
+          "index": {
+            "$ref": "#/components/schemas/ReadProblem"
+          },
           "files": {
             "additionalProperties": {
               "$ref": "#/components/schemas/FileState"
@@ -5231,6 +5309,7 @@
           "last_attempt",
           "last_success",
           "last_error",
+          "index",
           "files",
           "roster"
         ],
@@ -5364,11 +5443,73 @@
         "title": "PushState",
         "description": "The last push that ended."
       },
+      "ReadProblem": {
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "unreadable",
+                  "needs_https",
+                  "too_large",
+                  "invalid",
+                  "not_as_listed",
+                  "other_version",
+                  "future",
+                  "older",
+                  "shrinks",
+                  "group_gone",
+                  "group_empty",
+                  "nobody_left"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "numbers": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Numbers",
+            "default": {}
+          },
+          "group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "title": "ReadProblem",
+        "description": "Why something was not taken. The page makes the sentence from the code."
+      },
       "ReceiptIn": {
         "properties": {
           "alarm_id": {
             "type": "string",
-            "maxLength": 100,
+            "maxLength": 120,
             "title": "Alarm Id"
           },
           "rev": {
@@ -5545,6 +5686,10 @@
             "type": "string",
             "title": "Id"
           },
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
           "kind": {
             "type": "string",
             "enum": [
@@ -5560,6 +5705,10 @@
               "shadow"
             ],
             "title": "Mode"
+          },
+          "origin": {
+            "type": "string",
+            "title": "Origin"
           },
           "title": {
             "type": "string",
@@ -5617,8 +5766,10 @@
         "type": "object",
         "required": [
           "id",
+          "number",
           "kind",
           "mode",
+          "origin",
           "title",
           "address",
           "dispatched_at",

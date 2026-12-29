@@ -210,7 +210,7 @@ class AnswerIn(BaseModel):
 
 
 class ReceiptIn(BaseModel):
-    alarm_id: str = Field(max_length=100)
+    alarm_id: str = Field(max_length=120)
     rev: int = Field(ge=0, lt=2**63)
     device_id: DeviceId
     received_at: AwareDatetime
@@ -268,7 +268,7 @@ class StationAnswersOut(BaseModel):
     alarm_id: str
     kind: AlarmKind
     mode: Literal["live", "shadow"]
-    #: it still asks for an answer
+    #: it still asks for an answer; a test never does
     open: bool
     counts: AlarmCounts
     #: Every alarm group while the alarm is open, else None
@@ -281,15 +281,19 @@ class StationAnswersOut(BaseModel):
 
 class StationAlarm(BaseModel):
     id: str
+    #: what its source calls it; a later alarm can have the same
+    number: str
     kind: AlarmKind
     #: ``shadow``: only for the record, no member sees it
     mode: Literal["live", "shadow"]
+    #: the name of the source that first told of it, or ``by_hand``
+    origin: str
     title: str
     address: str
     dispatched_at: datetime
     closed_at: datetime | None
     counts: AlarmCounts
-    #: phones that Google took it for; 0 in shadow mode
+    #: phones that Google took it for; in shadow mode, that would have rung
     phones: int
     #: people with a phone that confirmed it, and with one that rang
     received: int
@@ -308,6 +312,8 @@ class DispatchIn(ExpectedMode):
     """An alarm by hand. The caller makes ``external_ref``: the same one is the same alarm."""
 
     external_ref: str = Field(min_length=8, max_length=200)
+    #: a ``test`` rings the same, and phones show it as a test that asks for no answer
+    kind: AlarmKind = "alarm"
     title: str = Field(min_length=1, max_length=200)
     address: str = Field(default="", max_length=200)
     text: str = Field(default="", max_length=4000)

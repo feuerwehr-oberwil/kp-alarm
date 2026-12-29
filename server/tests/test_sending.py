@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import func, select, update
 
 from app import ringing
-from app.models import Device, Receipt
+from app.models import Alarm, Device, Receipt
 from app.sending import book
 from app.sending import sender as sending
 from app.sending.store import Store
@@ -20,6 +20,7 @@ from tests.google import GONE
 from tests.support import (
     PROVIDER,
     SOURCE_KEY,
+    admin_browser,
     bearer,
     configure,
     consumer,
@@ -63,10 +64,11 @@ async def check(google) -> None:
 
 
 async def confirm(db, village, *names: str, rev: int) -> None:
+    alarm_id = await db.scalar(select(Alarm.id).where(Alarm.number == "A-1"))
     for name in names:
         db.add(
             Receipt(
-                alarm_id="A-1",
+                alarm_id=alarm_id,
                 device_id=f"phone-{name}",
                 rev=rev,
                 person_id=village[name].id,
@@ -144,6 +146,18 @@ async def test_a_phone_that_changes_hands_gets_nothing_for_its_old_owner(client,
     assert google.took() == [] and await outcomes(db) == {"beat": "failed"}
 
 
+async def test_a_new_owner_of_a_phone_gets_no_update_of_an_old_alarm(client, google, village, db, monkeypatch):
+    monkeypatch.setattr(sending, "FRESH_S", 0)
+    await put(client)
+    await google.settled()
+    assert google.took() == BOTH
+    await db.execute(update(Device).where(Device.id == "phone-beat").values(person_id=village["dora"].id))
+    await db.commit()
+    await put(client, address="Beispielweg 2, Musterdorf")
+    await google.settled()
+    assert google.took() == [("anna", "update")]
+
+
 async def test_no_try_starts_after_the_deadline(client, google, db, monkeypatch):
     monkeypatch.setattr(sending, "SEND_LIMIT_S", 0.7)
     google.answers = {"anna": [(503, {})] * 9}
@@ -152,7 +166,48 @@ async def test_no_try_starts_after_the_deadline(client, google, db, monkeypatch)
     await put(client)
     await google.settled()
     assert time.monotonic() - start < 1.5
-    assert await outcomes(db) == {"anna": "timeout", "beat": "timeout"}
+    assert await outcomes(db) == {"anna": "pending", "beat": "pending"}
+
+
+async def test_a_phone_that_a_slow_google_did_not_take_is_tried_again(client, google, village, db, monkeypatch):
+    """By the same process after a moment, by the next one after a crash, and for ten minutes."""
+    monkeypatch.setattr(sending, "SEND_LIMIT_S", 0.3)
+    monkeypatch.setattr(sending, "RETRY_S", 0.2)
+    google.hangs = {"anna", "beat"}
+    await put(client)
+    await google.settled()
+    google.hangs = {"beat"}
+    await asyncio.sleep(0.4)
+    await google.settled()
+    assert google.took() == [("anna", "alarm")]
+    process = google.crash()
+    later(monkeypatch, book.LEASE_S + 1)
+    google.hangs = set()
+    await process.take()
+    await google.settled()
+    assert google.took() == [("beat", "alarm")]
+    assert await outcomes(db) == {"anna": "sent", "beat": "sent"}
+
+
+async def test_a_push_that_waits_for_google_does_not_put_the_notice_off(client, google, db, monkeypatch):
+    monkeypatch.setattr(sending, "SEND_LIMIT_S", 0.2)
+    google.hangs = {"beat"}
+    await put(client)
+    await google.settled()
+    process = google.crash()
+    now = time.time()
+    monkeypatch.setattr("time.time", lambda: now + book.CHECK_AFTER_S + 1)
+    await process.take()
+    await google.settled()
+    while tasks := [t for t in process._tasks if "check" in t.get_name()]:
+        await asyncio.wait(tasks)
+    assert google.told and "1 von 2 Personen nicht erreicht" in google.told[0]
+    monkeypatch.setattr("time.time", lambda: now + 601)
+    google.hangs = set()
+    google.took()
+    await process.take()
+    await google.settled()
+    assert google.took() == [] and (await outcomes(db))["beat"] == "expired"
 
 
 async def test_an_update_waits_for_the_alarm_of_the_other_process(google, monkeypatch):
@@ -288,21 +343,22 @@ async def test_an_alarm_from_memory_reaches_the_database_without_another_word(cl
         await put(client)
         await google.settled()
     await ringing.sender().take()
-    assert [a["id"] for a in (await (await sign_in(db, village["anna"])).get("/api/crew/alarms")).json()] == ["A-1"]
+    shown = (await (await sign_in(db, village["anna"])).get("/api/crew/alarms")).json()
+    assert len(shown) == 1 and shown[0]["id"].startswith("A-1~")
 
 
 async def test_by_hand_nothing_rings_without_the_database(google, village, db, monkeypatch):
     process, who = ringing.sender(), [str(village["anna"].id)]
     with no_database(monkeypatch):
         reply = await process.dispatch("eine-1", "live", "alarm", CONTENT, person_ids=who)
-    assert reply.refused == "store"
+    assert reply.refused == "unknown"
     await process.take()
     await google.settled()
     assert google.took() == []
 
 
-async def test_an_order_stored_too_late_is_withdrawn(google, village, monkeypatch):
-    """The database took it, but its answer came after the caller heard 503. The same order again rings."""
+async def test_an_order_whose_answer_was_lost_rings_and_is_never_called_unsent(google, village, monkeypatch):
+    """The database took it, but its answer came too late."""
     process, who = ringing.sender(), [str(village["anna"].id)]
     step = process.store.step
 
@@ -313,14 +369,12 @@ async def test_an_order_stored_too_late_is_withdrawn(google, village, monkeypatc
     with monkeypatch.context() as m:
         m.setattr(process.store, "step", slow)
         m.setattr(sending, "STEP_LIMIT_S", 0.5)
-        assert (await process.dispatch("eine-1", "live", "alarm", CONTENT, person_ids=who)).refused == "store"
-    later(monkeypatch, book.LEASE_S + 1)
-    await process.take()
-    await google.settled()
-    assert google.took() == []
-    assert not (await process.dispatch("eine-1", "live", "alarm", CONTENT, person_ids=who)).refused
+        assert (await process.dispatch("eine-1", "live", "alarm", CONTENT, person_ids=who)).refused == "unknown"
+    again = await process.dispatch("eine-1", "live", "alarm", CONTENT, person_ids=who)
+    assert (again.result["repeated"], again.result["phones"]) == (True, 1)
     await google.settled()
     assert google.took() == [("anna", "alarm")]
+    assert ringing._refused(book.Reply(refused="unknown")).detail["code"] == "unknown"
 
 
 # --- by hand ----------------------------------------------------------------------------------
@@ -363,6 +417,26 @@ async def test_one_reference_is_one_alarm_for_the_same_people(order, google, mon
     assert (await order(group_keys=["g1"])).json() == again
     assert (await order(group_keys=["g1"], external_ref="nachalarm-2")).status_code == 409
     assert google.took() == []
+
+
+async def test_a_test_by_hand_rings_as_a_test_and_is_no_alarm(order, google, client, db, monkeypatch):
+    configure(monkeypatch, consumer_keys=consumer("board", "dispatch", "read"))
+    first = await put(client)
+    await google.settled()
+    google.took()
+    got = (await order(kind="test", group_keys=["g1"])).json()
+    assert google.took() == [("anna", "test"), ("beat", "test")]
+    answers = await client.get(f"/api/station/alarms/{got['alarm_id']}/answers", headers=bearer(key_of("board")))
+    assert (answers.json()["kind"], answers.json()["open"]) == ("test", False)
+    # the same reference never turns a test into an alarm
+    assert (await order(kind="alarm", group_keys=["g1"])).status_code == 409 and google.took() == []
+    page = await admin_browser(db)
+    listed = (await page.get("/api/admin/alarms")).json()
+    assert [(a["id"], a["kind"], a["origin"]) for a in listed] == [
+        (got["alarm_id"], "test", "by_hand"),
+        (first.json()["alarm_id"], "alarm", "centre"),
+    ]
+    assert (await page.get("/api/admin/overview")).json()["last_alarm"]["number"] == "A-1"
 
 
 async def test_people_are_named_by_an_id_that_their_provider_gave(order, google, village, client, db, monkeypatch):

@@ -89,8 +89,8 @@ async def station_alarms(
 
 
 @router.get("/alarms/{number}/answers", response_model=StationAnswersOut)
-async def alarm_answers(number: Annotated[str, Path(max_length=100)], reader: Reader, db: Db) -> StationAnswersOut:
-    """Who comes. ``number`` is the source's number, or the ``alarm_id`` of an alarm by hand. ``people`` is
+async def alarm_answers(number: Annotated[str, Path(max_length=120)], reader: Reader, db: Db) -> StationAnswersOut:
+    """Who comes. ``number`` is the source's number – then of its last alarm – or an ``alarm_id``. ``people`` is
     None without the right ``names``."""
     return await alarms.for_station(db, number, names="names" in reader.rights)
 
