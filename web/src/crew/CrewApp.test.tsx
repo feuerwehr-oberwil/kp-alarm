@@ -138,3 +138,18 @@ it('the set-up installs the area before it asks whether the place is in order', 
   await screen.findByRole('heading', { name: 'Testalarm' })
   expect(phone).toMatchObject({ asked: ['location'], watched: true })
 })
+
+it('the settings say what the place check does before the system asks, and ask nothing after a no', async () => {
+  Object.assign(phone, { watched: false })
+  render(<CrewApp />)
+  await home()
+  fireEvent.click(screen.getByRole('button', { name: 'Einstellungen' }))
+  const row = await screen.findByRole('button', { name: /^Von selbst verfügbar.*fehlt/ })
+  fireEvent.click(row)
+  await screen.findByText(/auch wenn sie geschlossen ist oder nicht benutzt wird/)
+  fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
+  expect(phone.asked).toEqual([])
+  fireEvent.click(row)
+  fireEvent.click(await screen.findByRole('button', { name: 'Erlauben' }))
+  await waitFor(() => expect(phone.asked).toEqual(['location']))
+})
