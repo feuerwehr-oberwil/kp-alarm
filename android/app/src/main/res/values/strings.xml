@@ -9,6 +9,8 @@
     <!-- Alarm (CrewAlarms.kt, CrewScreen.kt) -->
     <string name="crew_alarm">Alarm</string>
     <string name="crew_test">Testalarm</string>
+    <string name="crew_test_text">Test – niemand muss kommen</string>
+    <string name="crew_heard">Gehört</string>
     <string name="crew_message">Mitteilung</string>
     <string name="crew_unreadable">Alarm – App öffnen</string>
     <string name="crew_more">Weiterer Alarm: %1$s ›</string>
