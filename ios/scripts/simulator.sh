@@ -20,7 +20,7 @@ xcrun simctl install "$phone" build/derived/Build/Products/Debug-iphonesimulator
 xcrun simctl privacy "$phone" grant location-always "$id"
 ok=0
 TEST_RUNNER_LAB_LOCATION=1 xcodebuild "${build[@]}" -resultBundlePath "$out/result.xcresult" test-without-building > "$out/test.log" 2>&1 || ok=$?
-# when iOS started the closed app and handed it the button
+# when iOS started the closed app («Creating a user notification center») and when it took the button («Getting delivered …»)
 xcrun simctl spawn "$phone" log show --last 6m --style compact --predicate 'process == "App" AND subsystem == "com.apple.UserNotifications"' > "$out/notices.log" 2>&1 || true
 grep -E "Test Case.*(passed|failed)" "$out/test.log" || true
 xcrun xcresulttool export attachments --path "$out/result.xcresult" --output-path "$out/pictures" > /dev/null || true
