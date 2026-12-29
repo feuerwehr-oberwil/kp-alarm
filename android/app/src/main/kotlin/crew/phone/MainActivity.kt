@@ -59,7 +59,9 @@ class MainActivity : BridgeActivity() {
         // The probe of an unknown station must leave none behind.
         CookieHandler.setDefault(null)
         StationWipe.start(this, bridge.webView)
-        val files = StationFiles(assets, origin) { bridge.localServer.shouldInterceptRequest(it) }
+        // The place is asked for in one way only, CrewPhone.ask: before that the page says what it is for.
+        bridge.webView.settings.setGeolocationEnabled(false)
+        val files = StationFiles(assets, origin, { Goodbye.say(this, origin) }) { bridge.localServer.shouldInterceptRequest(it) }
         bridge.webViewClient = StationWebViewClient(bridge, origin, files, ::freshPage) { painted = true }
         if (!bridge.isMinimumWebViewInstalled) sayOld()
     }

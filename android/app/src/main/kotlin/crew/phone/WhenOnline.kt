@@ -16,7 +16,9 @@ enum class WhenOnline(private val id: Int) {
     /** the old station's hold on this phone (PushToken.kt) */
     PUSH_TOKEN(1),
     /** what the member said and the station has not heard (CrewSync.kt) */
-    CREW(2);
+    CREW(2),
+    /** the end of a session (Goodbye.kt) */
+    GOODBYE(3);
 
     fun wait(context: Context) {
         val job = JobInfo.Builder(id, ComponentName(context, OnlineJob::class.java)).setPersisted(true)
@@ -48,6 +50,7 @@ class OnlineJob : JobService() {
         // not done: Android tries again later, each time after a longer wait
         WhenOnline.PUSH_TOKEN -> { PushToken.settle(this) { done -> jobFinished(job, !done) }; true }
         WhenOnline.CREW -> { CrewSync.run(this) { done -> jobFinished(job, !done) }; true }
+        WhenOnline.GOODBYE -> { Goodbye.run(this) { done -> jobFinished(job, !done) }; true }
         null -> false
     }
     override fun onStopJob(job: JobParameters) = true
