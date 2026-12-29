@@ -1,5 +1,5 @@
 // The member's own settings: whether this phone rings, its tone, the automatic status, the calendar.
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { Button } from '../components/Button'
 import { ListCard, ListGroup, ListRow } from '../components/ListRow'
 import { OnOff } from '../components/Segmented'
@@ -7,6 +7,7 @@ import { crewText } from '../config/copy'
 import { cx } from '../lib/cx'
 import { Icon } from '../lib/icons'
 import { onIphone, type CrewCheck, type CrewPhonePlugin } from '../lib/native/crewPhone'
+import { Sheet } from '../lib/overlays'
 import { confirmDialog, toast } from '../lib/ui'
 import { useFetched } from '../lib/useFetched'
 import { AppRows } from '../native/AppRows'
@@ -18,6 +19,8 @@ import { setMuted } from './mute'
 import { CHECKS } from './phoneReady'
 import { TestAlarm } from './TestAlarm'
 import s from './Crew.module.css'
+
+const PrivacyText = lazy(() => import('../privacy/PrivacyText'))
 
 export function SettingsScreen({ onBack, onArea }: { onBack: () => void; onArea: () => void }) {
   const crew = useCrew()
@@ -38,9 +41,21 @@ export function SettingsScreen({ onBack, onArea }: { onBack: () => void; onArea:
         </>
       )}
       <Calendar />
+      <Privacy />
       <AppRows />
       <Button variant="danger" size="lg" block onClick={() => void signOut()}>{C.signOut}</Button>
     </CrewPage>
+  )
+}
+
+function Privacy() {
+  const [open, setOpen] = useState(false)
+  const C = crewText().settings
+  return (
+    <ListCard>
+      <ListRow lead={<Icon id="people" />} title={C.privacy} sub={C.privacySub} onClick={() => setOpen(true)} />
+      <Sheet open={open} title={C.privacy} onClose={() => setOpen(false)}><Suspense><PrivacyText /></Suspense></Sheet>
+    </ListCard>
   )
 }
 

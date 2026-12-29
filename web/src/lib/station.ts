@@ -12,13 +12,14 @@ export interface StationConfig {
   accent: string | null
   /** `[lng, lat]`: where the map opens, and the sunset that turns the page dark */
   center: [number, number] | null
-  /** The app or page for the Einsatz, for officers; null = none */
-  einsatz_url: string | null
+  /** The pages of the phone apps in the stores; missing until there are some */
+  play_store_url?: string | null
+  app_store_url?: string | null
 }
 
 const KEEP = 'station'
 const START_MS = 4_000
-let config: StationConfig = { name: brand.name, locale: 'de-CH', logo_url: null, accent: null, center: null, einsatz_url: null }
+let config: StationConfig = { name: brand.name, locale: 'de-CH', logo_url: null, accent: null, center: null }
 export const station = () => config
 
 const kept = (): Partial<StationConfig> => {

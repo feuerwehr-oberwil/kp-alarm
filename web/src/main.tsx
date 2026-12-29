@@ -1,5 +1,7 @@
 // The start in a browser. The phone apps start at native/main.
-import { startCrew } from './crewStart'
+const [, first] = location.pathname.split('/')
 
 if (import.meta.env.DEV && new URLSearchParams(location.search).has('phone')) (await import('./crew/standIn')).installCrewPhone()
-void startCrew()
+if (first === 'admin') void (await import('./admin/start')).startAdmin()
+else if (first === 'datenschutz') void (await import('./privacy/start')).startPrivacy()
+else void (await import('./crewStart')).startCrew()

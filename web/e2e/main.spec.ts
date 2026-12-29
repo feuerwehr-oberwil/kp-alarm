@@ -1,0 +1,101 @@
+import { execFileSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, test, type Page } from '@playwright/test'
+import { FOLDER, SOURCE_KEY, writeStation } from './station.mjs'
+
+/** What the first admin runs on the server. */
+function adminLink(name: string): string {
+  const env = JSON.parse(readFileSync(join(FOLDER, 'env.json'), 'utf-8')) as Record<string, string>
+  const said = execFileSync('uv', ['run', 'python', '-m', 'app.admin', name], { cwd: '../server', env: { ...process.env, ...env }, encoding: 'utf-8' })
+  return /http\S+/.exec(said)?.[0] ?? ''
+}
+const step = (page: Page, id: string) => page.locator(`[data-step=${id}]`)
+
+test('from the first admin to an alarm that is answered', async ({ page: admin, browser }) => {
+  await admin.goto('/admin')
+  await expect(admin.getByLabel('Mailadresse')).toBeVisible()
+  const link = adminLink('Muster Anna')
+  await admin.goto('about:blank')
+  await admin.goto(link)
+  expect(new URL(admin.url()).hash).toBe('')
+  await admin.getByRole('button', { name: 'Anmelden' }).click()
+  await expect(step(admin, 'people')).toContainText('8Personen in der Liste')
+  await expect(step(admin, 'phones')).toHaveAttribute('data-weak', 'true')
+
+  // a personal link for one member, who signs in with it in their own browser
+  await step(admin, 'phones').getByRole('button', { name: '8 ansehen' }).click()
+  await admin.getByLabel('Person suchen').fill('Muster Eav')
+  await admin.getByLabel('Person suchen').fill('muster eva')
+  await admin.getByRole('button', { name: /^Muster Eva/ }).click()
+  const made = admin.waitForResponse('**/api/admin/invites')
+  await admin.getByRole('dialog').getByRole('button', { name: 'Einladen' }).click()
+  const [{ url }] = await (await made).json() as { url: string }[]
+  await expect(admin.getByAltText('QR-Code')).toBeVisible()
+  const member = await (await browser.newContext({ viewport: { width: 393, height: 852 } })).newPage()
+  await member.goto(url)
+  await member.getByRole('button', { name: 'Nur im Browser anmelden' }).click()
+  await expect(member.getByText('Muster Eva')).toBeVisible()
+  expect((await member.request.get('/api/admin/people')).status()).toBe(401)
+  // the part of a phone: it registers with a push token
+  const registered = await member.request.put('/api/crew/devices/phone-of-eva', { data: { platform: 'android', push_token: 'made-up', payload_key: Buffer.alloc(32, 7).toString('base64'), app_version: '1', checks: { notifications: true, loud: true, battery: true, location: true } } })
+  expect(registered.ok()).toBe(true)
+
+  // she rings from now on
+  await admin.reload()
+  const eva = admin.getByRole('listitem').filter({ hasText: 'Muster Eva' })
+  await expect(eva).toContainText('ausgeschaltet')
+  await eva.getByRole('button', { name: 'An', exact: true }).click()
+  await expect(eva.locator('[data-phone=ready]')).toBeVisible()
+
+  // an alarm by hand, and her answer
+  await admin.getByRole('button', { name: 'Übersicht' }).click()
+  await admin.getByRole('button', { name: 'Alarm auslösen' }).click()
+  await admin.getByRole('button', { name: 'Gruppe Nord · 8' }).click()
+  await admin.getByRole('button', { name: 'Nachalarm' }).click()
+  await admin.getByRole('button', { name: '1 Telefon alarmieren' }).click()
+  await admin.getByRole('button', { name: 'Alarmieren', exact: true }).click()
+  await expect(admin.locator('[data-outcome=partial]')).toBeVisible()
+  await member.reload()
+  await member.getByRole('button', { name: /Ich komme(?! nicht)/ }).click()
+  await expect(admin.getByRole('dialog').getByText('kommt', { exact: true })).toBeVisible({ timeout: 12_000 })
+  await admin.keyboard.press('Escape')
+  await expect(admin.getByRole('region', { name: 'Letzter Alarm' })).toContainText('1 kommen')
+
+  // a lost phone
+  await admin.getByRole('button', { name: 'Leute' }).click()
+  await admin.getByRole('button', { name: /^Muster Eva/ }).click()
+  await admin.getByRole('button', { name: 'Telefon abmelden (Android)' }).click()
+  await admin.getByRole('alertdialog').getByRole('button', { name: 'Abmelden' }).click()
+  await expect(admin.getByRole('dialog').getByText('kein Telefon').first()).toBeVisible()
+  await member.reload()
+  await expect(member.getByText('Du bist nicht angemeldet')).toBeVisible()
+})
+
+test('a source brings an alarm, and a short file waits for the admin', async ({ page }) => {
+  await page.goto(adminLink('Beispiel Max'))
+  await page.getByRole('button', { name: 'Anmelden' }).click()
+  await expect(step(page, 'people')).toBeVisible()
+  const brought = await page.request.put('/api/intake/alarms/2030-1', { headers: { Authorization: `Bearer ${SOURCE_KEY}` }, data: { title: 'Brand klein', address: 'Lindenweg 4', text: '', lat: null, lng: null, codes: ['nord'], kind: 'alarm', dispatched_at: new Date().toISOString() } })
+  expect(brought.ok(), await brought.text()).toBe(true)
+  await page.getByRole('button', { name: 'Alarme' }).click()
+  await expect(page.getByRole('button', { name: /Brand klein, Lindenweg 4/ })).toBeVisible()
+
+  writeStation(['1', '2'])
+  await page.getByRole('button', { name: 'Verbindungen' }).click()
+  await page.getByRole('button', { name: 'Jetzt lesen' }).click()
+  await expect(page.locator('[data-file=groups]')).toContainText('zurückgehalten')
+  await page.getByRole('button', { name: 'Übersicht' }).click()
+  await expect(step(page, 'people')).toContainText('1 Datei wartet')
+  await step(page, 'people').getByRole('button', { name: 'Gruppen prüfen' }).click()
+  await page.getByRole('button', { name: 'Trotzdem übernehmen' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Trotzdem übernehmen' }).click()
+  await expect(page.locator('[data-file=groups]')).toContainText('übernommen')
+  await page.getByRole('banner').getByRole('button', { name: 'Abmelden' }).click()
+  await expect(page.getByLabel('Mailadresse')).toBeVisible()
+})
+
+test('the privacy page is open to everybody', async ({ page }) => {
+  await page.goto('/datenschutz')
+  await expect(page.getByRole('heading', { name: 'Dein Standort' })).toBeVisible()
+})
