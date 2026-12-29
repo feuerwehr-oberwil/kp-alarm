@@ -16,6 +16,7 @@ from tests.support import (
     GOOD_CHECKS,
     OTHER_SOURCE_KEY,
     SOURCE_KEY,
+    admin_browser,
     bearer,
     configure,
     device,
@@ -271,7 +272,7 @@ async def test_each_person_the_other_system_named_has_one_reason(send, google, v
         "ids": {
             "o-1": "rings",
             "o-3": "other_group",
-            "o-5": "not_on_list",
+            "o-5": "switched_off",
             "o-6": "no_phone",
             "o-7": "phone_does_not_ring",
             "o-8": "switched_off",
@@ -280,5 +281,16 @@ async def test_each_person_the_other_system_named_has_one_reason(send, google, v
         "extra": 1,  # Beat
     }
     assert "Muster" not in r.text
+    # with names for the admin only, and after the next word only that one
+    page = await admin_browser(db)
+    for ids in (["o-1", "o-7", "o-99"], ["o-7", "o-99", "o-1"]):
+        await compare(ids=ids)
+        (seen,) = (await page.get("/api/admin/alarms/A-1/answers")).json()["comparisons"]
+        assert [(p["external_id"], p["name"], p["reason"]) for p in seen["people"]] == [
+            ("o-1", "Muster Anna", "rings"),
+            ("o-7", "Muster gina", "phone_does_not_ring"),
+            ("o-99", None, "not_on_list"),
+        ]
+        assert [p["name"] for p in seen["extra"]] == ["Muster Beat"]
     assert (await compare(ids=["o-1"], provider="nobody")).json() == {"ids": {"o-1": "not_on_list"}, "extra": 2}
     assert (await compare("A-2", ids=["o-1"])).status_code == 404

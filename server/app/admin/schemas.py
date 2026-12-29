@@ -6,7 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from ..crew.schemas import StationAlarm
+from ..comparison import ComparisonOut
+from ..crew.schemas import AnswersOut, StationAlarm
 from ..settings import PushMode
 from ..station.files import Match, Release
 
@@ -78,6 +79,11 @@ class PushState(BaseModel):
     kind: Literal["alarm", "update", "test", "message"]
     #: ``sent``: Google took it. ``would_ring``: shadow mode, nothing was sent.
     outcome: Literal["sent", "would_ring", "failed", "timeout", "dead_token"]
+
+
+class AlarmAnswersOut(AnswersOut):
+    #: what other alarm systems beside this one did, the last word of each
+    comparisons: list[ComparisonOut]
 
 
 class OverviewOut(BaseModel):

@@ -217,6 +217,22 @@ class Alarm(Base):
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class Comparison(Base):
+    """Whom another alarm system addressed for an alarm (comparison.py): its last word. No names."""
+
+    __tablename__ = "comparisons"
+
+    alarm_id: Mapped[str] = mapped_column(ForeignKey("alarms.id", ondelete="CASCADE"), primary_key=True)
+    provider: Mapped[str] = mapped_column(String(32), primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    #: id at the provider → why this person rings here or not
+    reasons: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    #: id at the provider → ``persons.id``
+    people: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    #: ``persons.id`` of who rings here and was not named there
+    extra: Mapped[list[Any]] = mapped_column(JSONB, nullable=False)
+
+
 class AlarmPerson(Base):
     """One person an alarm went to, and their answer. No answer = ``answer`` is None."""
 

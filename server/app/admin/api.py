@@ -9,11 +9,10 @@ from fastapi import APIRouter, HTTPException, Path, Query, Request, Response, st
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import doors, mail, ringing
+from .. import comparison, doors, mail, ringing
 from ..crew import alarms, availability, devices, people
 from ..crew import auth as crew_auth
 from ..crew.schemas import (
-    AnswersOut,
     DeviceId,
     DispatchIn,
     DispatchOut,
@@ -34,6 +33,7 @@ from . import auth
 from .auth import CurrentAdmin
 from .schemas import (
     AdminOut,
+    AlarmAnswersOut,
     FileState,
     LinkIn,
     OverviewOut,
@@ -242,10 +242,14 @@ async def last_alarms(
     return await alarms.of_station(db, days=days)
 
 
-@router.get("/alarms/{alarm_id}/answers", response_model=AnswersOut)
-async def alarm_answers(alarm_id: Annotated[str, Path(max_length=100)], _admin: CurrentAdmin, db: Db) -> AnswersOut:
-    """Per person: the answer, and whether a phone of theirs confirmed the alarm and rang."""
-    return await alarms.answers(db, alarm_id)
+@router.get("/alarms/{alarm_id}/answers", response_model=AlarmAnswersOut)
+async def alarm_answers(
+    alarm_id: Annotated[str, Path(max_length=100)], _admin: CurrentAdmin, db: Db
+) -> AlarmAnswersOut:
+    """Per person: the answer, and whether a phone of theirs confirmed the alarm and rang. Also whom other alarm
+    systems addressed, and why they did not ring here."""
+    answers = await alarms.answers(db, alarm_id)
+    return AlarmAnswersOut(**dict(answers), comparisons=await comparison.of_alarm(db, alarm_id))
 
 
 @router.post("/dispatch", response_model=DispatchOut)
