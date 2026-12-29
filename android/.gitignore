@@ -1,0 +1,10 @@
+.gradle/
+.idea/
+.kotlin/
+build/
+*.hprof
+*.jks
+*.keystore
+local.properties
+# the address of a Firebase project: every station that builds the app has its own
+app/google-services.json
