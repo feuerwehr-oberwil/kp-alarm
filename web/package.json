@@ -1,0 +1,50 @@
+{
+  "name": "kp-alarm-web",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.18.3",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:android": "vite build --mode android",
+    "build:ios": "vite build --mode ios",
+    "icons": "node scripts/icons.mjs",
+    "types": "tsc --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "test": "vitest run",
+    "ci": "node scripts/ci.mjs"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.10.0",
+    "@capacitor/app": "8.1.2",
+    "@capacitor/core": "8.6.3",
+    "@capacitor/filesystem": "8.1.6",
+    "@capacitor/share": "8.0.3",
+    "@fontsource-variable/sora": "^5.3.1",
+    "@fontsource-variable/spline-sans-mono": "^5.3.1",
+    "maplibre-gl": "^6.11.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-map-gl": "^8.1.2",
+    "zxing-wasm": "3.1.9"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
+    "@testing-library/react": "^16.3.3",
+    "@types/geojson": "^7946.0.16",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "fake-indexeddb": "^6.2.9",
+    "jsdom": "~30.0.1",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "typescript-eslint": "^8.76.0",
+    "typescript-native": "npm:typescript@^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^4.1.12"
+  }
+}

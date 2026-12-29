@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- overlays-content: on Android the keyboard slides over the page instead of shrinking it, as on the iPhone. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=overlays-content" />
+    <script>
+      // Safari knows that key too, and has nothing else that says how tall the keyboard is
+      if (!navigator.virtualKeyboard) {
+        var v = document.querySelector('meta[name=viewport]')
+        v.setAttribute('content', v.getAttribute('content').replace(', interactive-widget=overlays-content', ''))
+      }
+    </script>
+    <meta name="theme-color" content="#1b2330" />
+    <meta name="color-scheme" content="light dark" />
+    <!-- a member's link carries their invite, so no page they go to hears where they came from -->
+    <meta name="referrer" content="no-referrer" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <title>%NAME%</title>
+    <script>
+      // light or dark before the first paint, as it was the last time (lib/theme)
+      try {
+        var t = localStorage.getItem('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'day')
+        if (t === 'night') document.documentElement.dataset.theme = 'night'
+        document.querySelector('meta[name=theme-color]').setAttribute('content', t === 'night' ? '#0d1118' : '#eef3f7')
+      } catch (e) { /* no storage: light */ }
+    </script>
+    <style>
+      html { background: #eef3f7 }
+      html[data-theme=night] { background: #0d1118 }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

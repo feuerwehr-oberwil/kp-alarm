@@ -1,0 +1,28 @@
+/* The columns roll on like the phone's own wheels; the frame is in styles/parts.css. */
+:global(.wheel[data-scroll-physics]) {
+  scroll-snap-type: y proximity;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+@media (prefers-reduced-motion: reduce) {
+    :global(.wheel[data-scroll-physics]) { scroll-snap-type: y mandatory; }
+}
+.typed {
+  flex: 1 1 auto; min-width: 0; min-height: 44px; margin: 0; padding: 0 var(--sp-3); text-align: center;
+  border: 1px solid var(--glass-edge); border-radius: var(--r-xs); background: var(--fill-soft);
+  color: var(--ink); font: var(--fw-bold) var(--fs-3) var(--mono); font-variant-numeric: tabular-nums;
+}
+.typed:focus { outline: none; border-color: var(--focus-edge); box-shadow: var(--focus-halo); }
+.typedRow { display: flex; align-items: center; gap: var(--sp-2); width: 100%; }
+.dash { flex: none; color: var(--ink-dim); font: var(--fw-bold) var(--fs-3) var(--body); }
+.daySel {
+  flex: none; min-height: 44px; padding: 0 8px; border-radius: var(--r-sm);
+  border: 1px solid var(--glass-edge); background: var(--fill-soft); color: var(--ink);
+  font: var(--fw-medium) var(--fs-2) var(--body); cursor: pointer;
+}
+@media (pointer: coarse) { .daySel { font-size: var(--fs-3); } }
+.daySel:active:not(:disabled) { background-image: linear-gradient(var(--press), var(--press)); }
+.error { margin: 8px 0; color: var(--red-strong); font-size: var(--fs-2); line-height: 1.4; }
+.note { margin: 8px 0 0; min-height: 22px; text-align: center; color: var(--blue-strong);
+  font: var(--fw-bold) var(--fs-2) var(--mono); font-variant-numeric: tabular-nums; }
+.noteBad { color: var(--red-strong); font-family: var(--body); }
