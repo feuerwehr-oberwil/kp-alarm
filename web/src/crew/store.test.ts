@@ -14,14 +14,14 @@ const alarm = (more: Partial<ServerAlarm> = {}): ServerAlarm => ({
   id: 'a', rev: 1, kind: 'alarm', title: 'Brand', address: '', text: '', lat: null, lng: null, groups: [], dispatched_at: serverNowIso(), closed_at: null, my_answer: null,
   counts: { coming: 0, not_coming: 0, open: 1 }, coming: null, alarm_groups: null, next_group: null, ...more,
 })
-const me = { person: { id: 'p', name: 'Muster Eva' } } as Me
+const me = { person: { id: 'p', name: 'Muster Eva' }, alarms_open: [alarm()] } as unknown as Me
 const station = (more: Partial<CrewApi> = {}) => ({ me: async () => me, alarms: async () => [alarm()], signIn: async () => undefined, signOut: async () => undefined, ...more }) as unknown as CrewApi
 /** what the station itself says to a session that ended */
 const signedOut = async () => { throw new ApiError(401, 'Nicht angemeldet') }
 /** the station's requests, answered by whatever stands before it */
 const answersWith = (status: number, body: string) => vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status })))
 const unreached = async () => { throw new ApiError(0, '') }
-const other = { person: { id: 'q', name: 'Beispiel Max' } } as Me
+const other = { person: { id: 'q', name: 'Beispiel Max' }, alarms_open: [alarm()] } as unknown as Me
 const PHONE: CrewPhoneState = { deviceId: 'd', registered: true, checks: { notifications: true, loud: true, battery: true, location: true }, sound: 'pager', area: { on: false, inside: null }, waiting: 0, muted: false }
 const received: CrewPhoneAlarm = { id: 'a', rev: 1, kind: 'alarm', title: 'Brand', address: '', text: '', group: '', lat: null, lng: null, received_at: serverNowIso(), rang: true }
 

@@ -14,9 +14,12 @@ export interface CrewAlarm {
   text: string
   groups: string[]
   place: [number, number] | null
+  /** the source's time, to show and to sort by; its clock may be wrong */
   at: string
   /** the station ended it */
   closed: boolean
+  /** ms; after it nobody waits for an answer. 0 = the station says that it is over */
+  openUntil: number
   answer: CrewAnswer | null
   /** the answer is on this phone only */
   unsent: boolean
@@ -34,17 +37,20 @@ export interface CrewAlarm {
   nextGroup: string | null
 }
 
-/** As long as the station waits for an answer when nobody ends the alarm. */
+/** As long as the station waits for an answer when nobody ends the alarm. The page needs it only without the station's word of now. */
 const OPEN_MS = { alarm: 6 * 3_600_000, test: 10 * 60_000 }
 
-export const isOpen = (a: CrewAlarm, now: number) => !a.closed && now - Date.parse(a.at) < OPEN_MS[a.test ? 'test' : 'alarm']
+export const isOpen = (a: CrewAlarm, now: number) => !a.closed && now < a.openUntil
 
 /** The alarm that must be on the screen: open and without an answer, the newest first. */
 export const asking = (alarms: readonly CrewAlarm[], now: number) => alarms.filter((a) => isOpen(a, now) && !a.answer)
 
-/** Newest first. `waiting`: the phone still holds answers the station has not taken. `refused`: ids of
+/** What the station said last, and when: its alarms, and the ids of those that still wait for an answer. */
+export interface StationWord { alarms: readonly ServerAlarm[]; open: ReadonlySet<string>; at: number }
+
+/** Newest first. ⚠️ Whether an alarm is open is the station's word, never reckoned from the source's time. `waiting`: the phone still holds answers the station has not taken. `refused`: ids of
  *  alarms whose last answer from here it will never take. */
-export function mergeAlarms(server: readonly ServerAlarm[], phone: readonly CrewPhoneAlarm[], pending: readonly PendingAnswer[], waiting: boolean, refused: readonly string[] = []): CrewAlarm[] {
+export function mergeAlarms(station: StationWord, phone: readonly CrewPhoneAlarm[], pending: readonly PendingAnswer[], waiting: boolean, refused: readonly string[] = []): CrewAlarm[] {
   const one = (s: ServerAlarm | undefined, p: CrewPhoneAlarm | undefined): CrewAlarm | null => {
     // ⚠️ the texts and the end come from the higher `rev`: a push may be ahead of the station or behind it
     const text = s && p ? (s.rev >= p.rev ? s : p) : s ?? p
@@ -53,9 +59,13 @@ export function mergeAlarms(server: readonly ServerAlarm[], phone: readonly Crew
     const no = !given && (!!p?.refused || refused.includes(text.id))
     const own = no ? undefined : p?.answer
     const kept = given ?? (waiting && own !== s?.my_answer ? own : undefined)
+    const test = s?.kind === 'test' || p?.kind === 'test'
+    // the last word counts so long when the station is out of reach since
+    const from = s ? (station.open.has(s.id) ? station.at : null) : Date.parse(p?.received_at ?? '')
     return {
       id: text.id,
-      test: s?.kind === 'test' || p?.kind === 'test',
+      test,
+      openUntil: from === null ? 0 : from + OPEN_MS[test ? 'test' : 'alarm'],
       title: text.title, address: text.address, text: text.text,
       groups: s?.groups ?? (p?.group ? [p.group] : []),
       place: text.lat !== null && text.lng !== null ? [text.lng, text.lat] : null,
@@ -71,7 +81,7 @@ export function mergeAlarms(server: readonly ServerAlarm[], phone: readonly Crew
       nextGroup: s?.next_group ?? null,
     }
   }
-  const ids = new Set([...server, ...phone].map((a) => a.id))
-  return [...ids].flatMap((id) => one(server.find((a) => a.id === id), phone.find((a) => a.id === id)) ?? [])
+  const ids = new Set([...station.alarms, ...phone].map((a) => a.id))
+  return [...ids].flatMap((id) => one(station.alarms.find((a) => a.id === id), phone.find((a) => a.id === id)) ?? [])
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
 }
