@@ -89,7 +89,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
 
   const set = (patch: Partial<CrewState>) => {
     const next = { ...state, ...patch, now: serverNow() }
-    state = { ...next, alarms: mergeAlarms(server, onPhone, pending, !!next.phone?.waiting, refusedAnswers) }
+    state = { ...next, alarms: mergeAlarms({ alarms: server, open: new Set(next.me?.alarms_open.map((a) => a.id)), at: next.at }, onPhone, pending, !!next.phone?.waiting, refusedAnswers) }
     listeners.forEach((l) => l())
   }
   const ours = () => signInMark() === mark

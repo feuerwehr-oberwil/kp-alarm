@@ -64,7 +64,12 @@ function PhoneChecks() {
   const { state, store, phone } = crew
   const C = crewText()
   const muted = !!state.phone?.muted
-  const ask = (what: CrewCheck) => attempt(async () => { if (phone) store.setPhone(await phone.ask({ what })) })
+  const ask = async (what: CrewCheck) => {
+    const { title, text } = C.setup.steps[what]
+    // ⚠️ Google demands these words before each way to the system's question
+    if (what === 'location' && !await confirmDialog({ title, message: text, confirmLabel: C.setup.allow })) return
+    await attempt(async () => { if (phone) store.setPhone(await phone.ask({ what })) })
+  }
   return (
     <ListGroup label={C.settings.phone}>
       <ListRow lead={<Icon id={muted ? 'bell-off' : 'bell'} />} title={C.settings.ring} sub={muted ? C.settings.ringIsOff : undefined}
