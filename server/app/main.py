@@ -5,8 +5,10 @@ import logging
 import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from typing import Literal
 
 from fastapi import FastAPI
+from pydantic import BaseModel
 from sqlalchemy import text
 
 from . import brand, jobs, ringing, web
@@ -15,7 +17,7 @@ from .crew import agenda_api, alarm_api
 from .crew import api as crew_api
 from .db import Db, engine
 from .doors import consumers, intake
-from .settings import settings
+from .settings import Center, settings
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 # httpx logs whole addresses at INFO
@@ -59,6 +61,31 @@ async def health(db: Db) -> dict[str, str]:
     """Up, and the database answers."""
     await db.execute(text("select 1"))
     return {"status": "ok"}
+
+
+class ConfigOut(BaseModel):
+    """What the station says about itself to anybody. Never anything about people or doors."""
+
+    #: how an app knows that this address is a server of its kind
+    app: Literal["kp-alarm"] = "kp-alarm"
+    name: str
+    locale: str
+    logo_url: str | None
+    #: None = the app's own colour
+    accent: str | None
+    center: Center | None
+
+
+@app.get("/api/config", response_model=ConfigOut)
+async def config() -> ConfigOut:
+    """Before anybody signs in, and without the database."""
+    return ConfigOut(
+        name=settings.station_name,
+        locale=settings.locale,
+        logo_url=settings.logo_url or None,
+        accent=settings.accent or None,
+        center=settings.center,
+    )
 
 
 if settings.web_dir:

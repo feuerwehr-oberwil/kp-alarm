@@ -231,7 +231,7 @@ async def invite(body: InviteIn, _admin: CurrentAdmin, db: Db) -> list[InviteOut
 @router.get("/groups", response_model=list[TargetGroup])
 async def groups(_admin: CurrentAdmin, db: Db) -> list[TargetGroup]:
     """The groups an alarm by hand can go to."""
-    return people.targets(await people.groups(db))
+    return await ringing.targets(db)
 
 
 @router.get("/alarms", response_model=list[StationAlarm])
