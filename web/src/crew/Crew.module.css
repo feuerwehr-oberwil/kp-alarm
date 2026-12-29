@@ -30,6 +30,13 @@
   box-shadow: 0 0 0 28px color-mix(in srgb, var(--green) 6%, transparent); }
 .hero svg { width: 72px; height: 72px; }
 .heroWarn span { color: var(--amber-strong); background: var(--amber-12); box-shadow: 0 0 0 28px var(--amber-8); }
+/* both buttons stay on the screen of a small phone */
+@media (max-height: 700px) {
+  .hero { flex-basis: 128px; }
+  .hero span { width: 88px; height: 88px; box-shadow: 0 0 0 16px color-mix(in srgb, var(--green) 6%, transparent); }
+  .hero svg { width: 44px; height: 44px; }
+  .heroWarn span { box-shadow: 0 0 0 16px var(--amber-8); }
+}
 .why { margin: 0; padding-left: var(--sp-3); border-left: 3px solid var(--green); font-size: var(--fs-2); line-height: var(--lh-2); }
 /* the sheet lays its foot out in a row: this one takes all of it */
 .ringFoot { flex: 1; min-width: 0; }

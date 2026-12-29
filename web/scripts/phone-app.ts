@@ -46,7 +46,7 @@ function policy(platform: 'ios' | 'android'): Plugin {
 const UNLISTED = ['@fontsource-variable/sora', '@fontsource-variable/spline-sans-mono']
 const APACHE = 'Apache-2.0 – https://www.apache.org/licenses/LICENSE-2.0'
 const NATIVE = {
-  ios: ['Capacitor for iOS – MIT – https://github.com/ionic-team/capacitor', `Apache Cordova (part of Capacitor) – ${APACHE}`],
+  ios: ['Capacitor for iOS – MIT – https://github.com/ionic-team/capacitor', `Apache Cordova (part of Capacitor) – ${APACHE}`, `Firebase, GoogleDataTransport, GoogleUtilities, Promises – ${APACHE}`, 'nanopb – Zlib – https://github.com/nanopb/nanopb/blob/master/LICENSE.txt'],
   android: ['Capacitor for Android – MIT – https://github.com/ionic-team/capacitor', `Apache Cordova (part of Capacitor) – ${APACHE}`, `AndroidX libraries, Kotlin standard library, Kotlin coroutines – ${APACHE}`, `Firebase, Google Data Transport – ${APACHE}`, 'Google Play services – Android SDK License – https://developer.android.com/studio/terms.html'],
 }
 
