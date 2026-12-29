@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CrewPhoneAlarm } from '../lib/native/crewPhone'
-import { asking, isOpen, mergeAlarms } from './alarms'
+import { asking, isOpen, mergeAlarms, type StationWord } from './alarms'
 import type { ServerAlarm } from './types'
 
 const T = Date.parse('2026-01-10T02:00:00Z')
@@ -12,43 +12,58 @@ const server = (more: Partial<ServerAlarm> = {}): ServerAlarm => ({
 const phone = (more: Partial<CrewPhoneAlarm> = {}): CrewPhoneAlarm => ({
   id: 'a', rev: 5, kind: 'alarm', title: 'Brand', address: 'Lindenweg 14', text: '', group: 'Gruppe 1', lat: null, lng: null, received_at: iso(1), rang: true, ...more,
 })
+/** The station's word at `T`: these alarms, all of them open. */
+const says = (...alarms: ServerAlarm[]): StationWord => ({ alarms, open: new Set(alarms.map((a) => a.id)), at: T })
 
 describe('an alarm out of phone and station', () => {
   it('stands from the phone alone, without the station', () => {
-    expect(mergeAlarms([], [phone()], [], false)).toMatchObject([{ id: 'a', title: 'Brand', groups: ['Gruppe 1'], place: null, counts: null, answer: null }])
+    expect(mergeAlarms(says(), [phone()], [], false)).toMatchObject([{ id: 'a', title: 'Brand', groups: ['Gruppe 1'], place: null, counts: null, answer: null }])
   })
 
   it('takes the texts from the higher rev, whichever side has it', () => {
-    expect(mergeAlarms([server({ rev: 6, address: 'neu' })], [phone()], [], false)[0].address).toBe('neu')
-    expect(mergeAlarms([server()], [phone({ rev: 7, address: 'neuer' })], [], false)[0].address).toBe('neuer')
+    expect(mergeAlarms(says(server({ rev: 6, address: 'neu' })), [phone()], [], false)[0].address).toBe('neu')
+    expect(mergeAlarms(says(server()), [phone({ rev: 7, address: 'neuer' })], [], false)[0].address).toBe('neuer')
   })
 
   it('is over when the newest word says so, and stays open against an older stand-down', () => {
-    expect(mergeAlarms([server()], [phone({ rev: 6, kind: 'standdown' })], [], false)[0].closed).toBe(true)
-    expect(mergeAlarms([server({ rev: 7 })], [phone({ rev: 6, kind: 'standdown' })], [], false)[0].closed).toBe(false)
+    expect(mergeAlarms(says(server()), [phone({ rev: 6, kind: 'standdown' })], [], false)[0].closed).toBe(true)
+    expect(mergeAlarms(says(server({ rev: 7 })), [phone({ rev: 6, kind: 'standdown' })], [], false)[0].closed).toBe(false)
   })
 
   it('shows an answer the station does not have yet, and says that it is unsent', () => {
-    expect(mergeAlarms([server()], [], [{ alarmId: 'a', answer: 'coming', at: iso(2) }], false)[0]).toMatchObject({ answer: 'coming', unsent: true })
-    expect(mergeAlarms([server({ my_answer: 'coming' })], [phone({ answer: 'not_coming' })], [], true)[0]).toMatchObject({ answer: 'not_coming', unsent: true })
+    expect(mergeAlarms(says(server()), [], [{ alarmId: 'a', answer: 'coming', at: iso(2) }], false)[0]).toMatchObject({ answer: 'coming', unsent: true })
+    expect(mergeAlarms(says(server({ my_answer: 'coming' })), [phone({ answer: 'not_coming' })], [], true)[0]).toMatchObject({ answer: 'not_coming', unsent: true })
   })
 
   it('never shows an answer the station refused as given, and keeps what the station has', () => {
     const no = phone({ answer: 'coming', refused: true })
-    expect(mergeAlarms([server()], [no], [], false)[0]).toMatchObject({ answer: null, refused: true })
-    expect(mergeAlarms([server({ my_answer: 'not_coming' })], [no], [], true)[0]).toMatchObject({ answer: 'not_coming', unsent: false, refused: true })
-    expect(mergeAlarms([server()], [no], [{ alarmId: 'a', answer: 'coming', at: iso(3) }], false)[0]).toMatchObject({ answer: 'coming', unsent: true, refused: false })
+    expect(mergeAlarms(says(server()), [no], [], false)[0]).toMatchObject({ answer: null, refused: true })
+    expect(mergeAlarms(says(server({ my_answer: 'not_coming' })), [no], [], true)[0]).toMatchObject({ answer: 'not_coming', unsent: false, refused: true })
+    expect(mergeAlarms(says(server()), [no], [{ alarmId: 'a', answer: 'coming', at: iso(3) }], false)[0]).toMatchObject({ answer: 'coming', unsent: true, refused: false })
   })
 
   it('follows the station when nothing waits: another phone of this member may have answered later', () => {
-    expect(mergeAlarms([server({ my_answer: 'not_coming' })], [phone({ answer: 'coming' })], [], false)[0]).toMatchObject({ answer: 'not_coming', unsent: false })
+    expect(mergeAlarms(says(server({ my_answer: 'not_coming' })), [phone({ answer: 'coming' })], [], false)[0]).toMatchObject({ answer: 'not_coming', unsent: false })
   })
 })
 
-it('asks for an answer for six hours, a test for ten minutes, never after the end', () => {
-  const [alarm] = mergeAlarms([server()], [], [], false)
-  const [test] = mergeAlarms([server({ kind: 'test' })], [], [], false)
-  expect([isOpen(alarm, T + 359 * 60_000), isOpen(alarm, T + 361 * 60_000)]).toEqual([true, false])
-  expect([isOpen(test, T + 9 * 60_000), isOpen(test, T + 11 * 60_000)]).toEqual([true, false])
-  expect(asking([{ ...alarm, closed: true }, { ...alarm, answer: 'coming' }], T)).toEqual([])
+describe('whether an alarm waits for an answer', () => {
+  it.each([-7 * 60, 7 * 60])('is the station\'s word, however wrong the clock of the source is (%i min)', (off) => {
+    const word = says(server({ dispatched_at: iso(off) }))
+    expect(asking(mergeAlarms(word, [], [], false), T)).toHaveLength(1)
+    expect(asking(mergeAlarms({ ...word, open: new Set() }, [phone()], [], false), T)).toEqual([])
+  })
+
+  it('ends by itself when the station is out of reach since: an alarm after six hours, a test after ten minutes', () => {
+    const [alarm] = mergeAlarms(says(server()), [], [], false)
+    const [test] = mergeAlarms(says(server({ kind: 'test' })), [], [], false)
+    const [unheard] = mergeAlarms(says(), [phone({ received_at: iso(0) })], [], false)
+    expect([alarm, unheard].flatMap((a) => [isOpen(a, T + 359 * 60_000), isOpen(a, T + 361 * 60_000)])).toEqual([true, false, true, false])
+    expect([isOpen(test, T + 9 * 60_000), isOpen(test, T + 11 * 60_000)]).toEqual([true, false])
+  })
+
+  it('ends with the alarm, and with the answer', () => {
+    const [alarm] = mergeAlarms(says(server()), [], [], false)
+    expect(asking([{ ...alarm, closed: true }, { ...alarm, answer: 'coming' }], T)).toEqual([])
+  })
 })

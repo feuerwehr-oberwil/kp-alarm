@@ -6,7 +6,7 @@ import { AlarmScreen } from './AlarmScreen'
 import { CrewContext, type Crew } from './context'
 
 const alarm: CrewAlarm = {
-  id: 'a', test: false, title: 'Brand', address: '', text: '', place: null, groups: ['Alarmgruppe 1'], at: new Date().toISOString(), closed: false,
+  id: 'a', test: false, title: 'Brand', address: '', text: '', place: null, groups: ['Alarmgruppe 1'], at: new Date().toISOString(), closed: false, openUntil: Infinity,
   answer: 'coming', unsent: false, refused: false, received: null, counts: { coming: 1, not_coming: 0, open: 4 }, coming: null, alarmGroups: null, nextGroup: null,
 }
 const alarmGroups = [
