@@ -106,9 +106,11 @@ object StationRoutes {
     }
 }
 
-/** Answers for one page: the files in assets/public, at the station's address. */
-class StationFiles(private val assets: AssetManager, private val origin: String, private val capacitor: (WebResourceRequest) -> WebResourceResponse?) {
+/** Answers for one page: the files in assets/public, at the station's address. [goodbye]: the phone takes over a sign-out (Goodbye.kt). */
+class StationFiles(private val assets: AssetManager, private val origin: String, private val goodbye: () -> Boolean = { false },
+                   private val capacitor: (WebResourceRequest) -> WebResourceResponse?) {
     fun answer(request: WebResourceRequest): WebResourceResponse? {
+        if (request.method == "DELETE" && request.url.toString() == "$origin/api/crew/session" && goodbye()) return nothing(204, "No Content")
         val document = request.isForMainFrame || request.requestHeaders.orEmpty().keys.any { it.equals("Upgrade-Insecure-Requests", true) }
         return when (StationRoutes.source(origin, request.url.toString(), document)) {
             Source.NETWORK -> null

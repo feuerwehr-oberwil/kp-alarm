@@ -58,6 +58,10 @@ object CrewChecks {
     /** Android does not hold the app back. */
     fun battery(context: Context) = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
 
+    /** The notice makes itself heard now, as far as Android says. */
+    fun noticeLoud(context: Context) = mayShow(context) && off(context) == null && channelLoud(context) && !silenced(context) &&
+        (passes(context) || context.getSystemService(NotificationManager::class.java).currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL)
+
     /** The areas are watched with the app closed. */
     fun location(context: Context) = place(context) && background(context) && locationOn(context) && CrewStore.fenced(context)
     fun place(context: Context) = granted(context, Manifest.permission.ACCESS_FINE_LOCATION)
@@ -146,6 +150,8 @@ class CrewPhone : Plugin() {
             else -> call.reject("what is missing")
         }
     }
+    /** ⚠️ Capacitor gives every plugin this door, past the page's words about the place. */
+    @PluginMethod override fun requestPermissions(call: PluginCall) = call.reject("Use ask")
     /** Android's question, once; after a refusal the app's page in the settings. */
     private fun dialog(call: PluginCall, what: String, alias: String?) {
         val asked = CrewStore.asked(context, what)
