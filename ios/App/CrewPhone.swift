@@ -16,12 +16,16 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
     let pluginMethods: [CAPPluginMethod] = ["state", "register", "ask", "alarms", "answer", "sounds", "playSound", "stopSound", "chooseSound", "setMuted", "setAreas", "openEinsatz", "stop"]
         .map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
     private static weak var current: CrewPhone?
+    /// a tap that opened the app, before its page is there
+    private static var early: [(String, [String: Any])] = []
     private static let box = CrewBox.shared
     /// The build has Apple's permission for critical alerts (Config/base.xcconfig · CRITICAL_ALERTS).
     private static let critical = Bundle.main.object(forInfoDictionaryKey: "CriticalAlerts") as? String == "-critical"
 
     override func load() {
         Self.current = self
+        for (event, data) in Self.early { notifyListeners(event, data: data, retainUntilConsumed: true) }
+        Self.early = []
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { Self.inFront() }
         }
@@ -80,7 +84,9 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
 
     /// A last word for the page; without one it is kept only where that is asked.
     static func tell(_ event: String, _ data: [String: Any] = [:], keep: Bool = false) {
-        DispatchQueue.main.async { current?.notifyListeners(event, data: data, retainUntilConsumed: keep) }
+        DispatchQueue.main.async {
+            if let current { current.notifyListeners(event, data: data, retainUntilConsumed: keep) } else if keep { early.append((event, data)) }
+        }
     }
 
     // MARK: Alarms
