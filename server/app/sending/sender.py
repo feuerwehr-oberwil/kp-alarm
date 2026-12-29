@@ -22,7 +22,7 @@ from uuid import uuid4
 import httpx
 
 from . import rules
-from .book import SEND_LIMIT_S, Book, Check, Copy, Done, Event, Order, Reply, due_at, notice
+from .book import SEND_LIMIT_S, Book, Check, Copy, Done, Event, Order, Reply, again, due_at, notice, whom
 from .fcm import Fcm
 from .store import Station, Store
 
@@ -305,6 +305,7 @@ class Sender:
         device_ids: Sequence[str] = (),
         person_id: str | None = None,
         named: Sequence[str] = (),
+        unknown: Sequence[Any] = (),
     ) -> Reply:
         """An alarm, a test or a message by hand. The same `external_ref` gets the first result again
         (`repeated`), also after a restart or in another mode, and rings nobody; for other people it is
@@ -312,7 +313,8 @@ class Sender:
         there, or when `device_ids` are not the phones of `person_id`. All this is decided in the step that
         takes the order. When the database does not answer it is `unknown` whether it was sent: the same
         `external_ref` again tells it, or sends it.
-        `named`: what the caller called some of `person_ids`; a repeat is compared by that.
+        `named`: what the caller called some of `person_ids`; a repeat is compared by that. `unknown`: whom of
+        them nobody knows, for the result.
         Returns before the pushes end: `phones` ring now, and of the people it names `without_phone` have none
         and `not_on_list` are not rung by the station."""
         order = _event(
@@ -326,6 +328,7 @@ class Sender:
             device_ids=list(device_ids),
             person_id=person_id,
             named=list(named),
+            unknown=list(unknown),
         )
         arrived = time.monotonic()
         done = await self._write([order])
@@ -335,9 +338,13 @@ class Sender:
         self._do(done, arrived)
         return next(each for each in done[-1] if isinstance(each, Reply))
 
-    async def earlier(self, external_ref: str) -> dict[str, Any] | None:
-        """The first result of an alarm by hand, for while sending is off."""
-        return await self.store.result(rules.dispatch_id(external_ref))
+    async def earlier(
+        self, external_ref: str, kind: str, group_keys: Sequence[str], named: Sequence[str]
+    ) -> Reply | None:
+        """What `dispatch` answers to a repeat, without a new order; None when this reference was never taken.
+        Raises when the database does not answer."""
+        first = await self.store.first(rules.dispatch_id(external_ref))
+        return again(first, kind, whom(group_keys, named)) if first else None
 
     # -- sending ------------------------------------------------------------------------
 

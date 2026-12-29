@@ -80,7 +80,7 @@ Number = Annotated[str, Path(pattern=r"^[A-Za-z0-9._:-]{1,90}$")]
 #: the number, or the ``alarm_id`` that the intake answered
 NumberOrId = Annotated[str, Path(pattern=r"^[A-Za-z0-9._:-]{1,90}(~[0-9a-f]{1,16})?$")]
 
-_off = HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Sending is off, nothing was stored")
+_off = HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Sending is off. An earlier call can have been stored")
 _no_database = HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The database does not answer, send it again")
 
 

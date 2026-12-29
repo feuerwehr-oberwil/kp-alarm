@@ -5694,11 +5694,26 @@
               "live"
             ],
             "title": "Mode"
+          },
+          "rights": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "read",
+                "names",
+                "dispatch",
+                "messages",
+                "notices"
+              ]
+            },
+            "type": "array",
+            "title": "Rights"
           }
         },
         "type": "object",
         "required": [
-          "mode"
+          "mode",
+          "rights"
         ],
         "title": "StateOut"
       },

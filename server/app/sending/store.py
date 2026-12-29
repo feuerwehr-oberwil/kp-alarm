@@ -161,11 +161,12 @@ class Store:
             rows[push.key] = row
         return rows
 
-    async def result(self, alarm_id: str) -> dict[str, Any] | None:
-        """What the caller of this alarm by hand got, in any mode. For while sending is off."""
+    async def first(self, alarm_id: str) -> Incident | None:
+        """This alarm by hand, in any mode. ⚠️ Waits for a step that runs: it can be the one that stores it."""
         async with self.session() as session:
+            await session.execute(text("SELECT pg_advisory_xact_lock(:lock)"), {"lock": LOCK})
             row = await session.get(SendAlarm, alarm_id)
-            return (from_state(row.data).result or None) if row else None
+            return from_state(row.data) if row else None
 
     async def latest(self, name: str) -> Incident | None:
         """The alarm with this id, or the last one with this number, of any age and mode, with its pushes."""

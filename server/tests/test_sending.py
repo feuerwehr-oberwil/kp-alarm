@@ -527,7 +527,14 @@ async def test_a_board_sees_the_phones_of_each_group_and_the_mode(order, village
         (2, 2, 0),
         (1, 1, 0),
     ]
-    assert (await client.get("/api/station/state", headers=key)).json() == {"mode": "live"}
+    assert (await client.get("/api/station/state", headers=key)).json() == {"mode": "live", "rights": ["dispatch"]}
+
+
+async def test_a_key_hears_its_own_rights(client, monkeypatch):
+    configure(monkeypatch, consumer_keys={**consumer("board", "read", "names", "dispatch"), **consumer("wall", "read")})
+    for name, rights in (("board", {"read", "names", "dispatch"}), ("wall", {"read"})):
+        said = (await client.get("/api/station/state", headers=bearer(key_of(name)))).json()["rights"]
+        assert set(said) == rights and len(said) == len(rights)
 
 
 async def test_a_page_that_shows_another_mode_rings_nobody(order, google):
@@ -545,27 +552,77 @@ async def test_a_page_that_shows_another_mode_rings_nobody(order, google):
     assert (await order(group_keys=["g1"])).status_code == 200  # the reference is still free
 
 
-async def test_an_order_says_whether_it_can_have_gone_out(order, client, google, db, monkeypatch):
-    page = await admin_browser(db)
-    body = {"expected_mode": "live", "external_ref": "nachalarm-1", "title": "Nachalarm", "group_keys": ["g1"]}
+async def _gone(*_: Any, **__: Any):
+    raise OSError
 
-    async def gone(*_: Any, **__: Any):
-        raise OSError
 
+ANNA = {"provider": PROVIDER, "external_id": "1"}
+
+
+async def test_a_first_order_that_did_nothing_says_so(order, google, monkeypatch):
     with monkeypatch.context() as m:
-        m.setattr(ringing, "_who", gone)
-        m.setattr(admin_auth, "get_admin", gone)
-        for r in (await order(group_keys=["g1"]), await page.post("/api/admin/dispatch", json=body)):
-            assert (r.status_code, r.json()["detail"]["code"]) == (503, "not_sent")
+        m.setattr(ringing, "_who", _gone)
+        r = await order(identities=[ANNA])
+        assert (r.status_code, r.json()["detail"]["code"]) == (503, "not_sent")
     configure(monkeypatch, push_mode="off")
     ringing.use(google.process())
-    r = await order(group_keys=["g1"], expected_mode="off")
+    r = await order(identities=[ANNA], expected_mode="off")
     assert (r.status_code, r.json()["detail"]["code"]) == (503, "sending_off")
-    # an earlier call can have sent it
-    monkeypatch.setattr(ringing.sender(), "earlier", gone)
-    r = await order(group_keys=["g1"], expected_mode="off")
-    assert (r.status_code, r.json()["detail"]["code"]) == (503, "unknown")
     assert google.took() == []
+
+
+@pytest.mark.parametrize("since", ["off", "no roster", "left"])
+async def test_a_repeat_gets_the_first_order_whatever_happened_since(order, google, village, db, monkeypatch, since):
+    """The reply to the first one was lost."""
+    whom = [ANNA, {"provider": "other", "external_id": "o-99"}]
+    first = (await order(identities=whom)).json()
+    assert google.took() == [("anna", "alarm")] and first["unknown"] == whom[1:]
+    if since == "off":
+        configure(monkeypatch, push_mode="off")
+        ringing.use(google.process())
+    elif since == "no roster":
+        monkeypatch.setattr(ringing, "_who", _gone)
+    else:
+        village["anna"].is_active = False
+        await db.commit()
+    assert (await order(identities=whom)).json() == {**first, "repeated": True}
+    r = await order(identities=whom[1:])
+    assert (r.status_code, r.json()["detail"]["code"]) == (409, "crew_other_target")
+    assert google.took() == []
+
+
+@pytest.mark.parametrize("since", ["off", "live"])
+async def test_a_repeat_that_cannot_be_looked_up_is_uncertain(order, google, db, monkeypatch, since):
+    page = await admin_browser(db)
+    assert (await order(identities=[ANNA])).status_code == 200
+    if since == "off":
+        configure(monkeypatch, push_mode="off")
+        ringing.use(google.process())
+    monkeypatch.setattr(ringing, "_who", _gone)
+    monkeypatch.setattr(ringing.sender().store, "first", _gone)
+    body = {"expected_mode": since, "external_ref": "nachalarm-1", "title": "Nachalarm", "identities": [ANNA]}
+    answers = [await order(identities=[ANNA]), await page.post("/api/admin/dispatch", json=body)]
+    monkeypatch.setattr(admin_auth, "get_admin", _gone)
+    answers.append(await page.post("/api/admin/dispatch", json=body))
+    assert [(r.status_code, r.json()["detail"]["code"]) for r in answers] == [(503, "unknown")] * 3
+
+
+async def test_a_look_up_waits_for_the_order_that_is_being_stored(order, google, village, monkeypatch):
+    process = ringing.sender()
+    keep = process.store._station.keep
+    storing = asyncio.Event()
+
+    async def slow_keep(*args: Any) -> None:
+        await keep(*args)
+        storing.set()
+        await asyncio.sleep(0.3)
+
+    monkeypatch.setattr(process.store._station, "keep", slow_keep)
+    first = asyncio.create_task(order(identities=[ANNA]))
+    await storing.wait()
+    monkeypatch.setattr(ringing, "_who", _gone)
+    second = await order(identities=[ANNA])
+    assert second.json() == {**(await first).json(), "repeated": True}
 
 
 async def test_a_test_rings_the_own_phone_only(google, village, db, monkeypatch):
