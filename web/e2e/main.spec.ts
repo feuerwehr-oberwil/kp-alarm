@@ -74,6 +74,8 @@ test('from the first admin to an alarm that is answered', async ({ page: admin, 
   await member.getByRole('button', { name: 'Gehört' }).click()
   await expect(admin.getByRole('dialog').getByText(/^1 gehört/)).toBeVisible({ timeout: 12_000 })
   await admin.keyboard.press('Escape')
+  // the closing sheet goes one step back in the history, which would abort a reload
+  await admin.waitForFunction(() => history.state === null)
   await admin.reload()
   await expect(admin.getByRole('region', { name: 'Letzter Alarm' })).toContainText('Nachalarm')
   await expect(step(admin, 'intake')).toContainText('Von Hand')
