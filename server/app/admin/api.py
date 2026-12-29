@@ -261,7 +261,7 @@ async def _who_rings(db: Db, admin_session: Annotated[str | None, Cookie()] = No
     try:
         return await auth.get_admin(db, admin_session)
     except (SQLAlchemyError, OSError, TimeoutError) as e:
-        raise ringing.not_sent() from e
+        raise ringing.unknown() from e
 
 
 @router.post("/dispatch", response_model=DispatchOut)

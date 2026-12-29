@@ -64,11 +64,13 @@ def _program(caller: Caller) -> messages.Program:
 class StateOut(BaseModel):
     #: ``expected_mode`` for ``dispatch``. Other than ``live`` = no phone rings
     mode: PushMode
+    #: what the calling key may do
+    rights: list[Right]
 
 
 @router.get("/state", response_model=StateOut)
-async def state(_caller: Annotated[Caller, Depends(get_caller)]) -> StateOut:
-    return StateOut(mode=settings.push_mode)
+async def state(caller: Annotated[Caller, Depends(get_caller)]) -> StateOut:
+    return StateOut(mode=settings.push_mode, rights=sorted(caller.rights))
 
 
 @router.get("/groups", response_model=list[TargetGroup])

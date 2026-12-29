@@ -114,8 +114,8 @@ Orders by hand, `/api/station/dispatch` and `/api/admin/dispatch`; also `crew_se
 | --- | --- | --- |
 | `crew_other_target` | 409 | this `external_ref` went to others |
 | `unknown_target` | 422 | a group or person is unknown |
-| `not_sent` | 503 | the database does not answer, nothing was sent |
-| `sending_off` | 503 | sending is switched off |
+| `not_sent` | 503 | the database failed; it has no order with this `external_ref`, and nothing was sent |
+| `sending_off` | 503 | sending is switched off, and there is no order with this `external_ref` |
 | `unknown` | 503 | it may have gone out: the same `external_ref` again says it, or sends it, and rings nobody twice |
 | `key_wrong` | 401 | key wrong |
 | `no_consumer` | 403 | `CONSUMER_KEYS` is empty |

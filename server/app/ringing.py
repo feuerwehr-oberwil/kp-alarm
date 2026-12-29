@@ -177,15 +177,16 @@ def _refused(reply: Reply) -> Refusal:
             "unknown",
             "Die Datenbank antwortet nicht. Der Alarm wurde vielleicht gesendet. Nochmals senden zeigt es.",
         )
-    return not_sent()
-
-
-def not_sent() -> Refusal:
     return Refusal(
         status.HTTP_503_SERVICE_UNAVAILABLE,
         "not_sent",
         "Die Datenbank antwortet nicht. Es wurde nichts gesendet.",
     )
+
+
+def unknown() -> Refusal:
+    """For a door that cannot ask the database who is there."""
+    return _refused(Reply(refused="unknown"))
 
 
 def require_mode(expected: str) -> None:
@@ -230,26 +231,47 @@ async def _who(identities: Sequence[ExternalId]) -> tuple[set[uuid.UUID], list[E
     return set(found.values()), [i for i in identities if (i.provider, i.external_id) not in found]
 
 
+async def _taken(order: DispatchIn) -> DispatchOut | None:
+    """The answer to an order whose reference was taken before. ⚠️ Asked before every answer that says «nothing was
+    sent»: the reply to the first one can have been lost. When the database does not say, neither do we."""
+    try:
+        async with asyncio.timeout(LOOK_UP_S):
+            reply = await sender().earlier(order.external_ref, order.kind, order.group_keys, _named(order))
+    except (SQLAlchemyError, OSError, TimeoutError) as e:
+        raise _refused(Reply(refused="unknown")) from e
+    return _answer(reply) if reply else None
+
+
+def _named(order: DispatchIn) -> list[str]:
+    return [*map(str, order.person_ids), *(f"{i.provider}:{i.external_id}" for i in order.identities)]
+
+
+def _answer(reply: Reply) -> DispatchOut:
+    if reply.refused:
+        raise _refused(reply)
+    return DispatchOut(**reply.result)
+
+
 async def by_hand(order: DispatchIn) -> DispatchOut:
     """An alarm by hand. Safe to repeat with the same ``external_ref``, also while sending is off."""
     sending = sender()
     if sending.mode == "off":
-        try:
-            async with asyncio.timeout(LOOK_UP_S):
-                first = await sending.earlier(order.external_ref)
-        except (SQLAlchemyError, OSError, TimeoutError) as e:
-            raise _refused(Reply(refused="unknown")) from e
-        if first:
-            return DispatchOut(**first, repeated=True)
+        if first := await _taken(order):
+            return first
         require_mode(order.expected_mode)
         raise Refusal(status.HTTP_503_SERVICE_UNAVAILABLE, "sending_off", "Der Alarmversand ist ausgeschaltet")
     try:
         async with asyncio.timeout(LOOK_UP_S):
             who, unknown = await _who(order.identities)
     except (SQLAlchemyError, OSError, TimeoutError) as e:
-        raise not_sent() from e
+        if first := await _taken(order):
+            return first
+        raise _refused(Reply(refused="store")) from e
     if not (order.group_keys or order.person_ids or who):
+        if first := await _taken(order):
+            return first
         raise Refusal(status.HTTP_422_UNPROCESSABLE_CONTENT, "nobody", "Niemand in der Mannschaft hat diese Kennungen")
+    # this looks the reference up itself, before anything else
     reply = await sending.dispatch(
         order.external_ref,
         order.expected_mode,
@@ -257,11 +279,10 @@ async def by_hand(order: DispatchIn) -> DispatchOut:
         order.model_dump(include={"title", "address", "text", "lat", "lng"}),
         order.group_keys,
         [str(p) for p in who.union(order.person_ids)],
-        named=[*map(str, order.person_ids), *(f"{i.provider}:{i.external_id}" for i in order.identities)],
+        named=_named(order),
+        unknown=[i.model_dump() for i in unknown],
     )
-    if reply.refused:
-        raise _refused(reply)
-    return DispatchOut(**reply.result, unknown=unknown)
+    return _answer(reply)
 
 
 async def _message(message_id: uuid.UUID, title: str, text: str, person_ids: Sequence[uuid.UUID]) -> None:

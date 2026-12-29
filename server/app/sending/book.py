@@ -10,6 +10,7 @@ No clock, no network and no database here. An event is plain JSON: `name`, `id`,
 what its method below reads.
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field, fields
 from typing import Any
 
@@ -89,6 +90,19 @@ class Reply:
 
 
 Done = list[Order | Check | Reply]
+
+
+def whom(group_keys: Iterable[str], named: Iterable[str], device_ids: Iterable[str] = ()) -> list[list[str]]:
+    """What an alarm by hand names, to compare a repeat with the first one."""
+    return [sorted(set(each)) for each in (group_keys, named, device_ids)]
+
+
+def again(first: Incident, kind: str, target: list[list[str]]) -> Reply:
+    """A reference that was taken before gets its first result, whatever has changed since – but not for other
+    people, and a test is no alarm."""
+    if first.target != target or first.kind != kind:
+        return Reply(refused="other_target")
+    return Reply({**first.result, "repeated": True})
 
 
 @dataclass
@@ -270,13 +284,10 @@ class Book:
         }
 
     def _on_dispatch(self, event: Event, directory: Directory, now: float) -> Done:
-        """An alarm, a test or a message by hand. A reference that was taken before gets its first result,
-        whatever has changed since – but not for other people, and a test is no alarm. Only the database decides one."""
-        target = [sorted(set(event[k])) for k in ("group_keys", "named", "device_ids")]
+        """An alarm, a test or a message by hand. Only the database decides one."""
+        target = whom(event["group_keys"], event["named"], event["device_ids"])
         if first := self.open.get(event["alarm_id"]):
-            if first.target != target or first.kind != event["kind"]:
-                return [Reply(refused="other_target")]
-            return [Reply({**first.result, "repeated": True})]
+            return [again(first, event["kind"], target)]
         if refused := self._refuse(event, directory):
             return [refused]
         alarm_id = event["alarm_id"]
@@ -306,6 +317,7 @@ class Book:
             "phones": sum(1 for p in pushes if p.device_id),
             "without_phone": len(listed - {d.person_id for d in directory.devices}),
             "not_on_list": len(people - listed) + len(unknown),
+            "unknown": event["unknown"],
         }
         return [*self._order(one, pushes, rev, now), Reply({**one.result, "repeated": False})]
 
