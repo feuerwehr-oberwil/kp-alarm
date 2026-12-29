@@ -10,10 +10,12 @@ import Darwin
 setvbuf(stdout, nil, _IOLBF, 0)
 signal(SIGPIPE, SIG_IGN)
 let port = UInt16(CommandLine.arguments[1])!
-var session: Data?
+var session: Data?, notes: Data?
+var owes: [Bool] = []
 var changes = 0
-let proxy = StationProxy(folder: URL(fileURLWithPath: CommandLine.arguments[2]), vault: .init(read: { session }, write: { session = $0 }), kind: "right", plainHTTP: true)
+let proxy = StationProxy(folder: URL(fileURLWithPath: CommandLine.arguments[2]), vault: .init(read: { session }, write: { session = $0 }), notes: .init(read: { notes }, write: { notes = $0 }), kind: "right", plainHTTP: true)
 proxy.onCrew = { changes += 1 }
+proxy.onOwed = { owes.append($0) }
 
 func send(_ fd: Int32, _ data: Data) -> Bool {
     data.withUnsafeBytes { raw in
@@ -65,7 +67,7 @@ func serve(_ fd: Int32) {
     }
     func words(_ station: Station?) -> [String: Any] { ["url": station?.url ?? "", "name": station?.name ?? ""] }
     switch path {
-    case "/lab/current": return answer(words(proxy.station).merging(["signedIn": proxy.crew != nil, "changes": changes]) { $1 })
+    case "/lab/current": return answer(words(proxy.station).merging(["signedIn": proxy.crew != nil, "changes": changes, "owed": proxy.owed.map(\.cookie), "owes": owes]) { $1 })
     case "/lab/leave":
         proxy.leave()
         return answer([:])

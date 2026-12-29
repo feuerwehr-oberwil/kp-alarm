@@ -132,7 +132,8 @@ final class CrewSender: NSObject {
     /// Wakes the app when there is a network again, also after it was left: the station then hears of this phone
     /// (CrewPhone · tellAgain), in a call of its own.
     func wakeWhenBack(_ pass: CrewPass, after pause: TimeInterval) async {
-        guard !(await later.allTasks.contains { $0.taskDescription == Self.back }), let ask = CrewCall.nudge(pass) else { return }
+        let box = self.box.mine
+        guard !(await later.allTasks.contains { $0.taskDescription == Self.back }), box.active, let ask = CrewCall.nudge(pass) else { return }
         let task = later.downloadTask(with: ask)
         task.taskDescription = Self.back
         task.earliestBeginDate = Date().addingTimeInterval(pause)
@@ -148,17 +149,64 @@ final class CrewSender: NSObject {
         } else if receipts[id] == nil { finished.removeValue(forKey: id)?() }
     }
 
-    /// Signed out: nothing of the member goes out any more.
+    /// Signed out: nothing of the member goes out any more, but the word that ends the session (`handEndings`).
     func clear() {
-        later.getAllTasks { $0.forEach { $0.cancel() } }
-        receipts.values.forEach { $0.invalidateAndCancel() }
-        receipts = [:]
+        let old = box.member
+        later.getAllTasks { [box] tasks in
+            let own = box.active && box.member != old ? "\(box.member)|" : nil
+            for task in tasks {
+                let mark = task.taskDescription ?? ""
+                if !mark.hasPrefix(Self.end), own.map({ !mark.hasPrefix($0) }) ?? true { task.cancel() }
+            }
+        }
+    }
+
+    /// Takes back the receipts of a sign-in that is over. ⚠️ More than once: iOS lets nobody else at a session of
+    /// transfers while the extension that made it still runs, and does not say so.
+    func cancelStrays() async {
+        guard !box.strays().isEmpty else { return }
+        let time = UIApplication.shared.beginBackgroundTask(withName: "crew.strays")
+        for pause in [0, 3, 15] as [UInt64] {
+            try? await Task.sleep(nanoseconds: pause * 1_000_000_000)
+            for name in box.strays() {
+                let id = CrewCall.receiptTransfers + name
+                let session = receipts.removeValue(forKey: id) ?? URLSession(configuration: CrewCall.transfers(id), delegate: self, delegateQueue: nil)
+                for task in await session.allTasks { task.cancel() }
+                session.invalidateAndCancel()
+            }
+        }
+        UIApplication.shared.endBackgroundTask(time)
+    }
+
+    // MARK: Sessions that the station still has to end (StationProxy · Ending)
+
+    nonisolated private static let end = "end|"
+    /// Its name with iOS, without the session itself.
+    nonisolated private static func mark(_ ending: StationProxy.Ending) -> String { end + CrewBox.name(ending.cookie) }
+
+    /// iOS asks the station as soon as there is a network, also with the app closed. `answered`: somebody else answered
+    /// before, so the next try waits.
+    func handEndings(answered: Bool = false) async {
+        guard !StationProxy.shared.owed.isEmpty else { return }
+        let there = Set(await later.allTasks.filter { $0.state != .completed }.compactMap(\.taskDescription))
+        for ending in StationProxy.shared.owed where !there.contains(Self.mark(ending)) {
+            guard var ask = CrewCall.request(CrewPass(station: ending.station, cookie: ending.cookie), "DELETE", CrewCall.session) else { continue }
+            ask.timeoutInterval = 60
+            let task = later.downloadTask(with: ask)
+            task.taskDescription = Self.mark(ending)
+            if answered { task.earliestBeginDate = Date().addingTimeInterval(min(max(Date().timeIntervalSince1970 - ending.at, 15), 24 * 3600)) }
+            task.resume()
+        }
     }
 }
 
 extension CrewSender: URLSessionDataDelegate, URLSessionDownloadDelegate {
-    /// Of `wakeWhenBack`: that it came is all that counts.
-    nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
+    /// Of `wakeWhenBack` it only counts that it came; the end of a session has an answer. The file is gone after this call.
+    nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        guard downloadTask.taskDescription?.hasPrefix(Self.end) == true, let data = try? Data(contentsOf: location) else { return }
+        let key = "\(session.configuration.identifier ?? "") \(downloadTask.taskIdentifier)"
+        DispatchQueue.main.async { MainActor.assumeIsolated { self.bodies[key] = data } }
+    }
 
     nonisolated func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         let key = "\(session.configuration.identifier ?? "") \(dataTask.taskIdentifier)"
@@ -175,6 +223,8 @@ extension CrewSender: URLSessionDataDelegate, URLSessionDownloadDelegate {
             MainActor.assumeIsolated {
                 let body = self.bodies.removeValue(forKey: key) ?? Data()
                 if mark == Self.back { Task { await CrewPhone.tellAgain() } }
+                // a proxy's answer or none: `onOwed` plans the next try
+                if let ending = StationProxy.shared.owed.first(where: { Self.mark($0) == mark }) { StationProxy.shared.ended(ending.cookie, same ? status : nil, body) }
                 guard parts.count == 3, let count = Int(parts[1]) else { return }
                 self.settle(parts[0], count, parts[2], same ? status : nil, body)
             }
@@ -186,10 +236,12 @@ extension CrewSender: URLSessionDataDelegate, URLSessionDownloadDelegate {
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 self.receipts.removeValue(forKey: id)?.finishTasksAndInvalidate()
+                if id.hasPrefix(CrewCall.receiptTransfers) { self.box.arrived(String(id.dropFirst(CrewCall.receiptTransfers.count))) }
                 Task {
                     await CrewPhone.tellAgain()
                     // what the station did not take is planned again before the app goes back to sleep
                     await self.handOver()
+                    await self.handEndings()
                     self.finished.removeValue(forKey: id)?()
                 }
             }

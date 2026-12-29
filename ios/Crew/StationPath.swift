@@ -6,7 +6,7 @@ enum StationPath {
     static func isApi(_ path: String) -> Bool { path.hasPrefix("/api/") && read(path) != nil }
     /// The part of the members. ⚠️ Only it ever gets the member's session.
     static func isCrew(_ path: String) -> Bool { path.hasPrefix("/api/") && read(path)?.hasPrefix("/api/crew/") == true }
-    static func endsSession(_ method: String, _ path: String) -> Bool { method == "DELETE" && read(path) == "/api/crew/session" }
+    static func endsSession(_ method: String, _ path: String) -> Bool { method == "DELETE" && read(path) == CrewCall.session }
 
     /// Decoded and without the query, as the station matches it.
     private static func read(_ path: String) -> String? {

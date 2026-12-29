@@ -166,6 +166,22 @@ final class CrewBoxTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_798_542_000.125)
     override func tearDown() { try? FileManager.default.removeItem(at: box.folder) }
 
+    /// Receipts that iOS holds outlive the sign-in in the list, and only those of another one are strays.
+    func testReceiptsOfAnOldSignInAreFound() {
+        XCTAssertTrue(box.sends("one"))
+        XCTAssertEqual(box.strays(), [])
+        box.clear()
+        XCTAssertEqual(box.strays(), ["one"], "signed out")
+        box.begin("phone-0002", sound: nil)
+        XCTAssertTrue(box.sends("two"))
+        XCTAssertEqual(box.strays(), ["one"], "somebody else signed in")
+        box.arrived("two")
+        box.tidy(now: Date().addingTimeInterval(CrewBox.keepsWaiting - 60))
+        XCTAssertEqual(box.strays(), ["one"])
+        box.tidy(now: Date().addingTimeInterval(CrewBox.keepsWaiting + 60))
+        XCTAssertEqual(box.strays(), [])
+    }
+
     func testAnswerWaitsUntilTheStationHasIt() throws {
         XCTAssertTrue(box.answer("../x/1", "coming", at: now, clock: nil))
         let first = try XCTUnwrap(box.waiting(now: now).first)
@@ -342,9 +358,13 @@ final class CrewCallTests: XCTestCase {
     }
 
     func testWhatIsTriedAgain() {
-        let own = Data(#"{"detail":"Nein"}"#.utf8), page = Data("<html>Bitte anmelden</html>".utf8), alarm = Data(#"{"id":"a","my_answer":"coming"}"#.utf8)
-        XCTAssertEqual([401, 404, 408, 429, 503].map { CrewCall.outcome($0, own) }, Array(repeating: .later, count: 5))
-        XCTAssertEqual([400, 403, 409, 422].map { CrewCall.outcome($0, own) }, Array(repeating: .never, count: 4))
+        let own = Data(#"{"detail":{"code":"too_late"}}"#.utf8), foreign = Data(#"{"detail":"Forbidden"}"#.utf8), page = Data("<html>Bitte anmelden</html>".utf8), alarm = Data(#"{"id":"a","my_answer":"coming"}"#.utf8)
+        XCTAssertEqual([401, 408, 429, 503].map { CrewCall.outcome($0, own) }, Array(repeating: .later, count: 4))
+        XCTAssertEqual([400, 403, 404, 409, 422].map { CrewCall.outcome($0, own) }, Array(repeating: .never, count: 5))
+        XCTAssertEqual([400, 403, 404, 409, 422].map { CrewCall.outcome($0, foreign) }, Array(repeating: .later, count: 5), "a proxy can say «detail» too")
+        // a session is over by the station's word only
+        XCTAssertTrue(CrewCall.ended(204, Data()) && CrewCall.ended(401, own))
+        XCTAssertFalse(CrewCall.ended(200, page) || CrewCall.ended(401, foreign) || CrewCall.ended(503, own) || CrewCall.ended(nil, Data()))
         XCTAssertEqual(CrewCall.outcome(200, Data("{}".utf8)), .done)
         XCTAssertEqual(CrewCall.outcome(200, alarm, press: true), .done)
         XCTAssertEqual(CrewCall.outcome(nil, Data()), .later)

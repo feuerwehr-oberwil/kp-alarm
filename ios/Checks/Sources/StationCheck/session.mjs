@@ -13,6 +13,8 @@ const [kept, command, ...rest] = process.argv.slice(2)
 let invite = 'm1'
 /** what `/api/config` says */
 let config = { app: 'right', name: 'Musterdorf' }, configStatus = 200
+/** how the station takes a sign-out: `gone` = there is no network */
+let signOutAs = 'done'
 /** what the stations got, and the answers a test holds back */
 const got = [], held = new Map()
 const hold = (path) => { let go; const until = new Promise((r) => { go = r }); held.set(path, until); return () => { held.delete(path); go() } }
@@ -21,6 +23,13 @@ const station = () => createServer(async (req, res) => {
   const cookie = req.headers.cookie ?? '', path = req.url.split('?')[0], mine = /^crew_session=m\d$/.test(cookie)
   got.push({ call: `${req.method} ${path}`, cookie, headers: req.headers })
   await held.get(path)
+  if (req.method === 'DELETE' && path === '/api/crew/session') {
+    if (signOutAs === 'gone') return req.socket.destroy()
+    if (signOutAs === 'proxy') { res.statusCode = 403; return res.end('{"detail":"Forbidden"}') }
+    // as the server: it can only end a session that it knows
+    res.statusCode = mine ? 204 : 401
+    return res.end(mine ? undefined : '{"detail":{"code":"signed_out"}}')
+  }
   if (path === '/api/config') { res.statusCode = configStatus; return res.end(JSON.stringify(config)) }
   if (path === '/api/crew/moved') { res.statusCode = 302; res.setHeader('Location', `${other}/api/crew/me`); return res.end() }
   if (path === '/api/page') { res.setHeader('Content-Type', 'text/html'); return res.end('<script>1</script>') }
@@ -125,12 +134,41 @@ try {
   assert.equal(await old, 'none'); await pause()
   assert.equal(await cookieNow(), '')
 
+  assert.deepEqual((await lab('current')).owed, [], 'the station has ended it')
+
+  // without a network: over on the phone at once, and a note stays until the station has ended the session
+  invite = 'm3'
+  assert.equal(await signIn(), 200)
+  signOutAs = 'gone'
+  assert.equal(await signOut(), 'none')
+  let now = await lab('current')
+  assert.deepEqual([now.signedIn, now.owed, now.owes], [false, ['m3'], [false]])
+  assert.equal(await cookieNow(), '', 'the note is for nothing else')
+  assert.ok(!readdirSync(kept).some((file) => readFileSync(join(kept, file)).includes('m3')))
+  signOutAs = 'proxy'
+  assert.equal(await signOut(), 403)
+  now = await lab('current')
+  assert.deepEqual([got.at(-1).cookie, now.owed, now.owes], ['crew_session=m3', ['m3'], [false, true]], 'asked again with the session it ends')
+  // a new sign-in beside it keeps its own session
+  invite = 'm4'
+  assert.equal(await signIn(), 200)
+  assert.equal(await cookieNow(), 'crew_session=m4')
+  signOutAs = 'done'
+  assert.equal(await signOut(), 204)
+  assert.equal(got.at(-1).cookie, 'crew_session=m4')
+  assert.deepEqual((await lab('current')).owed, ['m3'])
+  assert.equal(await signOut(), 204)
+  assert.equal(got.at(-1).cookie, 'crew_session=m3')
+  assert.deepEqual((await lab('current')).owed, [])
+  assert.equal(await signOut(), 401, 'nothing is left to end')
+
   // the way out takes everything, also what is still on its way
   assert.equal(await signIn(), 200)
   go = hold('/api/crew/me')
   const last = status('/api/crew/me'); await pause()
   await lab('leave')
   assert.equal(await last, 'none')
+  assert.deepEqual((await lab('current')).owed, ['m4'], 'the station still has to end it')
   go()
   assert.equal((await lab('choose', { url, take: true })).ok, true)
   assert.equal(await cookieNow(), '')

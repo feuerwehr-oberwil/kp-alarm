@@ -6,7 +6,8 @@
 //   · only «/api/crew/…» of the ONE chosen station gets it, over HTTPS, and no redirect is followed;
 //   · `Origin`, `Referer` and `Sec-Fetch-*` are left out: the station treats the app like a client that is no browser;
 //   · only an answer of «/api/crew/…» brings or renews the session, and none of them ends it, whoever on the way made
-//     it. It ends when the page says so (DELETE /api/crew/session), at once, whatever the station answers;
+//     it. It ends when the page says so (DELETE /api/crew/session), at once, whatever the station answers. What stays is
+//     a sealed note (`Ending`), good only to end this session at the station, until the station has done it;
 //   · a sign-in is one «visit». After a sign-out, another sign-in or another station, an answer that is still on its
 //     way brings no session and does not reach the page.
 import Foundation
@@ -44,18 +45,23 @@ final class StationProxy: NSObject, @unchecked Sendable {
         fileprivate var finishes = false
         func cancel() { proxy?.queue.async { self.sink = nil; if !self.finishes { self.task?.cancel() } } }
     }
-    private struct Call { var job: Job, visit: Int, crew: Bool }
+    /// `ends`: the session that this request ends, `said`: the station's answer to it
+    private struct Call { var job: Job, visit: Int, crew: Bool, ends: String? = nil, status: Int? = nil, said = Data() }
+    /// A session that is over on this phone and not yet at the station: there the phone would stay on the list.
+    struct Ending: Codable, Equatable { var station: String, cookie: String, at: Double }
+    /// As long as a session lives at the station.
+    private static let endingLives: Double = 400 * 24 * 3600
 
     /// Where something stays: the member's session in the keychain, in the tests a variable. ⚠️ Never in a file.
     struct Vault { var read: () -> Data?, write: (Data?) -> Void }
-    private struct Member: Codable { var station: String, cookie: String, until: Double? }
+    fileprivate struct Member: Codable { var station: String, cookie: String, until: Double? }
 
     enum Refusal: String { case address, unreachable, other }
     enum Found { case station(Station), no(Refusal) }
 
     private let queue = DispatchQueue(label: "station")
     private let file: URL
-    private let vault: Vault
+    private let vault: Vault, notes: Vault
     private let kind: String
     private let plainHTTP: Bool
     private let protocols: [AnyClass]
@@ -63,12 +69,14 @@ final class StationProxy: NSObject, @unchecked Sendable {
     private var visit = 0
     /// A member signed in or out on this phone. On the proxy's queue.
     var onCrew: () -> Void = {}
+    /// A session is still to be ended (`owed`). `answered`: somebody did answer, but not the station. On the proxy's queue.
+    var onOwed: (_ answered: Bool) -> Void = { _ in }
 
     /// `kind`: what a server says in `/api/config` · `app` when it is the right one. `plainHTTP` is for the tests on this
     /// machine, `protocols` for those on the simulator.
-    init(folder: URL, vault: Vault, kind: String, plainHTTP: Bool = false, protocols: [AnyClass] = []) {
+    init(folder: URL, vault: Vault, notes: Vault, kind: String, plainHTTP: Bool = false, protocols: [AnyClass] = []) {
         file = folder.appendingPathComponent("station.json")
-        (self.vault, self.kind, self.plainHTTP, self.protocols) = (vault, kind, plainHTTP, protocols)
+        (self.vault, self.notes, self.kind, self.plainHTTP, self.protocols) = (vault, notes, kind, plainHTTP, protocols)
     }
 
     private lazy var session: URLSession = {
@@ -140,8 +148,10 @@ final class StationProxy: NSObject, @unchecked Sendable {
                 call.job.task?.cancel()
                 fail(call.job)
             }
+            if let member { endings.append(Ending(member)) }
             member = nil
             chosen = nil
+            if !endings.isEmpty { onOwed(false) }
         }
     }
 
@@ -161,6 +171,19 @@ final class StationProxy: NSObject, @unchecked Sendable {
             vault.write(newValue.flatMap { try? JSONEncoder().encode($0) })
             if before != newValue?.cookie { onCrew() }
         }
+    }
+
+    /// What the station still has to end.
+    var owed: [Ending] { queue.sync { endings } }
+    private var endings: [Ending] {
+        get { (notes.read().flatMap { try? JSONDecoder().decode([Ending].self, from: $0) } ?? []).filter { Date().timeIntervalSince1970 - $0.at < Self.endingLives } }
+        set { notes.write(newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue)) }
+    }
+    /// The answer to a request that should end this session; no `status` = none came.
+    func ended(_ cookie: String, _ status: Int?, _ body: Data) { queue.async { self.settle(cookie, status, body) } }
+    private func settle(_ cookie: String, _ status: Int?, _ body: Data) {
+        guard endings.contains(where: { $0.cookie == cookie }) else { return }
+        if CrewCall.ended(status, body) { endings.removeAll { $0.cookie == cookie } } else { onOwed(status != nil) }
     }
 
     private func nextVisit() {
@@ -201,13 +224,17 @@ final class StationProxy: NSObject, @unchecked Sendable {
         out.httpShouldHandleCookies = false
         for (name, value) in request.headers where Self.passes(name) { out.setValue(value, forHTTPHeaderField: name) }
         let crew = StationPath.isCrew(request.path)
-        if crew, let pass { out.setValue("\(CrewCall.cookie)=\(pass.cookie)", forHTTPHeaderField: "Cookie") }
-        // over at once, whatever the station answers; `out` still carries the session it ends
+        var cookie = crew ? pass?.cookie : nil
+        // over at once, whatever the station answers; `out` still carries the session it ends. The page asks again after a
+        // failure: then it is the session of the note
         if job.finishes {
+            if let member { endings.append(Ending(member)) }
+            cookie = cookie ?? endings.last { $0.station == station.url }?.cookie
             nextVisit()
             member = nil
         }
-        send(out, Call(job: job, visit: visit, crew: crew))
+        if let cookie { out.setValue("\(CrewCall.cookie)=\(cookie)", forHTTPHeaderField: "Cookie") }
+        send(out, Call(job: job, visit: visit, crew: crew, ends: job.finishes ? cookie : nil))
     }
 
     private func send(_ request: URLRequest, _ call: Call) {
@@ -269,6 +296,10 @@ final class StationProxy: NSObject, @unchecked Sendable {
     }
 }
 
+private extension StationProxy.Ending {
+    init(_ member: StationProxy.Member) { self.init(station: member.station, cookie: member.cookie, at: Date().timeIntervalSince1970) }
+}
+
 extension StationProxy: URLSessionDataDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
@@ -287,16 +318,20 @@ extension StationProxy: URLSessionDataDelegate {
             }
             member = next
         }
+        if call.ends != nil { calls[dataTask.taskIdentifier]?.status = http.statusCode }
         call.job.sink?.head(http.statusCode, Self.pageHeaders(http))
         completionHandler(.allow)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        calls[dataTask.taskIdentifier]?.job.sink?.body(data)
+        guard let call = calls[dataTask.taskIdentifier] else { return }
+        if call.ends != nil, call.said.count < 100_000 { calls[dataTask.taskIdentifier]?.said.append(data) }
+        call.job.sink?.body(data)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let call = calls.removeValue(forKey: task.taskIdentifier) else { return }
+        if let cookie = call.ends { settle(cookie, error == nil ? call.status : nil, call.said) }
         if let error { return fail(call.job, error) }
         call.job.sink?.end()
         call.job.sink = nil

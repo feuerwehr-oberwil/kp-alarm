@@ -36,8 +36,13 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
     /// Before the page exists: a button, an edge or a transfer may have started the app (AppDelegate).
     @MainActor static func launched() {
         StationProxy.shared.onCrew = { DispatchQueue.main.async { MainActor.assumeIsolated { signInChanged() } } }
+        StationProxy.shared.onOwed = { answered in Task { @MainActor in await CrewSender.shared.handEndings(answered: answered) } }
         CrewNotices.shared.start()
         box.tidy()
+        Task {
+            await CrewSender.shared.handEndings()
+            await CrewSender.shared.cancelStrays()
+        }
         if box.active { CrewFence.shared.start() }
         #if DEBUG
         Lab.launched()
@@ -62,6 +67,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         let device = "ios-\(UUID().uuidString.lowercased())"
         box.begin(device, sound: box.setup.sound)
         CrewSecrets.set(CrewSecret(member: device, key: key, pass: pass))
+        Task { await CrewSender.shared.cancelStrays() }
         return true
     }
 
@@ -193,8 +199,9 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         return [
             // delivered quietly («provisional») or without a banner is not an alarm
             "notifications": now.authorizationStatus == .authorized && now.alertSetting == .enabled && now.soundSetting == .enabled && now.lockScreenSetting == .enabled,
-            // only a critical alert sounds with the ring switch on silent
-            "loud": now.criticalAlertSetting == .enabled,
+            // only a critical alert sounds with the ring switch on silent. The station sends the critical sound by this word, so
+            // it needs both: Apple's permission in this build and the member's
+            "loud": critical && now.criticalAlertSetting == .enabled,
             "battery": true,
             "location": await CrewFence.shared.allowed,
         ]
@@ -224,6 +231,8 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         CrewSound.stop()
         CrewSecrets.set(nil)
         box.clear()
+        // ⚠️ after `clear`: from then on the extension starts none
+        Task { await CrewSender.shared.cancelStrays() }
         UIApplication.shared.unregisterForRemoteNotifications()
         let before = registering
         registering = Task {

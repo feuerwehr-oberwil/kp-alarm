@@ -192,12 +192,28 @@ struct CrewBox {
 
     /// Signed out: everything goes. What stays is that it was on purpose.
     func clear() {
-        try? FileManager.default.removeItem(at: folder)
+        for part in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where part != "sent" { remove(part) }
         setup = Setup(signedOut: true)
     }
 
+    // MARK: Receipts that the extension handed to iOS. Each has a session of transfers of its own, which only its name finds
+    // again; the list stays after a sign-out, until the app has cancelled them.
+
+    private struct Sent: Codable { var member: String, at: Date }
+    /// ⚠️ Before the transfer starts. False = it could not be noted, so it must not start.
+    func sends(_ name: String, now: Date = Date()) -> Bool { write(Sent(member: member, at: now), "sent/\(name)") }
+    func arrived(_ name: String) { remove("sent/\(name)") }
+    private var sent: [String] { (try? FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("sent").path)) ?? [] }
+    /// Those of a sign-in that is over: they must not leave the phone.
+    func strays() -> [String] {
+        let own = active ? member : nil
+        return sent.filter { (read("sent/\($0)") as Sent?)?.member != own || own == nil }.sorted()
+    }
+
     /// What late work of an older sign-in left behind.
-    func tidy() {
+    func tidy(now: Date = Date()) {
+        // iOS gives a transfer up after that time (CrewCall · transfers)
+        for name in sent { if let one = read("sent/\(name)") as Sent?, now.timeIntervalSince(one.at) > Self.keepsWaiting { arrived(name) } }
         let own = active ? Self.name(member) : ""
         for old in (try? FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("of").path)) ?? [] where old != own { remove("of/\(old)") }
     }
