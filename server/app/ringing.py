@@ -1,0 +1,264 @@
+"""Sending as this server runs it: its phones, its alarms and its notices (`Station`), and the one `Sender`."""
+
+import asyncio
+import logging
+import uuid
+from collections import defaultdict
+from collections.abc import Coroutine, Sequence
+from contextlib import suppress
+from typing import Annotated
+
+import httpx
+from fastapi import Depends, HTTPException, status
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .crew import alarms, devices, messages, people
+from .crew.auth import Member
+from .crew.schemas import DispatchIn, DispatchOut, MessageIn, MessageSentOut
+from .db import after_commit
+from .models import Device as Phone
+from .models import Person, Receipt
+from .sending.book import Copy, Reply
+from .sending.rules import (
+    MESSAGE,
+    NO_PHONE,
+    NOT_ON_LIST,
+    PHONE_DOES_NOT_RING,
+    SWITCHED_OFF,
+    Device,
+    Directory,
+    Group,
+    code,
+)
+from .sending.sender import Sender
+from .settings import settings
+
+logger = logging.getLogger(__name__)
+
+NOTICE_LIMIT_S = 10
+#: Time to put the phone into the pocket and lock it.
+TEST_DELAY_S = 10
+#: When a message is offered to the phones again.
+MESSAGE_DELAYS_S = (0, 10, 60, 300)
+
+
+def _hindered(rings: bool, phones: Sequence[Phone]) -> str:
+    """Why no phone of this person would ring for an alarm, by what is known now; "" when one would."""
+    if not rings:
+        return NOT_ON_LIST
+    if not phones:
+        return NO_PHONE
+    if any(people.phone_rings(d) for d in phones):
+        return ""
+    return SWITCHED_OFF if people.all_muted(phones) else PHONE_DOES_NOT_RING
+
+
+class ThisStation:
+    """What sending needs from this server (sending/store.py · `Station`)."""
+
+    async def directory(self, db: AsyncSession) -> Directory:
+        """Who switched all their phones off counts as not to be rung, so nobody is alarmed about them."""
+        rows = await db.execute(select(Person.id, Person.rings).where(Person.is_active.is_(True)))
+        listed = dict(rows.all())
+        # One look at the phones: a phone and its owner's ``rings`` always agree.
+        phones = [d for d in (await db.execute(people.live_phones())).scalars() if d.person_id in listed]
+        muted = people.muted_among(phones)
+        theirs: dict[uuid.UUID, list[Phone]] = defaultdict(list)
+        for d in phones:
+            theirs[d.person_id].append(d)
+        return Directory(
+            groups=tuple(
+                Group(
+                    key=g.key,
+                    name=g.name,
+                    codes=frozenset(map(code, g.codes)),
+                    kind=g.kind,
+                    members=frozenset(map(str, g.members)),
+                    unknown=g.unknown,
+                )
+                for g in await people.groups(db)
+            ),
+            people={str(p): rings and p not in muted for p, rings in listed.items()},
+            devices=tuple(
+                Device(d.id, str(d.person_id), d.platform, d.push_token, d.payload_key)
+                for d in sorted(phones, key=lambda d: d.id)
+                if d.push_token and not d.muted
+            ),
+            hindered={str(p): why for p, rings in listed.items() if (why := _hindered(rings, theirs[p]))},
+        )
+
+    async def keep(self, db: AsyncSession, copy: Copy) -> None:
+        await (messages.keep if copy.kind == MESSAGE else alarms.keep)(db, copy)
+
+    async def rang(self, db: AsyncSession, alarm_id: str) -> dict[str, int]:
+        rows = await db.execute(
+            select(Receipt.person_id, func.max(Receipt.rev))
+            .where(Receipt.alarm_id == alarm_id, Receipt.rang.is_(True))
+            .group_by(Receipt.person_id)
+        )
+        return {str(person_id): rev for person_id, rev in rows}
+
+    async def forget_token(self, db: AsyncSession, device_id: str, push_token: str) -> None:
+        await devices.forget_token(db, device_id, push_token)
+
+    async def tell(self, text: str) -> bool:
+        """Without an address the log is the notice."""
+        if not (url := settings.notice_url.get_secret_value()):
+            return True
+        try:
+            async with httpx.AsyncClient(timeout=NOTICE_LIMIT_S) as client:
+                answer = await client.post(url, content=text.encode())
+        except (httpx.HTTPError, httpx.InvalidURL) as e:
+            logger.error("Notice not sent: %s", type(e).__name__)
+            return False
+        if not answer.is_success:
+            logger.error("Notice not sent: HTTP %d", answer.status_code)
+        return answer.is_success
+
+
+_sender: Sender | None = None
+_later: set[asyncio.Task[None]] = set()
+
+
+def sender() -> Sender:
+    global _sender
+    if _sender is None:
+        account = settings.fcm_service_account.get_secret_value()
+        _sender = Sender(settings.database_url, ThisStation(), settings.push_mode, account)
+    return _sender
+
+
+def use(other: Sender | None) -> None:
+    """For tests, and for the end of the server."""
+    global _sender
+    _sender = other
+
+
+async def stop() -> None:
+    for task in _later:
+        task.cancel()
+    if _sender is not None:
+        await _sender.shutdown()
+        use(None)
+
+
+Sending = Annotated[Sender, Depends(sender)]
+
+
+# --- by hand -------------------------------------------------------------------------------------
+
+
+def _refused(reply: Reply) -> HTTPException:
+    """Nothing was sent. The pages know the ``code``."""
+    if reply.refused == "mode":
+        return HTTPException(
+            status.HTTP_409_CONFLICT,
+            {
+                "code": "crew_sender_mode",
+                "message": "Der Alarmversand läuft jetzt anders als angezeigt. Es wurde nichts gesendet.",
+                "mode": settings.push_mode,
+            },
+        )
+    if reply.refused == "other_target":
+        return HTTPException(
+            status.HTTP_409_CONFLICT,
+            {
+                "code": "crew_other_target",
+                "message": "Dieser Alarm ging schon an andere Gruppen oder Personen. Bitte als neuen Alarm senden.",
+            },
+        )
+    if reply.refused == "target":
+        return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Eine der Gruppen oder Personen gibt es nicht")
+    return HTTPException(
+        status.HTTP_503_SERVICE_UNAVAILABLE, "Die Datenbank antwortet nicht. Es wurde nichts gesendet."
+    )
+
+
+def require_mode(expected: str) -> None:
+    """For what is sent later, when nobody waits for the refusal any more."""
+    if settings.push_mode != expected:
+        raise _refused(Reply(refused="mode"))
+
+
+async def by_hand(order: DispatchIn) -> DispatchOut:
+    """An alarm by hand. Safe to repeat with the same ``external_ref``, also while sending is off."""
+    sending = sender()
+    if sending.mode == "off":
+        if first := await sending.earlier(order.external_ref):
+            return DispatchOut(**first, repeated=True)
+        require_mode(order.expected_mode)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Der Alarmversand ist ausgeschaltet")
+    reply = await sending.dispatch(
+        order.external_ref,
+        order.expected_mode,
+        "alarm",
+        order.model_dump(include={"title", "address", "text", "lat", "lng"}),
+        order.group_keys,
+        [str(p) for p in order.person_ids],
+    )
+    if reply.refused:
+        raise _refused(reply)
+    return DispatchOut(**reply.result)
+
+
+async def _message(message_id: uuid.UUID, title: str, text: str, person_ids: Sequence[uuid.UUID]) -> None:
+    content = {"title": title, "address": "", "text": text, "lat": None, "lng": None}
+    for delay in MESSAGE_DELAYS_S:
+        await asyncio.sleep(delay)
+        reply = await sender().dispatch(
+            f"message:{message_id}", None, MESSAGE, content, person_ids=[str(p) for p in person_ids]
+        )
+        if reply.refused != "store":
+            return
+
+
+async def write_message(db: AsyncSession, author: Member | messages.Program, body: MessageIn) -> MessageSentOut:
+    """Store a message, and push it once it is stored."""
+    sent, tell = await messages.write(db, author, body)
+    if tell:
+        after_commit(db, lambda: _tell_phones(sent.id, body.title, body.text, sorted(tell)))
+    return sent
+
+
+def _tell_phones(message_id: uuid.UUID, title: str, text: str, person_ids: Sequence[uuid.UUID]) -> None:
+    """Push a stored message. In the background: its writer does not wait for the phones."""
+    if settings.push_mode != "off":
+        _spawn(_message(message_id, title, text, person_ids))
+
+
+async def _test(device_id: str, person_id: uuid.UUID, expected: str) -> None:
+    await asyncio.sleep(TEST_DELAY_S)
+    # Decided in that moment by the phones of then: one that is signed out or somebody else's stays silent.
+    await sender().dispatch(
+        f"test:{uuid.uuid4()}",
+        expected,
+        "test",
+        {
+            "title": "Testalarm",
+            "address": "",
+            "text": "Dieses Handy empfängt Alarme.",
+            "lat": None,
+            "lng": None,
+        },
+        device_ids=[device_id],
+        person_id=str(person_id),
+    )
+
+
+def ring_test(device_id: str, person_id: uuid.UUID, expected: str) -> None:
+    """Ring this one phone in ``TEST_DELAY_S`` seconds, if it is still this person's by then."""
+    _spawn(_test(device_id, person_id, expected))
+
+
+def _spawn(coro: Coroutine[None, None, None]) -> None:
+    async def run() -> None:
+        with suppress(asyncio.CancelledError):
+            try:
+                await coro
+            except Exception as e:  # noqa: BLE001 — nobody waits for it, and the text can quote a row
+                logger.error("Push by hand failed: %s", type(e).__name__)
+
+    task = asyncio.create_task(run())
+    _later.add(task)
+    task.add_done_callback(_later.discard)
