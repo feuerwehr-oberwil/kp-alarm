@@ -46,7 +46,9 @@ async def test_who_leaves_the_roster_is_out_at_once_and_stays_out(client, db):
     unused = (await mint_invite(db, who.id)).secret
     who.is_active = False
     await db.commit()
-    assert (await member.get("/api/crew/me")).status_code == 401
+    over = await member.get("/api/crew/me")
+    # ⚠️ word for word: only this answer signs a phone out
+    assert (over.status_code, over.json()) == (401, {"detail": "Nicht angemeldet"})
     assert (await client.post("/api/crew/session", json={"invite": unused})).status_code == 401
     who.is_active = True
     await db.commit()
