@@ -76,6 +76,14 @@ A phone that the push service did not take is tried again until the alarm is 10 
 An order by hand that ends with a 503 and the code `unknown` may have gone out: the same `external_ref` again says it,
 or sends it, and rings nobody twice.
 
+## Running it
+
+One image, one process: phones ring from its memory while the database is down, so start no second worker. The image
+runs the migrations and then the server. `GET /api/health` answers 200 only when this process can take an alarm; with
+`PUSH_MODE=live` Google must have taken the account. It stays 200 (`"memory"`) when the database goes away later, so
+that a host does not restart the one process that can still ring. `railway.json` sets that check and lets the old
+process run until the new one is healthy.
+
 ## Known limits
 
 - A server that starts while the database is down rings nobody until it is back. The source has to repeat its alarm.

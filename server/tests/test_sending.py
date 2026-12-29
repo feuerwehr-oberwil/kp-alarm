@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from sqlalchemy import func, select, update
 
-from app import ringing
+from app import main, ringing
 from app.models import Alarm, Device, Receipt
 from app.sending import book
 from app.sending import sender as sending
@@ -351,6 +351,27 @@ def no_database(monkeypatch, fault: str = "refused"):
         m.setattr(Store, "session", broken)
         m.setattr(sending, "STEP_LIMIT_S", 0.05)
         yield
+
+
+async def test_who_can_ring_stays_healthy_without_the_database(client, google, monkeypatch):
+    """A host restarts what is not healthy, and a new process would have no phones to ring."""
+
+    @contextlib.asynccontextmanager
+    async def gone():
+        raise OSError
+        yield
+
+    assert (await client.get("/api/health")).json() == {"status": "ok"}
+    monkeypatch.setattr(main, "sessions", gone)
+    assert (await client.get("/api/health")).json() == {"status": "memory"}
+    ringing.use(new := google.process())
+    assert (await client.get("/api/health")).status_code == 503
+    monkeypatch.undo()
+    assert not new.ready()
+    await new._read()
+    assert not new.ready()  # Google has not taken the account
+    await new._fcm.warm()
+    assert new.ready()
 
 
 @pytest.mark.parametrize("fault", ["refused", "slow"])

@@ -158,6 +158,10 @@ class Sender:
         if started >= self._read_at:
             self.directory, self._read_at = directory, started
 
+    def ready(self) -> bool:
+        """An alarm would ring, also when the database goes away now: the phones were read, and Google knows us."""
+        return self.directory is not None and (self._fcm is None or self._fcm.signed_in)
+
     async def _phone(self, person_id: str, device_id: str | None, since: float | None = None) -> rules.Device | None:
         """The phone as it is now – or by a read that began after `since` – and None when it is not this person's
         or must not ring any more. While the database does not answer: as it was last, without a wait."""

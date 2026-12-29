@@ -7,21 +7,24 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from . import brand, jobs, limits, ringing, web
 from .admin import api as admin_api
 from .crew import agenda_api, alarm_api
 from .crew import api as crew_api
-from .db import Db, engine
+from .db import engine, sessions
 from .doors import consumers, intake
 from .settings import Center, settings
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 # httpx logs whole addresses at INFO
 logging.getLogger("httpx").setLevel(logging.WARNING)
+
+HEALTH_LIMIT_S = 3
 
 
 def without_secrets(record: logging.LogRecord) -> bool:
@@ -57,11 +60,27 @@ for part in (crew_api, alarm_api, agenda_api, intake, consumers, admin_api):
     app.include_router(part.router)
 
 
-@app.get("/api/health")
-async def health(db: Db) -> dict[str, str]:
-    """Up, and the database answers."""
-    await db.execute(text("select 1"))
-    return {"status": "ok"}
+class HealthOut(BaseModel):
+    #: ``memory``: the database does not answer, and an alarm would ring from memory
+    status: Literal["ok", "memory"]
+
+
+@app.get("/api/health", response_model=HealthOut, responses={503: {"description": "It cannot take an alarm"}})
+async def health() -> HealthOut:
+    """Whether this process can ring. A new one cannot until it has read the phones and Google took its account.
+    ⚠️ One that can stays healthy without the database: a host restarts what is not, and a new process would have
+    nothing to ring from."""
+    can_ring = settings.push_mode != "off" and ringing.sender().ready()
+    try:
+        async with asyncio.timeout(HEALTH_LIMIT_S), sessions() as db:
+            await db.execute(text("select 1"))
+    except (SQLAlchemyError, OSError, TimeoutError):
+        if can_ring:
+            return HealthOut(status="memory")
+    else:
+        if can_ring or settings.push_mode == "off":
+            return HealthOut(status="ok")
+    raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Not ready")
 
 
 class ConfigOut(BaseModel):
