@@ -148,12 +148,15 @@ async def test_the_overview_shows_the_way_of_an_alarm(client, google, village, d
     r = await client.put("/api/intake/alarms/A-1", json=fire(), headers=bearer(SOURCE_KEY))
     await google.settled()
     anna = await sign_in(db, village["anna"])
-    receipt = {"alarm_id": "A-1", "rev": r.json()["rev"], "device_id": "phone-anna", "rang": True}
+    alarm_id = r.json()["alarm_id"]
+    receipt = {"alarm_id": alarm_id, "rev": r.json()["rev"], "device_id": "phone-anna", "rang": True}
     await anna.post("/api/crew/receipts", json=[{**receipt, "received_at": datetime.now(UTC).isoformat()}])
-    await anna.put("/api/crew/alarms/A-1/answer", json={"answer": "coming", "at": datetime.now(UTC).isoformat()})
+    await anna.put(
+        f"/api/crew/alarms/{alarm_id}/answer", json={"answer": "coming", "at": datetime.now(UTC).isoformat()}
+    )
     got = await page.get("/api/admin/overview")
     seen = got.json()
-    assert (seen["mode"], seen["sources"][0]["alarm_id"], seen["last_push"]["outcome"]) == ("live", "A-1", "sent")
+    assert (seen["mode"], seen["sources"][0]["alarm_id"], seen["last_push"]["outcome"]) == ("live", alarm_id, "sent")
     last = seen["last_alarm"]
     assert (last["phones"], last["received"], last["rang"], last["counts"]["coming"]) == (2, 1, 1, 1)
     assert last["first_answer_at"]

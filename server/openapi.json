@@ -283,7 +283,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "maxLength": 100,
+              "maxLength": 120,
               "title": "Alarm Id"
             }
           },
@@ -343,7 +343,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "maxLength": 100,
+              "maxLength": 120,
               "title": "Alarm Id"
             }
           },
@@ -1730,7 +1730,7 @@
           "station"
         ],
         "summary": "Alarm Answers",
-        "description": "Who comes. ``number`` is the source's number, or the ``alarm_id`` of an alarm by hand. ``people`` is\nNone without the right ``names``.",
+        "description": "Who comes. ``number`` is the source's number – then of its last alarm – or an ``alarm_id``. ``people`` is\nNone without the right ``names``.",
         "operationId": "alarm_answers_api_station_alarms__number__answers_get",
         "parameters": [
           {
@@ -1739,7 +1739,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "maxLength": 100,
+              "maxLength": 120,
               "title": "Number"
             }
           },
@@ -2560,7 +2560,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "maxLength": 100,
+              "maxLength": 120,
               "title": "Alarm Id"
             }
           },
@@ -5509,7 +5509,7 @@
         "properties": {
           "alarm_id": {
             "type": "string",
-            "maxLength": 100,
+            "maxLength": 120,
             "title": "Alarm Id"
           },
           "rev": {
@@ -5686,6 +5686,10 @@
             "type": "string",
             "title": "Id"
           },
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
           "kind": {
             "type": "string",
             "enum": [
@@ -5762,6 +5766,7 @@
         "type": "object",
         "required": [
           "id",
+          "number",
           "kind",
           "mode",
           "origin",

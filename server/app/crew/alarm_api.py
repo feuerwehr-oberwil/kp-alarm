@@ -29,7 +29,7 @@ from .schemas import (
 
 router = APIRouter(prefix="/api/crew", tags=["crew"])
 
-AlarmId = Annotated[str, Path(max_length=100)]
+AlarmId = Annotated[str, Path(max_length=120)]
 
 #: Per person: three tests, then one every 20 seconds.
 test_limiter = Limiter(3, 1 / 20)

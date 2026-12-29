@@ -16,9 +16,10 @@ class SendAlarm(Base):
 
     __tablename__ = "send_alarms"
 
-    alarm_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    alarm_id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    number: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     #: shadow | live
-    mode: Mapped[str] = mapped_column(String(10), primary_key=True)
+    mode: Mapped[str] = mapped_column(String(10), nullable=False)
     #: ``time.time()`` of the last event
     seen_at: Mapped[float] = mapped_column(Float, nullable=False, index=True)
     #: when a process must look at it again (book.py · ``due_at``); None = never
@@ -35,7 +36,7 @@ class SendPush(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     #: arrival of the event
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
-    alarm_id: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    alarm_id: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
     mode: Mapped[str] = mapped_column(String(10), nullable=False)
     rev: Mapped[int] = mapped_column(BigInteger, nullable=False)
     kind: Mapped[str] = mapped_column(String(16), nullable=False)

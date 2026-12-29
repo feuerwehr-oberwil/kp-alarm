@@ -210,7 +210,7 @@ class AnswerIn(BaseModel):
 
 
 class ReceiptIn(BaseModel):
-    alarm_id: str = Field(max_length=100)
+    alarm_id: str = Field(max_length=120)
     rev: int = Field(ge=0, lt=2**63)
     device_id: DeviceId
     received_at: AwareDatetime
@@ -281,6 +281,8 @@ class StationAnswersOut(BaseModel):
 
 class StationAlarm(BaseModel):
     id: str
+    #: what its source calls it; a later alarm can have the same
+    number: str
     kind: AlarmKind
     #: ``shadow``: only for the record, no member sees it
     mode: Literal["live", "shadow"]
@@ -291,7 +293,7 @@ class StationAlarm(BaseModel):
     dispatched_at: datetime
     closed_at: datetime | None
     counts: AlarmCounts
-    #: phones that Google took it for; 0 in shadow mode
+    #: phones that Google took it for; in shadow mode, that would have rung
     phones: int
     #: people with a phone that confirmed it, and with one that rang
     received: int

@@ -248,7 +248,7 @@ async def last_alarms(
 
 @router.get("/alarms/{alarm_id}/answers", response_model=AlarmAnswersOut)
 async def alarm_answers(
-    alarm_id: Annotated[str, Path(max_length=100)], _admin: CurrentAdmin, db: Db
+    alarm_id: Annotated[str, Path(max_length=120)], _admin: CurrentAdmin, db: Db
 ) -> AlarmAnswersOut:
     """Per person: the answer, and whether a phone of theirs confirmed the alarm and rang. Also whom other alarm
     systems addressed, and why they did not ring here."""

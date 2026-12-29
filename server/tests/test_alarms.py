@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from app.crew import alarms, availability
 from app.db import sessions
 from app.models import Absence, Alarm, Receipt, Status
-from app.sending.book import INCIDENT_TTL_S, Copy
+from app.sending.book import Copy
 from app.station.area import HomeArea
 from tests.support import (
     GOOD_CHECKS,
@@ -40,12 +40,14 @@ async def _put(db, *who: Any, alarm_id: str = "ruf-1", minutes: float = -1, **ov
     content = {"title": "Brand klein", "address": "Beispielweg 1", "text": "Rauch", "lat": 47.5, "lng": 7.5}
     content["title"] = over.pop("title", content["title"])
     values = {
+        "number": alarm_id,
         "rev": 1_800_000_000,
         "kind": "alarm",
         "mode": "live",
         "group_keys": ["ag1"],
         "opened_at": at,
         "origin": "centre",
+        "everybody": False,
         **over,
     }
     copy = Copy(alarm_id, content=content, person_ids=[str(p.id) for p in who], dispatched_at=at, **values)
@@ -111,33 +113,13 @@ async def test_the_higher_revision_wins_and_nobody_loses_an_alarm(crew, client, 
         assert (got["title"], got["rev"], got["counts"]["open"]) == ("Danach", 1_800_000_005, 2)
 
 
-async def test_a_shadow_copy_and_a_late_revision_add_nobody(crew, client, db):
-    anna, beat, cleo = [await sign_in(db, crew[n]) for n in ("anna", "beat", "cleo")]
+async def test_a_late_revision_adds_nobody(crew, client, db):
+    anna, cleo = [await sign_in(db, crew[n]) for n in ("anna", "cleo")]
     await _put(db, crew["anna"])
-    await _put(db, crew["beat"], rev=1_800_000_009, mode="shadow", title="Probe")
     await _put(db, crew["cleo"], rev=1_799_999_999, title="Zu spät")
     got = (await anna.get("/api/crew/alarms/ruf-1")).json()
     assert (got["title"], got["counts"]["open"]) == ("Brand klein", 1)
-    assert [(await p.get("/api/crew/alarms/ruf-1")).status_code for p in (beat, cleo)] == [404, 404]
-
-
-async def test_from_shadow_to_live_is_a_new_list(crew, client, db):
-    anna, beat = await sign_in(db, crew["anna"]), await sign_in(db, crew["beat"])
-    await _put(db, crew["anna"], crew["cleo"], mode="shadow")
-    await _put(db, crew["beat"], rev=1_800_000_001)
-    assert (await anna.get("/api/crew/alarms/ruf-1")).status_code == 404
-    assert (await beat.get("/api/crew/alarms/ruf-1")).json()["counts"]["open"] == 1
-
-
-@pytest.mark.parametrize("order", [("shadow", "live"), ("live", "shadow")])
-async def test_live_wins_over_a_shadow_copy_of_the_same_revision(crew, client, db, order):
-    anna, beat = await sign_in(db, crew["anna"]), await sign_in(db, crew["beat"])
-    copies = {"shadow": (crew["beat"], "Probe"), "live": (crew["anna"], "Brand klein")}
-    for mode in order:
-        who, title = copies[mode]
-        await _put(db, who, mode=mode, title=title)
-    assert (await anna.get("/api/crew/alarms/ruf-1")).json()["title"] == "Brand klein"
-    assert (await beat.get("/api/crew/alarms/ruf-1")).status_code == 404
+    assert (await cleo.get("/api/crew/alarms/ruf-1")).status_code == 404
 
 
 async def test_only_a_running_alarm_waits_for_an_answer(crew, client, db):
@@ -492,13 +474,3 @@ async def test_the_station_lists_the_last_alarms_without_names(crew, client, db,
     assert (second["id"], second["mode"]) == ("ruf-probe", "shadow")
     assert len(await listed(days=30)) == 3
     assert [a["id"] for a in await listed(open=1)] == ["ruf-1"]
-
-
-async def test_a_number_used_again_starts_without_the_old_answers(crew, db):
-    anna, beat = await sign_in(db, crew["anna"]), await sign_in(db, crew["beat"])
-    await _put(db, crew["anna"], minutes=-60 * 24)
-    await anna.put("/api/crew/alarms/ruf-1/answer", json={"answer": "coming", "at": _at(-60)})
-    assert INCIDENT_TTL_S < 60 * 60 * 24
-    await _put(db, crew["beat"], rev=1_800_000_001)
-    assert (await anna.get("/api/crew/alarms/ruf-1")).status_code == 404
-    assert (await beat.get("/api/crew/alarms/ruf-1")).json()["counts"]["open"] == 1

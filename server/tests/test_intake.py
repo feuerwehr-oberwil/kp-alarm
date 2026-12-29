@@ -19,9 +19,11 @@ from tests.support import (
     admin_browser,
     bearer,
     configure,
+    consumer,
     device,
     give_phone,
     group,
+    key_of,
     person,
     set_groups,
     sign_in,
@@ -67,7 +69,7 @@ async def test_the_same_word_twice_rings_once(send, google):
     first = await send(fire())
     assert google.took() == BOTH
     assert first == {
-        "alarm_id": "A-1",
+        "alarm_id": first["alarm_id"],
         "rev": first["rev"],
         "mode": "live",
         "phones": 2,
@@ -118,17 +120,28 @@ async def test_a_pin_or_a_better_address_is_silent(send, google):
     assert google.took() == [("anna", "update"), ("beat", "update")]
 
 
-async def test_the_same_number_after_a_long_silence_is_a_new_alarm(send, google, village, db, monkeypatch):
+async def test_a_number_used_again_is_another_alarm(send, google, village, client, db, monkeypatch):
+    """What a phone still had to say about the first one never counts for the second."""
+    configure(monkeypatch, consumer_keys=consumer("board", "read"))
     first = await send(fire())
     google.took()
-    anna = await sign_in(db, village["anna"])
-    answer = {"answer": "coming", "at": datetime.now(UTC).isoformat()}
-    await anna.put("/api/crew/alarms/A-1/answer", json=answer)
-    later(monkeypatch, book.INCIDENT_TTL_S + 60)
+    compare = {"json": {"provider": "other", "ids": ["o-1"]}, "headers": bearer(SOURCE_KEY)}
+    assert (await client.post("/api/intake/alarms/A-1/compare", **compare)).status_code == 200
+    now = time.time()
+    monkeypatch.setattr("time.time", lambda: now + book.INCIDENT_TTL_S + 60)
     second = await send(fire(title="Wasser"))
-    assert google.took() == BOTH and second["rev"] > first["rev"]
-    shown = (await anna.get("/api/crew/alarms/A-1")).json()
-    assert (shown["title"], shown["my_answer"]) == ("Wasser", None)
+    assert google.took() == BOTH and second["alarm_id"] != first["alarm_id"]
+    anna, at = await sign_in(db, village["anna"]), datetime.now(UTC).isoformat()
+    await anna.put(f"/api/crew/alarms/{first['alarm_id']}/answer", json={"answer": "coming", "at": at})
+    receipt = {"alarm_id": first["alarm_id"], "rev": first["rev"], "device_id": "phone-anna", "rang": True}
+    assert (await anna.post("/api/crew/receipts", json=[{**receipt, "received_at": at}])).json()["stored"] == 1
+    page = await admin_browser(db)
+    old, new = [(await page.get(f"/api/admin/alarms/{one['alarm_id']}/answers")).json() for one in (first, second)]
+    assert (old["counts"]["coming"], len(old["comparisons"])) == (1, 1)
+    assert (new["counts"]["coming"], new["comparisons"], new["people"][0]["received"]) == (0, [], False)
+    # the station asks by the number and hears of the last one
+    said = await client.get("/api/station/alarms/A-1/answers", headers=bearer(key_of("board")))
+    assert said.json()["alarm_id"] == second["alarm_id"]
 
 
 # --- in doubt it rings ------------------------------------------------------------------------
@@ -146,10 +159,14 @@ async def test_a_group_without_a_phone_rings_everybody(send, google, db):
     await set_groups(db, [group("g5", "5", codes=["RIC-5"]), group("g1", "1", codes=["RIC-1"])])
     got = await send(fire("RIC-5"))
     assert len(google.took()) == 4 and got["without_phone"] == 1
+    # one that says itself that it stays silent is none
+    await give_phone(db, eva, "silent", checks={**GOOD_CHECKS, "loud": False})
+    await send(fire("RIC-5"), "A-3")
+    assert len(google.took()) == 5
     # with a phone it is only hers
     await give_phone(db, eva, "eva")
     await send(fire("RIC-5"), "A-2")
-    assert google.took() == [("eva", "alarm")]
+    assert google.took() == [("eva", "alarm"), ("silent", "alarm")]
 
 
 async def test_a_group_that_the_station_does_not_ring_wakes_nobody(send, google, village, db):
@@ -164,6 +181,15 @@ async def test_a_test_group_without_a_phone_wakes_nobody_else(send, google, vill
     await phone.put("/api/crew/devices/phone-dora", json={**device(push_token="token-dora"), "muted": True})
     await send(fire("RIC-T"))
     assert google.took() == []
+
+
+async def test_an_empty_test_group_is_still_a_test(send, google, db):
+    await set_groups(db, [group("t1", codes=["RIC-T"], kind="test"), group("g1", codes=["RIC-1"])])
+    got = await send(fire("RIC-T"))
+    assert (google.took(), got["unknown_codes"]) == ([], [])
+    # an empty alarm group rings everybody
+    await send(fire(), "A-2")
+    assert len(google.took()) == 4
 
 
 async def test_a_long_text_does_not_stop_an_alarm(send, google):
@@ -206,12 +232,12 @@ async def test_a_message_has_no_alarm_and_closes_none(send, google, village, db)
     await send(fire())
     google.took()
     news = fire(kind="message", title="Einsatzabbruch", address="", text="Nicht mehr einrücken")
-    assert (await send(news))["alarm_id"] == "news-A-1"
+    assert (await send(news))["alarm_id"].startswith("news-A-1~")
     await send(news)
     assert google.took() == [("anna", "message"), ("beat", "message")]
     anna, carla = await sign_in(db, village["anna"]), await sign_in(db, village["carla"])
     me = (await anna.get("/api/crew/me")).json()
-    assert [a["id"] for a in me["alarms_open"]] == ["A-1"]
+    assert [a["title"] for a in me["alarms_open"]] == ["Brand klein"]
     assert [(m["title"], m["author"]) for m in me["messages"]] == [("Einsatzabbruch", None)]
     assert (await carla.get("/api/crew/messages")).json() == []
 
@@ -224,6 +250,20 @@ async def test_shadow_decides_and_records_and_sends_nothing(send, google, villag
     assert google.messages == []
     assert set(await db.scalars(select(SendPush.outcome))) == {"would_ring"}
     assert (await (await sign_in(db, village["anna"])).get("/api/crew/me")).json()["alarms_open"] == []
+
+
+async def test_a_trial_alarm_never_rings_after_the_switch_to_live(send, google, db, monkeypatch):
+    configure(monkeypatch, push_mode="shadow")
+    ringing.use(google.process())
+    first = await send(fire())
+    page = await admin_browser(db)
+    assert [(a["mode"], a["phones"]) for a in (await page.get("/api/admin/alarms")).json()] == [("shadow", 2)]
+    configure(monkeypatch, push_mode="live", fcm_service_account=google._account)
+    ringing.use(google.process())
+    assert await send(fire("RIC-1", "RIC-2")) == first
+    assert google.messages == []
+    await send(fire(), "A-2")
+    assert google.took() == BOTH
 
 
 async def test_off_stores_nothing_and_says_so(client, db, monkeypatch):
@@ -258,7 +298,7 @@ async def test_each_person_the_other_system_named_has_one_reason(send, google, v
     await set_groups(
         db, [group("g1", "1", "2", "5", "6", "7", "8", codes=["RIC-1"]), group("g2", "3", codes=["RIC-2"])]
     )
-    await send(fire())
+    alarm_id = (await send(fire()))["alarm_id"]
     for who in (*extra.values(), village["carla"], village["anna"]):
         who.rings = not who.rings
     village["anna"].is_active = village["beat"].is_active = extra["gina"].is_active = False
@@ -288,7 +328,7 @@ async def test_each_person_the_other_system_named_has_one_reason(send, google, v
     page = await admin_browser(db)
     for ids in (["o-1", "o-7", "o-99"], ["o-7", "o-99", "o-1"]):
         await compare(ids=ids)
-        (seen,) = (await page.get("/api/admin/alarms/A-1/answers")).json()["comparisons"]
+        (seen,) = (await page.get(f"/api/admin/alarms/{alarm_id}/answers")).json()["comparisons"]
         assert [(p["external_id"], p["name"], p["reason"]) for p in seen["people"]] == [
             ("o-1", "Muster Anna", "rings"),
             ("o-7", "Muster gina", "phone_does_not_ring"),

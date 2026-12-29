@@ -64,6 +64,24 @@ All from the environment. A wrong value stops the start. Lists and objects are J
 Rights of a consumer: `read` (alarms, counts), `names` (who answered, by name), `dispatch` (ring by hand), `messages`
 (write, ask, read the answers), `notices` (write only).
 
+## Alarm numbers
+
+A source gives each alarm its own number, and can use it again for another alarm: after 100 minutes without a word on
+it, it is a new one. So each alarm also has an `alarm_id`, which phones, answers and receipts name. Programs can ask
+for the answers by the number and get those of its last alarm. An alarm keeps the mode it began with: one of a trial
+never rings after the switch to `live`.
+
+A phone that the push service did not take is tried again until the alarm is 10 minutes old.
+
+An order by hand that ends with a 503 and the code `unknown` may have gone out: the same `external_ref` again says it,
+or sends it, and rings nobody twice.
+
+## Known limits
+
+- A server that starts while the database is down rings nobody until it is back. The source has to repeat its alarm.
+- A phone can ring twice when the server dies while it sends. In doubt it rings.
+- While the database is down, two servers at once (during a deploy) can show one alarm twice.
+
 ## The first admin
 
 ```bash

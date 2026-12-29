@@ -83,12 +83,16 @@ class Directory:
     hindered: dict[str, str] = field(default_factory=dict)  # person -> why no phone of theirs would ring
 
     def groups_of(self, name: str) -> list[Group]:
-        """The groups an alarm source means with the code `name`. One without members is none: an alarm
-        for it would ring nobody."""
-        return [g for g in self.groups if code(name) in g.codes and g.members]
+        """The groups an alarm source means with the code `name`."""
+        return [g for g in self.groups if code(name) in g.codes]
 
     def rings(self, person_id: str) -> bool:
         return self.people.get(person_id, False)
+
+    def would_ring(self, people: Iterable[str]) -> bool:
+        """Whether one of them has a phone that rings, by what the phones say about themselves."""
+        owners = {d.person_id for d in self.devices}
+        return any(p in owners and self.rings(p) and p not in self.hindered for p in people)
 
     def everybody(self) -> frozenset[str]:
         return frozenset(p for p, rings in self.people.items() if rings)
@@ -135,9 +139,14 @@ class Incident:
     A phone rings once: its newest order that is sent or on its way says that it is awake. A failed one
     counts as none, so that the next word of the source tries again.
 
-    A message (kind MESSAGE) is one too; it closes no alarm."""
+    A message (kind MESSAGE) is one too; it closes no alarm.
+
+    A source can use a `number` again for another alarm. `alarm_id` is of this one only: phones, answers and
+    receipts name it. It keeps the `mode` it began with, and no other mode sends anything for it."""
 
     alarm_id: str
+    number: str
+    mode: str
     kind: str
     opened_at: float  # when it came; `dispatched_at` is what the source says
     seen_at: float
@@ -147,6 +156,7 @@ class Incident:
     origin: str = ""  # the source that first told of it, or by hand
     placed_by: str = ""  # the source whose address and pin count
     called: list[str] = field(default_factory=list)  # codes
+    everybody: bool = False  # a code that rang everybody
     unknown_codes: list[str] = field(default_factory=list)
     group_keys: dict[str, str] = field(default_factory=dict)  # group key -> name
     groups: dict[str, list[str]] = field(default_factory=dict)  # person -> group names
@@ -165,8 +175,7 @@ class Incident:
         return {k: v for k, v in vars(self).items() if k != "pushes"}
 
     def _next_rev(self, now: float) -> None:
-        """Always higher than any earlier one, also after a restart, and when a later alarm
-        gets the same number again: at least the time in seconds."""
+        """Always higher than any earlier one, also after a restart: at least the time in seconds."""
         self.rev = max(self.rev + 1, int(now))
 
     # -- the phones ---------------------------------------------------------------------
@@ -268,13 +277,13 @@ class Incident:
         """Rows for the members of a group with nobody that the station rings."""
         return self._add(self.kind, [(p, None) for p in people], event, at, NOT_ON_LIST)
 
-    def take(self, directory: Directory, now: float) -> list[Push]:
-        """The pushes that no process sends any more, to be sent with the content of now. The
-        time limit counts from their event, for each one of its own."""
+    def take(self, directory: Directory, now: float, owner: str = "") -> list[Push]:
+        """The pushes that no process sends any more, to be sent with the content of now: only those of `owner`,
+        when it is given. The time limit counts from their event, for each one of its own."""
         phones = {(d.person_id, d.device_id) for d in directory.devices}
         taken = []
         for push in self.pushes.values():
-            if push.outcome != PENDING or push.until > now:
+            if push.outcome != PENDING or push.until > now or (owner and push.owner != owner):
                 continue
             latest = self.latest(push.person_id, push.device_id)
             if push.kind == UPDATE:
@@ -433,3 +442,8 @@ def fcm_message(device: Device, data: dict[str, str], ends_at: float, now: float
 def dispatch_id(external_ref: str) -> str:
     """The alarm id of an alarm by hand: the same reference is the same alarm."""
     return f"hand-{hashlib.sha256(external_ref.encode()).hexdigest()[:12]}"
+
+
+def occurrence_id(number: str, at: float) -> str:
+    """The alarm id of an alarm of a source that came `at`. No number has a «~»."""
+    return f"{number}~{int(at):x}"

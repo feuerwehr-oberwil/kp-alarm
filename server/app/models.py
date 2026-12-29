@@ -195,14 +195,16 @@ class Alarm(Base):
 
     __tablename__ = "alarms"
 
-    #: the number of its source, or made from the ``external_ref`` of an alarm by hand
-    id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    #: of this one alarm only (sending/rules.py · ``occurrence_id``, ``dispatch_id``)
+    id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    #: what its source calls it, and can use again later; by hand the same as ``id``
+    number: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     #: Only grows (sending/rules.py); the higher one wins
     rev: Mapped[int] = mapped_column(BigInteger, nullable=False)
     #: Every revision that phones got. A receipt of any other one is not counted.
     revs: Mapped[list[Any]] = mapped_column(JSONB, nullable=False)
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
-    #: ``shadow`` = only for the record, no phone sees it
+    #: ``shadow`` = only for the record, no phone sees it. It stays what it was when the alarm began.
     mode: Mapped[str] = mapped_column(String(16), nullable=False)
     title: Mapped[str] = mapped_column(Text, nullable=False)
     address: Mapped[str] = mapped_column(Text, nullable=False)
@@ -210,6 +212,8 @@ class Alarm(Base):
     lat: Mapped[float | None] = mapped_column(Float, nullable=True)
     lng: Mapped[float | None] = mapped_column(Float, nullable=True)
     group_keys: Mapped[list[Any]] = mapped_column(JSONB, nullable=False)
+    #: it rang everybody, because of a code that nobody knows
+    everybody: Mapped[bool] = mapped_column(Boolean, nullable=False)
     #: the name of the source that first told of it, or ``by_hand``
     origin: Mapped[str] = mapped_column(String(32), nullable=False)
     #: when it first came here

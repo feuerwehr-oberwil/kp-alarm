@@ -43,6 +43,7 @@ class Copy:
     in the same transaction (sender.py · `Station.keep`)."""
 
     alarm_id: str
+    number: str
     rev: int
     kind: str
     mode: str
@@ -50,6 +51,7 @@ class Copy:
     group_keys: list[str]
     person_ids: list[str]
     origin: str
+    everybody: bool
     opened_at: float
     dispatched_at: float
 
@@ -78,8 +80,8 @@ class Check:
 @dataclass(frozen=True)
 class Reply:
     """The answer to whoever sent the event: its `result`, or why an alarm by hand was `refused` (`mode`,
-    `person`, `target`, `other_target`, or `store` when the database did not take it). A refused one rings
-    nobody, also later."""
+    `person`, `target`, `other_target`). A refused one rings nobody, also later. `store`: the database did not
+    take the word of a source. `unknown`: it did not answer, so an order by hand can ring all the same."""
 
     result: dict[str, Any] = field(default_factory=dict)
     refused: str = ""
@@ -91,13 +93,12 @@ Done = list[Order | Check | Reply]
 
 @dataclass
 class Book:
-    """`owner` is this process, `mode` shadow or live. `earlier`: alarms by hand that were taken in another
-    mode."""
+    """`owner` is this process, `mode` shadow or live. `open` has the alarms of the other mode too: they are
+    known, and nothing is sent for them."""
 
     owner: str
     mode: str
     open: dict[str, Incident] = field(default_factory=dict)
-    earlier: dict[str, Incident] = field(default_factory=dict)
 
     # -- keeping it -----------------------------------------------------------------------
 
@@ -107,7 +108,9 @@ class Book:
         if one is None:
             if like is None:
                 return
-            one = Incident(like.alarm_id, like.kind, like.opened_at, like.seen_at, like.dispatched_at)
+            one = Incident(
+                like.alarm_id, like.number, like.mode, like.kind, like.opened_at, like.seen_at, like.dispatched_at
+            )
             self.open[push.alarm_id] = one
         one.rev = max(one.rev, push.rev)
         known = one.pushes.get(push.key)
@@ -116,10 +119,12 @@ class Book:
         elif known.outcome == rules.PENDING or push.outcome == rules.SENT:
             known.outcome = push.outcome
             known.http_status, known.duration_ms = push.http_status, push.duration_ms
+            if known.owner == push.owner:
+                known.until = push.until
 
     def forget(self, now: float) -> None:
         for one in list(self.open.values()):
-            if now - one.seen_at > INCIDENT_TTL_S and due_at(one) is None:
+            if now - one.seen_at > INCIDENT_TTL_S and (one.mode != self.mode or due_at(one) is None):
                 del self.open[one.alarm_id]
 
     # -- events ---------------------------------------------------------------------------
@@ -132,16 +137,16 @@ class Book:
         handlers = {
             "intake": self._on_intake,
             "dispatch": self._on_dispatch,
-            "withdraw": self._on_withdraw,
+            "resume": self._on_resume,
             "take": self._on_take,
             "checked": self._on_checked,
             "release": self._on_release,
         }
         return handlers[event["name"]](event, directory, now)
 
-    def _order(self, one: Incident, pushes: list[Push], rev: int, now: float) -> Done:
+    def _order(self, one: Incident, pushes: list[Push], rev: int, now: float, again: bool = False) -> Done:
         """The order for new pushes, or none when `rev` is still the one of the alarm. They belong to this
-        process from now on."""
+        process from now on. `again`: for pushes of before, which do not put off the check that is planned."""
         for push in pushes:
             if push.outcome == rules.PENDING and now - push.at > rules.TTL_S:
                 push.outcome = rules.EXPIRED
@@ -150,7 +155,7 @@ class Book:
                 push.owner, push.until = self.owner, now + LEASE_S
                 if self.mode != "live":
                     push.outcome = rules.WOULD_RING
-        if any(p.device_id and p.kind != rules.UPDATE for p in pushes):
+        if any(p.device_id and p.kind != rules.UPDATE for p in pushes) and not (again and one.check_at):
             _check(one, now)
         if one.rev == rev and not pushes:
             return []
@@ -174,13 +179,15 @@ class Book:
             people |= one.groups.keys()
         return Copy(
             alarm_id=one.alarm_id,
+            number=one.number,
             rev=one.rev,
             kind=one.kind,
-            mode=self.mode,
+            mode=one.mode,
             content=dict(one.content),
             group_keys=sorted(one.group_keys),
             person_ids=sorted(people),
             origin=one.origin,
+            everybody=one.everybody,
             opened_at=one.opened_at,
             dispatched_at=one.dispatched_at,
         )
@@ -188,8 +195,10 @@ class Book:
     def _on_intake(self, event: Event, directory: Directory, now: float) -> Done:
         """The word of one source about one alarm. New codes ring their people who did not ring yet, a
         better place is a silent update, and anything else is nothing new. In doubt it rings: a code that
-        nobody knows, or whose people have no phone, rings everybody."""
+        nobody knows, or whose people have no phone that rings, rings everybody."""
         one = self._opened(event, now)
+        if one.mode != self.mode:
+            return [Reply(self._intake_result(one))]
         one.origin = one.origin or event["source"]
         if event.get("memory"):
             _note(one, FROM_MEMORY, now)
@@ -206,10 +215,12 @@ class Book:
             if not named:
                 one.unknown_codes.append(code)
                 said = f"Gruppe «{code}» unbekannt" if code else "ohne Gruppe"
+            elif not members:
+                said = f"Gruppe «{code}» ohne Mitglieder"
             elif not listed:
                 # The station rings nobody of this group: so this wakes nobody.
                 off_list |= members
-            elif not any(d.person_id in listed for d in directory.devices):
+            elif not directory.would_ring(listed):
                 said = f"Gruppe «{code}» ohne Handy, das klingelt"
             if said:
                 # A test alarm wakes nobody else.
@@ -217,6 +228,7 @@ class Book:
                 everybody = everybody or all_
                 informed = "informiert" if one.kind == rules.MESSAGE else "alarmiert"
                 why.append(f"{said} – {'alle' if all_ else 'niemand sonst'} {informed}")
+        one.everybody = one.everybody or everybody
         people = directory.everybody() if everybody else frozenset[str]()
         if event["at"] - one.opened_at <= rules.TTL_S:
             people |= one.unreached()
@@ -231,11 +243,13 @@ class Book:
 
     def _opened(self, event: Event, now: float) -> Incident:
         """The alarm that a source means. After INCIDENT_TTL_S without a word the same number is a new one."""
-        before = one = self.open.get(event["alarm_id"])
-        if one is None or now - one.seen_at > INCIDENT_TTL_S:
-            one = Incident(event["alarm_id"], event["kind"], event["at"], now, event["dispatched_at"])
-            one.rev = before.rev if before else 0
-            self.open[one.alarm_id] = one
+        number = event["number"]
+        same = [o for o in self.open.values() if o.number == number and now - o.seen_at <= INCIDENT_TTL_S]
+        one = max(same, key=lambda o: o.opened_at, default=None)
+        if one is None:
+            alarm_id = rules.occurrence_id(number, event["at"])
+            one = Incident(alarm_id, number, self.mode, event["kind"], event["at"], now, event["dispatched_at"])
+            self.open[alarm_id] = one
         elif not one.content:  # known by its pushes only (`put`)
             one.kind, one.dispatched_at = event["kind"], event["dispatched_at"]
         one.seen_at = now
@@ -248,7 +262,7 @@ class Book:
         return {
             "alarm_id": one.alarm_id,
             "rev": one.rev,
-            "mode": self.mode,
+            "mode": one.mode,
             "phones": len(rung),
             "people": len(with_phone),
             "without_phone": len(set(one.ringing) - with_phone),
@@ -259,17 +273,14 @@ class Book:
         """An alarm, a test or a message by hand. A reference that was taken before gets its first result,
         whatever has changed since – but not for other people, and a test is no alarm. Only the database decides one."""
         target = [sorted(set(event[k])) for k in ("group_keys", "named", "device_ids")]
-        known = self.open.get(event["alarm_id"])
-        first = known if known and known.result else self.earlier.get(event["alarm_id"])
-        if first:
+        if first := self.open.get(event["alarm_id"]):
             if first.target != target or first.kind != event["kind"]:
                 return [Reply(refused="other_target")]
             return [Reply({**first.result, "repeated": True})]
         if refused := self._refuse(event, directory):
             return [refused]
-        one = Incident(event["alarm_id"], event["kind"], event["at"], now, event["at"])
-        if known:  # withdrawn before
-            one.rev, one.pushes = known.rev, known.pushes
+        alarm_id = event["alarm_id"]
+        one = Incident(alarm_id, alarm_id, self.mode, event["kind"], event["at"], now, event["at"])
         self.open[one.alarm_id] = one
         one.origin, one.ordered, one.target = BY_HAND, event["id"], target
         rev = one.rev
@@ -298,18 +309,14 @@ class Book:
         }
         return [*self._order(one, pushes, rev, now), Reply({**one.result, "repeated": False})]
 
-    def _on_withdraw(self, event: Event, _directory: Directory, _now: float) -> Done:
-        """The database took the order `event["order"]`, but its answer came too late: the caller heard that
-        it was refused. So nobody rings for it, and its reference is free again."""
+    def _on_resume(self, event: Event, _directory: Directory, now: float) -> Done:
+        """The answer of the database to the order `event["order"]` did not come in time. If it took the order,
+        this process sends it now."""
         one = self.open.get(event["alarm_id"])
-        if one and one.ordered == event["order"]:
-            for push in one.pushes.values():
-                if push.outcome == rules.PENDING:
-                    push.outcome = rules.EXPIRED
-            self.open[one.alarm_id] = Incident(
-                one.alarm_id, one.kind, one.opened_at, one.seen_at, one.dispatched_at, one.rev, pushes=one.pushes
-            )
-        return []
+        if one is None or one.ordered != event["order"]:
+            return []
+        ours = [p for p in one.pushes.values() if p.outcome == rules.PENDING and p.owner == self.owner]
+        return self._order(one, ours, one.rev, now)
 
     def _refuse(self, event: Event, directory: Directory) -> Reply | None:
         if event["expected_mode"] not in (self.mode, None):
@@ -331,13 +338,14 @@ class Book:
 
     def _on_take(self, event: Event, directory: Directory, now: float) -> Done:
         """What no process does any more, and the checks that are due. The memory of one process does not
-        know what another one sent."""
+        know what another one sent: from it only its own are tried again."""
         done: Done = []
-        for one in list(self.open.values()):
-            if not event.get("memory") and (pushes := one.take(directory, now)):
-                done += self._order(one, pushes, one.rev, now)
+        for one in [o for o in self.open.values() if o.mode == self.mode]:
+            if pushes := one.take(directory, now, self.owner if event.get("memory") else ""):
+                done += self._order(one, pushes, one.rev, now, again=True)
             if one.check_at and one.check_at <= now:
-                if any(p.outcome == rules.PENDING for p in one.pushes.values()):
+                # One that Google does not take for minutes is not waited for: IT hears of it.
+                if any(p.outcome == rules.PENDING and now - p.at < CHECK_AFTER_S for p in one.pushes.values()):
                     one.check_at = now + LEASE_S
                 else:
                     one.check_at = now + JOB_LEASE_S
@@ -428,7 +436,7 @@ def notice(one: Incident, rang: dict[str, int] | None) -> str:
         parts.append(f"gesendet, keine Bestätigung von {sent} Personen{why}")
     if not parts:
         return ""
-    return f"{'Mitteilung' if one.kind == rules.MESSAGE else 'Alarm'} {one.alarm_id}: {' · '.join(parts)}"
+    return f"{'Mitteilung' if one.kind == rules.MESSAGE else 'Alarm'} {one.number}: {' · '.join(parts)}"
 
 
 __all__ = ["Book", "Check", "Copy", "Done", "Event", "Order", "PushKey", "Reply", "due_at", "from_state", "notice"]

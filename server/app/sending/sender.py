@@ -38,6 +38,8 @@ FRESH_S = 1
 STEP_LIMIT_S = 2
 # Results of pushes within this time go to the database together.
 SAVE_GATHER_S = 0.2
+# A push that Google did not take in SEND_LIMIT_S is tried again after this, until the alarm is TTL_S old.
+RETRY_S = 3
 # How often an update looks whether another process still sends the alarm.
 OTHER_PROCESS_S = 0.5
 SHUTDOWN_S = 5
@@ -72,7 +74,7 @@ class Sender:
         self._notices: dict[str, str] = {}  # alarm -> notice not sent yet
         # Few connections at a time, so that a hundred handshakes hold up nothing else.
         self._client = client or httpx.AsyncClient(
-            timeout=httpx.Timeout(8, connect=3, pool=SEND_LIMIT_S), limits=httpx.Limits(max_connections=20)
+            timeout=httpx.Timeout(8, connect=3, pool=SEND_LIMIT_S), limits=httpx.Limits(max_connections=100)
         )
         self._fcm = Fcm(service_account, self._client) if mode == "live" else None
         self._tasks: set[asyncio.Task[None]] = set()
@@ -246,7 +248,8 @@ class Sender:
         """Take up what no process does: pushes of one that ended, checks that are due, and what the database
         did not get."""
         now = time.time()
-        due = [t for t in map(due_at, self.book.open.values()) if t is not None]
+        ours = [one for one in self.book.open.values() if one.mode == self.mode]
+        due = [t for t in map(due_at, ours) if t is not None]
         waiting = self._unwritten or self._results or self._copies
         if min(due, default=now + 1) > now and not waiting and not await self.store.is_due(self.book.mode):
             return
@@ -258,7 +261,7 @@ class Sender:
     # -- the door -----------------------------------------------------------------------
 
     async def intake(
-        self, source: str, alarm_id: str, kind: str, codes: list[str], content: dict[str, Any], dispatched_at: float
+        self, source: str, number: str, kind: str, codes: list[str], content: dict[str, Any], dispatched_at: float
     ) -> Reply:
         """What a source says about an alarm. Returns when it is stored, before the pushes end. When the
         database does not answer the reply is `refused="store"`, and the phones ring from memory all the same:
@@ -266,7 +269,7 @@ class Sender:
         event = _event(
             "intake",
             source=source,
-            alarm_id=alarm_id,
+            number=number,
             kind=kind,
             codes=codes,
             content=content,
@@ -275,9 +278,9 @@ class Sender:
         done, stored = await self._step(event)
         return next(r for r in done if isinstance(r, Reply)) if stored else Reply(refused="store")
 
-    async def decided(self, alarm_id: str) -> rules.Incident | None:
-        """An alarm as it was decided in this mode, of any age. Raises when the database does not answer."""
-        return await self.store.alarm(alarm_id, self.mode)
+    async def decided(self, number: str) -> rules.Incident | None:
+        """The last alarm with this number as it was decided. Raises when the database does not answer."""
+        return await self.store.latest(number)
 
     async def dispatch(
         self,
@@ -295,7 +298,8 @@ class Sender:
         (`repeated`), also after a restart or in another mode, and rings nobody; for other people it is
         refused. A new one is refused when the mode is not `expected_mode` (None for any), when a target is not
         there, or when `device_ids` are not the phones of `person_id`. All this is decided in the step that
-        takes the order. Without the database it is refused too, and never sent later: the caller tries again.
+        takes the order. When the database does not answer it is `unknown` whether it was sent: the same
+        `external_ref` again tells it, or sends it.
         `named`: what the caller called some of `person_ids`; a repeat is compared by that.
         Returns before the pushes end: `phones` ring now, and of the people it names `without_phone` have none
         and `not_on_list` are not rung by the station."""
@@ -314,9 +318,8 @@ class Sender:
         arrived = time.monotonic()
         done = await self._write([order])
         if done is None:
-            # It can have taken the order without an answer in time.
-            self._unwritten.append(_event("withdraw", alarm_id=order["alarm_id"], order=order["id"]))
-            return Reply(refused="store")
+            self._unwritten.append(_event("resume", alarm_id=order["alarm_id"], order=order["id"]))
+            return Reply(refused="unknown")
         self._do(done, arrived)
         return next(each for each in done[-1] if isinstance(each, Reply))
 
@@ -345,6 +348,12 @@ class Sender:
         sent = sum(1 for p in pushes if self._now(p).outcome == rules.SENT)
         kinds = "/".join(sorted({p.kind for p in pushes}))
         logger.info("%s %s rev %d: %d of %d phones", kinds, order.alarm_id, order.rev, sent, len(pushes))
+        if any(self._now(p).outcome == rules.PENDING for p in pushes):
+            self.spawn("retry", self._retry())
+
+    async def _retry(self) -> None:
+        await asyncio.sleep(RETRY_S)
+        await self.take()
 
     async def _push_to(self, order: Order, push: rules.Push, deadline: float) -> None:
         """One push to its end. A shutdown leaves it pending, for the next process."""
@@ -370,8 +379,13 @@ class Sender:
         now = self._now(push)
         if now.outcome != rules.PENDING:
             return
-        now.outcome, now.http_status = outcome, status
-        now.duration_ms = int((time.time() - push.at) * 1000)
+        at = time.time()
+        if outcome == rules.TIMEOUT and at + RETRY_S < push.at + rules.TTL_S:
+            now.until = at + RETRY_S  # still pending: this process tries again, or any other one
+        else:
+            now.outcome = outcome
+        now.http_status = status
+        now.duration_ms = int((at - push.at) * 1000)
         self._results[push.key] = now
         if self._saver is None or self._saver.done():
             self._saver = self.spawn("results", self._save_results(), alarm=True)
@@ -380,8 +394,9 @@ class Sender:
         """The first result at once, then the ones of each moment together. What fails stays for the next
         step."""
         while self._results:
-            if await self._write([]) is None:
+            if (done := await self._write([])) is None:
                 return
+            self._do(done, time.monotonic())
             await asyncio.sleep(SAVE_GATHER_S)
 
     async def _after_the_alarm(self, push: rules.Push, deadline: float) -> None:
@@ -406,7 +421,7 @@ class Sender:
                 await asyncio.sleep(0)  # wait() does not yield for a task that has ended
             else:
                 await asyncio.sleep(OTHER_PROCESS_S)
-                await self._write([])  # reads what the other process wrote
+                self._do(await self._write([]) or [], time.monotonic())  # reads what the other process wrote
 
     async def _push_one(self, order: Order, push: rules.Push, deadline: float) -> tuple[str, int | None]:
         assert self._fcm  # noqa: S101 — in shadow mode no push is pending

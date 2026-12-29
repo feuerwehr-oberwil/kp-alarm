@@ -15,8 +15,8 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import execute_dml
-from ..models import Alarm, AlarmPerson, Comparison, Identity, Person, Receipt
-from ..sending.book import INCIDENT_TTL_S, Copy
+from ..models import Alarm, AlarmPerson, Identity, Person, Receipt
+from ..sending.book import Copy
 from ..sending.store import phones_sent
 from ..settings import settings
 from ..station.next_group import next_group
@@ -49,42 +49,27 @@ _not_found = HTTPException(status.HTTP_404_NOT_FOUND, "Alarm nicht gefunden")
 
 
 async def keep(db: AsyncSession, copy: Copy) -> None:
-    """Store the alarm at this revision, in the step of sending that made it.
-
-    A live alarm takes nothing from a shadow copy, and an older revision changes nothing. A live copy at the
-    same or a later revision than a shadow one starts over: whoever the test run named did not get this alarm.
-    So does a new alarm whose source uses an old number again.
-    """
-    opened_at = datetime.fromtimestamp(copy.opened_at, UTC)
+    """Store the alarm at this revision, in the step of sending that made it. An older one changes nothing."""
     values = {
+        "number": copy.number,
         "rev": copy.rev,
         "kind": copy.kind,
         "mode": copy.mode,
         **{name: copy.content[name] for name in ("title", "address", "text", "lat", "lng")},
         "group_keys": copy.group_keys,
+        "everybody": copy.everybody,
         "origin": copy.origin,
-        "opened_at": opened_at,
+        "opened_at": datetime.fromtimestamp(copy.opened_at, UTC),
         "dispatched_at": datetime.fromtimestamp(copy.dispatched_at, UTC),
     }
     await db.execute(insert(Alarm).values(id=copy.alarm_id, revs=[copy.rev], **values).on_conflict_do_nothing())
     alarm = await db.get_one(Alarm, copy.alarm_id, with_for_update=True, populate_existing=True)
-    if alarm.mode == "live" and copy.mode == "shadow":
-        return
-    goes_live = alarm.mode == "shadow" and copy.mode == "live" and copy.rev >= alarm.rev
-    another = opened_at - alarm.opened_at > timedelta(seconds=INCIDENT_TTL_S)
-    if goes_live or another:
-        for table in (AlarmPerson, Receipt, Comparison):
-            await execute_dml(
-                db, delete(table).where(table.alarm_id == alarm.id).execution_options(synchronize_session=False)
-            )
-        alarm.revs = []
-    if alarm.mode == copy.mode or copy.rev > alarm.rev or goes_live:
-        alarm.revs = sorted({*alarm.revs, copy.rev})
-    if copy.rev > alarm.rev or goes_live:
+    alarm.revs = sorted({*alarm.revs, copy.rev})
+    if copy.rev > alarm.rev:
         for name, value in values.items():
             setattr(alarm, name, value)
     await db.flush()
-    if copy.rev < alarm.rev or copy.mode != alarm.mode or not copy.person_ids:
+    if copy.rev < alarm.rev or not copy.person_ids:
         return
     await db.execute(
         insert(AlarmPerson)
@@ -146,11 +131,11 @@ async def _call_out(db: AsyncSession, alarms: Iterable[Alarm]) -> dict[str, tupl
                     short=g.short,
                     available=available[g.key],
                     total=len(g.members),
-                    alarmed=g.key in a.group_keys,
+                    alarmed=a.everybody or g.key in a.group_keys,
                 )
                 for g in groups
             ],
-            next_group(settings.next_group, available, a.group_keys, now, settings.time_zone),
+            None if a.everybody else next_group(settings.next_group, available, a.group_keys, now, settings.time_zone),
         )
         for a in running
     }
@@ -265,10 +250,21 @@ async def receive(db: AsyncSession, member: Member, receipts: Sequence[ReceiptIn
     return ReceiptsOut(stored=stored, unknown=sorted(unknown), refused=sorted(refused))
 
 
-async def for_station(db: AsyncSession, alarm_id: str, *, names: bool) -> StationAnswersOut:
-    """For a program of the station."""
+async def _find(db: AsyncSession, name: str) -> Alarm:
+    """By the id of an alarm, or by the number of its source: then the last one with it."""
+    alarm = await db.get(Alarm, name)
+    if alarm is None:
+        alarm = await db.scalar(select(Alarm).where(Alarm.number == name).order_by(Alarm.opened_at.desc()).limit(1))
+    if alarm is None:
+        raise _not_found
+    return alarm
+
+
+async def for_station(db: AsyncSession, name: str, *, names: bool) -> StationAnswersOut:
+    """For a program of the station, which knows the number."""
+    alarm = await _find(db, name)
+    alarm_id = alarm.id
     all_ = await answers(db, alarm_id)
-    alarm = await db.get_one(Alarm, alarm_id)
     groups, following = (await _call_out(db, [alarm])).get(alarm_id, (None, None))
     return StationAnswersOut(
         alarm_id=alarm_id,
@@ -361,6 +357,7 @@ async def of_station(db: AsyncSession, *, days: int = 400, running: bool = False
     return [
         StationAlarm(
             id=a.id,
+            number=a.number,
             kind=a.kind,
             mode=a.mode,
             origin=a.origin,
