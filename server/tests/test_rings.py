@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy import select, update
 
 from app import ringing
-from app.models import Alarm, Device, Receipt
+from app.models import Alarm, AlarmPerson, Device, Receipt
 from app.sending import book, rules
 from app.sending import sender as sending
 from app.sending.tables import SendPush
@@ -317,6 +317,23 @@ async def test_a_test_that_becomes_real_has_its_own_rings(client, google, iphone
         monkeypatch.setattr("time.time", lambda s=seconds: now + rules.TTL_S + s)
         await take(google)
     assert google.rings() == [("anna", 11), ("anna", 12), ("anna", 13), ("beat", 1)]
+
+
+async def test_who_heard_a_test_is_asked_again_once_it_is_real(client, google, iphone, village, db, monkeypatch):
+    await set_groups(db, [group("t1", "1", codes=["RIC-T"], kind="test"), group("g1", "2", codes=["RIC-1"])])
+    alarm_id = (await put(client, "RIC-T")).json()["alarm_id"]
+    await google.settled()
+    await db.execute(update(AlarmPerson).values(answer="coming", answered_at=datetime.now(UTC)))
+    await db.commit()
+    now = time.time()
+    monkeypatch.setattr("time.time", lambda: now + rules.TTL_S)
+    google.messages.clear()
+    await put(client, "RIC-1")
+    await google.settled()
+    assert set(await db.scalars(select(AlarmPerson.answer).where(AlarmPerson.alarm_id == alarm_id))) == {None}
+    monkeypatch.setattr("time.time", lambda: now + rules.TTL_S + 36)
+    await take(google)
+    assert ("anna", 12) in google.rings()
 
 
 async def test_a_phone_that_went_back_to_an_older_app_hears_no_end(client, google, officer, village, db, monkeypatch):
