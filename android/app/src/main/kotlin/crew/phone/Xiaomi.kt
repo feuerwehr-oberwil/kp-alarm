@@ -9,7 +9,7 @@ import android.os.Build
 import android.os.Process
 
 object Xiaomi {
-    /** «Auf Sperrbildschirm anzeigen» in Xiaomi's list of app operations */
+    /** «Anzeige auf dem Sperrbildschirm» in Xiaomi's list of app operations */
     private const val OVER_LOCK = 10020
     val here get() = Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true)
 
