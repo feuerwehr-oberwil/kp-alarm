@@ -75,24 +75,32 @@ object CrewAlarms {
     private val BUZZ = longArrayOf(0, 800, 400, 800, 400, 800, 1200)
 
     /** A push. False = none of an alarm or a message. */
-    @Synchronized fun receive(context: Context, data: Map<String, String>, now: Long = System.currentTimeMillis()): Boolean {
+    fun receive(context: Context, data: Map<String, String>, now: Long = System.currentTimeMillis()): Boolean {
         val open = CrewStore.unlocked(context)
         if (CrewPush.asks(data)) { if (open) CrewSync.register(context); return true }
+        // ⚠️ outside the lock: the Keystore can take its time, and an answer must not wait for it
+        val member = CrewStore.device(context)
         val push = CrewPush.read(data, if (open) CrewStore.key(context) else null) ?: return false
+        take(context, push, member, now)
+        return true
+    }
+    /** [member]: the sign-in whose key read [read]. */
+    @Synchronized private fun take(context: Context, read: CrewPush, member: String, now: Long) {
         // signed out, or this station is left: the sender does not know it yet
-        if (!CrewStore.active(context)) return true
+        if (!CrewStore.active(context)) return
+        val push = if (CrewStore.device(context) == member) read else read.copy(content = null)
         val muted = CrewStore.muted(context)
         if (push.content == null) {
-            if (push.kind == CrewPush.ENDED) return true
+            if (push.kind == CrewPush.ENDED) return
             // awake already: it stands beside the one that rings
             if (!muted) if (CrewStore.ringing(context) == null) ring(context, null, now) else show(context, general(context, now))
-            return true
+            return
         }
         val known = CrewStore.alarm(context, push.id)
         val rings = CrewStore.ringing(context)?.takeIf { it.id == push.id }
         val move = push.move(known, rings?.let { it.r ?: 0 } ?: -1, CrewStore.serverTime(context))
-        if (move == CrewPush.Move.NOTHING) return true
-        if (move == CrewPush.Move.MESSAGE) { if (!muted) message(context, push); return true }
+        if (move == CrewPush.Move.NOTHING) return
+        if (move == CrewPush.Move.MESSAGE) { if (!muted) message(context, push); return }
         // each call wants its own look
         val alarm = push.alarm(context, known, now).let { if (move == CrewPush.Move.RING && push.calls) it.copy(opened = false) else it }
         // «Gehört» for the test must not reach the station as «Ich komme»
@@ -118,7 +126,6 @@ object CrewAlarms {
             }
         }
         CrewPhone.tell("alarm", push.id)
-        return true
     }
 
     /** The member's switch for this phone. Off = no ring and no notice; what arrives stands in the app. */
@@ -224,9 +231,10 @@ object CrewAlarms {
     @Synchronized fun answer(context: Context, id: String, answer: String, member: String = CrewStore.device(context)): String? {
         if (!CrewStore.active(context) || member != CrewStore.device(context)) return null
         val press = CrewStore.press(context, answer)
+        // ⚠️ on the disk before anything else: this start of the app may be over at any moment
+        CrewStore.say(context, "answer:$id", press)
         val alarm = CrewStore.alarm(context, id)?.copy(answer = answer, refused = false)
         alarm?.let { CrewStore.keep(context, it) }
-        CrewStore.say(context, "answer:$id", press)
         val rings = CrewStore.ringing(context)?.takeIf { it.id == id }
         if (rings != null) quiet(context, rings.token) else alarm?.let { show(context, it) }
         CrewScreen.renew()

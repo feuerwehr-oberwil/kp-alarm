@@ -46,7 +46,7 @@ final class NotifyService: UNNotificationServiceExtension {
 
         // held until the notice is with iOS and «it rang» is noted
         guard push.kind != .message else {
-            let words = push.words(text)
+            let words = push.words(text, .message)
             change { $0.title = words.title; $0.body = words.body; $0.userInfo[CrewAlarm.member] = box.member; $0.userInfo[CrewAlarm.page] = text.page }
             return finish()
         }
@@ -56,7 +56,7 @@ final class NotifyService: UNNotificationServiceExtension {
         lock.unlock()
         // behind a faster update the newer words stay
         let known = box.alarm(push.id), alarm = CrewAlarm.after(push, text, known: known)
-        let words = push.words(alarm.text, known, over: alarm.kind == .ended)
+        let words = push.words(alarm.text, alarm.kind)
         change { $0.title = words.title; $0.body = words.body; $0.userInfo[CrewAlarm.member] = box.member }
         if push.turnsReal(known) { box.forgetOpened(push.id, answer: true) }
         let rings = push.rings(known, answered: box.answer(push.id) != nil, opened: box.opened(push.id), muted: muted, now: shared.clock?.now())
@@ -71,7 +71,7 @@ final class NotifyService: UNNotificationServiceExtension {
             box.save(alarm)
         }
         lock.unlock()
-        if alarm.kind != .ended { change { $0.categoryIdentifier = push.isTest(known) ? CrewAlarm.testCategory : CrewAlarm.category } }
+        if alarm.kind != .ended { change { $0.categoryIdentifier = alarm.kind == .test ? CrewAlarm.testCategory : CrewAlarm.category } }
         clear(push, alarm, rings) {
             guard Self.critical, rings else { return self.finish() }
             UNUserNotificationCenter.current().getNotificationSettings { now in

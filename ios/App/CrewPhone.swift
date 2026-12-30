@@ -118,16 +118,17 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         arrived(push.id, push.rev, keep: true)
     }
 
-    /// From the page and from the lock screen; `member` = the sign-in a notice was shown for. What became of it, nil when
-    /// it could not be kept.
-    @MainActor @discardableResult
-    static func answer(_ alarm: String, _ answer: String, at: Date, member: String? = nil) async -> CrewBox.Answer? {
-        let box = member.map { CrewBox(Self.box.folder, member: $0) } ?? Self.box.mine
-        guard box.active, box.answer(alarm, answer, at: at, clock: box.clock) else { return nil }
+    /// The member's word, from the page and from the lock screen; `member` = the sign-in a notice was shown for. Only files, so it
+    /// waits for nothing. False when it could not be kept; else `kept` follows.
+    static func keep(_ alarm: String, _ answer: String, at: Date, member: String) -> Bool {
+        let box = CrewBox(Self.box.folder, member: member)
+        return box.active && box.answer(alarm, answer, at: at, clock: box.clock)
+    }
+    /// The rest of it, up to the station.
+    @MainActor static func kept(_ alarm: String, _ answer: String) async {
         CrewNotices.remove(alarm)
         tell("answer", ["alarmId": alarm, "answer": answer, "sent": false])
         await CrewSender.shared.flush()
-        return box.answer(alarm)
     }
 
     // MARK: This phone at the station
@@ -362,10 +363,12 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
 
     @objc func answer(_ call: CAPPluginCall) {
         guard let alarm = call.getString("alarmId"), let answer = call.getString("answer"), CrewBox.answers.contains(answer) else { return call.reject("No answer", "failed") }
+        let box = Self.box.mine
         // the phone's own moment: only that is by the station's time and after the press before
-        let at = Date()
+        guard Self.keep(alarm, answer, at: Date(), member: box.member) else { return call.reject("Not kept", "failed") }
         Task { @MainActor in
-            guard let now = await Self.answer(alarm, answer, at: at) else { return call.reject("Not kept", "failed") }
+            await Self.kept(alarm, answer)
+            guard let now = box.answer(alarm) else { return call.reject("Not kept", "failed") }
             call.resolve(["answer": now.answer, "sent": now.sent, "refused": now.refused])
         }
     }

@@ -56,6 +56,23 @@
       { "k": "test", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["test", "A"] },
       { "do": "answer" },
       { "k": "alarm", "rev": 20, "r": 12, "title": "B", "rings": true, "holds": ["alarm", "B"] }] },
+    { "name": "a new call overtaken by newer words", "steps": [
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] },
+      { "k": "update", "rev": 21, "r": 11, "title": "C", "rings": false, "holds": ["alarm", "C"] },
+      { "k": "alarm", "rev": 20, "r": 11, "title": "B", "rings": true, "holds": ["alarm", "C"] }] },
+    { "name": "a test, then the real alarm with a lower rev, and the test again", "steps": [
+      { "k": "test", "rev": 20, "r": 1, "title": "B", "rings": true, "holds": ["test", "B"] },
+      { "do": "answer" },
+      { "k": "alarm", "rev": 10, "r": 11, "title": "A", "rings": true, "holds": ["alarm", "B"] },
+      { "k": "test", "rev": 30, "r": 2, "title": "C", "rings": false, "holds": ["alarm", "C"] },
+      { "k": "alarm", "rev": 10, "r": 12, "title": "A", "rings": true, "holds": ["alarm", "C"] }] },
+    { "name": "a test, then the real alarm with the same rev", "steps": [
+      { "k": "test", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["test", "A"] },
+      { "k": "alarm", "rev": 10, "r": 11, "title": "A", "rings": true, "holds": ["alarm", "A"] }] },
+    { "name": "a test, then the real alarm with the same r", "steps": [
+      { "k": "test", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["test", "A"] },
+      { "k": "alarm", "rev": 20, "r": 1, "title": "B", "rings": true, "holds": ["alarm", "B"] },
+      { "k": "alarm", "rev": 20, "r": 1, "title": "B", "rings": false, "holds": ["alarm", "B"] }] },
     { "name": "only the repeat arrives", "steps": [
       { "k": "alarm", "rev": 10, "r": 3, "title": "A", "rings": true, "holds": ["alarm", "A"] },
       { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": false, "holds": ["alarm", "A"] }] },

@@ -156,7 +156,7 @@ final class CrewPushTests: XCTestCase {
     func testLockScreenHasOnlyTypeAndAddress() {
         let text = CrewPush.Text(title: "Brand", address: "Teststrasse 1", text: "Schlüssel beim Nachbarn", group: "Gruppe 1")
         for kind in ["alarm", "test", "update", "ended"] {
-            let shown = push(kind).words(text, over: kind == "ended")
+            let shown = push(kind).words(text, push(kind).kind)
             XCTAssertTrue(shown.title.contains("Brand") || shown.body.contains("Brand"), kind)
             XCTAssertTrue(shown.body.contains("Teststrasse 1"), kind)
             XCTAssertFalse((shown.title + shown.body).contains("Schlüssel"), kind)
@@ -167,12 +167,13 @@ final class CrewPushTests: XCTestCase {
     func testOnlyATestSaysThatNobodyHasToCome() {
         let text = CrewPush.Text(title: "Probe", address: "Teststrasse 1"), known = CrewAlarm.after(push("test"), text, known: nil, now: now)
         let real = CrewAlarm.after(push("alarm"), text, known: nil, now: now)
-        for shown in [push("test").words(text), push("update", rev: 11).words(text, known)] {
-            XCTAssertEqual([shown.title, shown.body], ["Test – niemand muss kommen", "Probe\nTeststrasse 1"])
-        }
-        XCTAssertEqual(push("alarm", rev: 11).words(text, known).title, "Probe")
-        XCTAssertEqual(push("update", rev: 11).words(text, real).title, "Neue Angaben: Probe")
-        XCTAssertFalse(push("update").isTest(nil), "news of something unknown is an alarm")
+        func title(_ push: CrewPush, _ known: CrewAlarm?) -> String { push.words(text, CrewAlarm.after(push, text, known: known, now: now).kind).title }
+        for push in [push("test"), push("update", rev: 11)] { XCTAssertEqual(title(push, known), "Test – niemand muss kommen") }
+        XCTAssertEqual(push("test").words(text, .test).body, "Probe\nTeststrasse 1")
+        XCTAssertEqual(title(push("alarm", rev: 11), known), "Probe")
+        XCTAssertEqual(title(push("alarm", rev: 9, r: "11"), known), "Probe", "its words are older, its ring is not")
+        XCTAssertEqual(title(push("update", rev: 11), real), "Neue Angaben: Probe")
+        XCTAssertEqual(title(push("update"), nil), "Neue Angaben: Probe", "news of something unknown is an alarm")
         XCTAssertTrue(push("test").rings(nil, now: now))
     }
 

@@ -33,9 +33,11 @@ final class CrewNotices: NSObject, UNUserNotificationCenterDelegate {
             tapped(response)
             return done()
         }
-        let member = response.notification.request.content.userInfo[CrewAlarm.member] as? String ?? ""
+        // ⚠️ on the disk before anything that can wait: this start of the app may be over at any moment
+        let answer = response.actionIdentifier, member = response.notification.request.content.userInfo[CrewAlarm.member] as? String ?? ""
+        guard CrewPhone.keep(push.id, answer, at: Date(), member: member) else { return done() }
         Task { @MainActor in
-            await CrewPhone.answer(push.id, response.actionIdentifier, at: Date(), member: member)
+            await CrewPhone.kept(push.id, answer)
             done()
         }
     }

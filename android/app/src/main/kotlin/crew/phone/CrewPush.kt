@@ -33,7 +33,7 @@ data class CrewPush(val id: String, val rev: Long, val kind: String, val at: Lon
         // late: somebody who hears it now would drive to an Einsatz that is over
         rings(known, ringing) && !(server != null && at != null && server - at > LATE_MS) -> Move.RING
         // the same words again, or older ones
-        known != null && !newer(known) -> Move.NOTHING
+        known != null && !newer(known) && !turnsReal(known) -> Move.NOTHING
         else -> Move.SHOW
     }
 
@@ -43,16 +43,23 @@ data class CrewPush(val id: String, val rev: Long, val kind: String, val at: Lon
             kind == ENDED || known?.kind == ENDED && rev <= known.rev -> false
             // it sounded here, or the member answered here: they know
             kind == "update" -> rung < 0 && known?.answer == null
-            r == null -> true
+            r == null || turnsReal(known) -> true
             // a repeat is for somebody who did not look yet
-            !calls && !turnsReal(known) && (known?.answer != null || known?.opened == true) -> false
+            !calls && (known?.answer != null || known?.opened == true) -> false
             else -> r > rung
         }
     }
     /** The first ring of a call: 1, 11, 21 … The numbers behind it are its repeats. */
     val calls get() = r != null && r % 10 == 1L
-    /** The alarm was only a test so far: what the member did with that says nothing about this. */
-    fun turnsReal(known: CrewAlarm?) = known?.test == true && newer(known) && kind !in listOf("test", "update", ENDED)
+    /** The alarm was only a test so far: it rings, and what the member did with the test says nothing about this. */
+    fun turnsReal(known: CrewAlarm?) = known?.test == true && kind !in listOf("test", "update", ENDED) && names(known)
+    /** It says what the alarm is. Test or not goes by the ring, not by the words: the higher `r`; with the same `r` or none an alarm is one,
+     *  whatever its `rev`. */
+    private fun names(known: CrewAlarm) = when {
+        kind == ENDED || kind == "update" || known.ended -> newer(known)
+        r != null && known.call != null && r != known.call -> r > known.call
+        else -> kind != "test" || newer(known)
+    }
     /** Its words count. The end of an alarm may have the number of the words before it. */
     private fun newer(known: CrewAlarm) = rev > known.rev || rev == known.rev && kind == ENDED && known.kind != ENDED
 
@@ -79,11 +86,12 @@ data class CrewPush(val id: String, val rev: Long, val kind: String, val at: Lon
 
     /** The alarm as the phone keeps it. */
     fun alarm(context: Context, known: CrewAlarm?, now: Long): CrewAlarm {
+        val what = if (kind == ENDED) ENDED else if (kind == "test" || kind == "update" && known?.kind == "test") "test" else "alarm"
+        val before = known?.let { if (turnsReal(it)) it.copy(answer = null, refused = false, opened = false) else it } ?: CrewAlarm(id, rev, what, "", receivedAt = now)
+        val named = if (known == null || names(known)) before.copy(kind = what, call = r.takeUnless { kind == ENDED || kind == "update" } ?: before.call) else before
         // overtaken: the newer text stays
-        if (known != null && !newer(known)) return known
-        val before = known?.let { if (turnsReal(it)) it.copy(answer = null, refused = false, opened = false) else it } ?: CrewAlarm(id, rev, kind, "", receivedAt = now)
-        return before.copy(rev = rev, kind = if (kind == ENDED) ENDED else if (kind == "test" || kind == "update" && known?.kind == "test") "test" else "alarm",
-            title = content!!.optString("title").ifBlank { context.getString(R.string.crew_alarm) }, address = content.optString("address"),
+        if (known != null && !newer(known)) return named
+        return named.copy(rev = rev, title = content!!.optString("title").ifBlank { context.getString(R.string.crew_alarm) }, address = content.optString("address"),
             text = content.optString("text"), group = content.optString("group"), lat = content.number("lat"), lng = content.number("lng"))
     }
 }

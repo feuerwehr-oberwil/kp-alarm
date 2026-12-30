@@ -27,12 +27,14 @@ import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** An alarm as this phone got it. [rev]: the newest whose text it took. [rung]: the highest `r` that sounded here, 0 = one without
+/** An alarm as this phone got it. [rev]: the newest whose text it took. [call]: the `r` that said whether it is a test.
+ *  [rung]: the highest `r` that sounded here, 0 = one without
  *  `r`, -1 = none. [opened]: the member looked at it. [refused]: the station will never take [answer]. */
 data class CrewAlarm(
     val id: String, val rev: Long, val kind: String, val title: String, val address: String = "", val text: String = "",
     val group: String = "", val lat: Double? = null, val lng: Double? = null,
     val receivedAt: Long, val answer: String? = null, val rung: Long = -1, val opened: Boolean = false, val refused: Boolean = false,
+    val call: Long? = null,
 ) {
     /** The answer that counts. */
     val given get() = answer.takeUnless { refused && !test }
@@ -43,14 +45,15 @@ data class CrewAlarm(
     val rang get() = rung >= 0
 
     fun json(): JSONObject = JSONObject().put("id", id).put("rev", rev).put("kind", kind).put("title", title).put("address", address)
-        .put("text", text).put("group", group).put("lat", lat).put("lng", lng).put("receivedAt", receivedAt).put("answer", answer).put("rung", rung).put("opened", opened).put("refused", refused)
+        .put("text", text).put("group", group).put("lat", lat).put("lng", lng).put("receivedAt", receivedAt).put("answer", answer).put("rung", rung).put("opened", opened).put("refused", refused).put("call", call)
 
     companion object {
         /** ⚠️ Throws for a record without `opened`: its `rung` counts something else. Without the record the alarm rings again. */
         fun read(json: JSONObject) = CrewAlarm(
             json.getString("id"), json.getLong("rev"), json.getString("kind"), json.getString("title"), json.optString("address"),
             json.optString("text"), json.optString("group"), json.number("lat"), json.number("lng"),
-            json.getLong("receivedAt"), if (json.isNull("answer")) null else json.getString("answer"), json.getLong("rung"), json.getBoolean("opened"), json.optBoolean("refused"))
+            json.getLong("receivedAt"), if (json.isNull("answer")) null else json.getString("answer"), json.getLong("rung"), json.getBoolean("opened"), json.optBoolean("refused"),
+            json.optLong("call", -1).takeIf { it > 0 })
         fun JSONObject.number(key: String) = optDouble(key).takeUnless { it.isNaN() }
     }
 }
@@ -88,7 +91,13 @@ object CrewStore {
     fun device(context: Context): String = if (unlocked(context)) prefs(context).getString("device", null).orEmpty() else ""
 
     /** The phone's id and its key in base64, made at the first call. A key the phone cannot read any more is made anew. */
-    @Synchronized fun identity(context: Context): Pair<String, String> {
+    fun identity(context: Context): Pair<String, String> {
+        // ⚠️ outside the lock: the Keystore can take its time, and an answer must not wait for it
+        val now = device(context)
+        val key = key(context)
+        return if (now.isNotEmpty() && key != null && device(context) == now) now to Base64.encodeToString(key, Base64.NO_WRAP) else made(context)
+    }
+    @Synchronized private fun made(context: Context): Pair<String, String> {
         val device = prefs(context).getString("device", null) ?: UUID.randomUUID().toString()
         key(context)?.let { return device to Base64.encodeToString(it, Base64.NO_WRAP) }
         val key = ByteArray(32).also(SecureRandom()::nextBytes)

@@ -72,8 +72,17 @@ struct CrewPush {
 
     /// The first ring of a call: 1, 11, 21 … The numbers behind it are its repeats.
     var calls: Bool { r.map { $0 % 10 == 1 } ?? false }
-    /// The alarm was only a test so far: what the member did with that says nothing about this.
-    func turnsReal(_ known: CrewAlarm?) -> Bool { kind == .alarm && known.map { $0.kind == .test && rev >= $0.rev } ?? false }
+    /// The alarm was only a test so far: it rings, and what the member did with the test says nothing about this.
+    func turnsReal(_ known: CrewAlarm?) -> Bool { kind == .alarm && known.map { $0.kind == .test && names($0) } ?? false }
+    /// Its words count. The end may have the number of the words before it, and those words do not open the alarm again.
+    func newer(_ known: CrewAlarm) -> Bool { rev > known.rev || (rev == known.rev && (kind == .ended || known.kind != .ended)) }
+    /// It says what the alarm is. Test or not goes by the ring, not by the words: the higher `r`; with the same `r` or none
+    /// an alarm is one, whatever its `rev`.
+    func names(_ known: CrewAlarm) -> Bool {
+        guard kind == .alarm || kind == .test, known.kind != .ended else { return newer(known) }
+        if let r, let call = known.call, r != call { return r > call }
+        return kind == .alarm || newer(known)
+    }
 
     /// `now` = the station's time (CrewClock). Not known, or no time in the push: never old.
     func old(_ now: Date?) -> Bool { ts.flatMap { ts in now.map { $0.timeIntervalSince1970 - ts > Self.fresh } } ?? false }
@@ -87,7 +96,7 @@ struct CrewPush {
         if let known, known.kind == .ended, rev <= known.rev { return false }
         switch kind {
         case .alarm, .test:
-            guard let r else { return true }
+            guard let r, !turnsReal(known) else { return true }
             // a repeat is for somebody who did not look yet
             if !calls, answered || opened { return false }
             return r > known?.rung ?? -1
@@ -97,20 +106,14 @@ struct CrewPush {
         }
     }
 
-    /// A test, or news of one: it rings like an alarm, but nobody has to come. An `alarm` never counts as one, whatever
-    /// the phone knows of it.
-    func isTest(_ known: CrewAlarm?) -> Bool { kind == .test || (kind != .alarm && known?.kind == .test) }
-
     /// The words on the lock screen. ⚠️ Of an alarm only its type and address: `text` is for the opened app.
-    /// `over`: the alarm has ended by the newest word this phone has, whatever this push says.
-    func words(_ text: Text, _ known: CrewAlarm? = nil, over: Bool = false) -> (title: String, body: String) {
-        if over { return ("Beendet: \(text.title)", text.address) }
-        let what = [text.title, text.address].filter { !$0.isEmpty }.joined(separator: "\n")
-        if isTest(known) { return ("Test – niemand muss kommen", what) }
-        return switch kind {
-        case .alarm, .test, .ended, .check: (text.title, text.address)
-        case .update: ("Neue Angaben: \(text.title)", text.address)
+    /// `now`: what the alarm is by everything this phone has, whatever this push says.
+    func words(_ text: Text, _ now: Kind) -> (title: String, body: String) {
+        switch now {
+        case .ended: ("Beendet: \(text.title)", text.address)
+        case .test: ("Test – niemand muss kommen", [text.title, text.address].filter { !$0.isEmpty }.joined(separator: "\n"))
         case .message: (text.title, text.text)
+        case .alarm, .update, .check: (kind == .update ? "Neue Angaben: \(text.title)" : text.title, text.address)
         }
     }
 }
@@ -123,6 +126,8 @@ struct CrewAlarm: Codable, Equatable {
     var kind: CrewPush.Kind
     var text: CrewPush.Text
     var receivedAt: Date
+    /// the `r` that said whether it is a test
+    var call: Int?
     /// the highest `r` whose tone went to iOS, 0 = one without `r`
     var rung: Int?
     /// the `rev` that came with it
@@ -135,17 +140,15 @@ struct CrewAlarm: Codable, Equatable {
     /// One receipt per words and ring; a second one only when it rang after all.
     static func tells(_ push: CrewPush, rang: Bool, known: CrewAlarm?) -> Bool { rang || !(known?.told.contains(name(push)) ?? false) }
 
-    /// With one more push: the highest `rev` has the words.
+    /// With one more push: the highest `rev` has the words, the highest `r` says whether it is a test.
     static func after(_ push: CrewPush, _ text: CrewPush.Text, known: CrewAlarm?, now: Date = Date()) -> CrewAlarm {
         // an update is the same alarm, with better words; a test stays a test
         let kind = push.kind == .update ? (known?.kind == .test ? .test : .alarm) : push.kind
-        guard var alarm = known else { return CrewAlarm(id: push.id, rev: push.rev, kind: kind, text: text, receivedAt: now) }
-        // the end may have the number of the words before it, and those words do not open the alarm again
-        if push.rev > alarm.rev || (push.rev == alarm.rev && (push.kind == .ended || alarm.kind != .ended)) {
-            alarm.rev = push.rev
-            alarm.kind = kind
-            alarm.text = text
-        }
+        let call = push.kind == .alarm || push.kind == .test ? push.r : nil
+        guard let known else { return CrewAlarm(id: push.id, rev: push.rev, kind: kind, text: text, receivedAt: now, call: call) }
+        var alarm = known
+        if push.newer(known) { (alarm.rev, alarm.text) = (push.rev, text) }
+        if push.names(known) { (alarm.kind, alarm.call) = (kind, call ?? known.call) }
         return alarm
     }
 

@@ -21,9 +21,12 @@ import android.view.View
 import android.widget.TextView
 import java.io.File
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import kotlin.concurrent.thread
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -129,7 +132,7 @@ class CrewTest {
         val key = Base64.decode(vector.getString("payload_key"), Base64.DEFAULT)
         val data = vector.getJSONObject("payload").map()
         val alarm = CrewAlarm("test-0001", 2, "alarm", "Brand mittel, Teststrasse 37", "Musterdorf, Teststrasse 37", "Rauch aus Dachstock – Übung", "Alarmgruppe 1", 47.5, 7.5, now)
-        CrewPush.read(data, key)!!.let { assertEquals(alarm to 1L, it.alarm(context, null, now) to it.r) }
+        CrewPush.read(data, key)!!.let { assertEquals(alarm.copy(call = 1) to 1L, it.alarm(context, null, now) to it.r) }
         CrewPush.read(vector.getJSONObject("without_r").getJSONObject("payload").map(), key)!!.let { assertEquals(alarm to null, it.alarm(context, null, now) to it.r) }
         for (other in listOf(data + ("rev" to "3"), data + ("r" to "2"), data - "r")) assertNull(CrewPush.read(other, key)!!.content)
         assertNull(CrewPush.read(data, ByteArray(32))!!.content)
@@ -228,9 +231,27 @@ class CrewTest {
         reply = { CrewReply(0) }
         receive(push("test"))
         CrewAlarms.answer(context, "a", CrewStore.COMING)
-        receive(push(rev = 200, r = 11))
+        receive(push(rev = 99, r = 11))
         assertNull(alarm()!!.answer)
         assertTrue(CrewStore.words(context).none { it.key == "answer:a" })
+        assertNull("it does not say that it is a test", CrewAlarms.ringNote(context, CrewStore.ringing(context)!!).extras.getString(Notification.EXTRA_SUB_TEXT))
+    }
+
+    @Test fun `an answer does not wait for a Keystore that hangs`() {
+        receive(push())
+        val vault = CrewStore.vault
+        val asked = CountDownLatch(1)
+        val free = CountDownLatch(1)
+        CrewStore.vault = object : Vault by vault { override fun unwrap(text: String): ByteArray { asked.countDown(); free.await(); return vault.unwrap(text) } }
+        val others = listOf(thread { receive(push(id = "b")) }, thread { CrewStore.identity(context) })
+        assertTrue(asked.await(5, TimeUnit.SECONDS))
+        val answered = thread { CrewAlarms.answer(context, "a", CrewStore.COMING) }
+        answered.join(5_000)
+        val kept = CrewStore.words(context).any { it.key == "answer:a" }
+        free.countDown()
+        (others + answered).forEach { it.join() }
+        CrewStore.vault = vault
+        assertTrue(kept)
     }
 
     // --- an update of the app: records of the build before `r`
