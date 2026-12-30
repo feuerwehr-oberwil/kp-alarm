@@ -83,17 +83,19 @@ class DoorState(Base):
 
 
 class Notice(Base):
-    """Something that is told once and again after a while, to one recipient (notices.py). No name, no address."""
+    """One telling of something that lasts, to one recipient (notices.py). No name, no address."""
 
     __tablename__ = "notices"
 
+    #: the same for every try
+    ref: Mapped[str] = mapped_column(String(120), primary_key=True)
     #: what it is about, and whom it goes to
-    key: Mapped[str] = mapped_column(String(100), primary_key=True)
-    #: the same for every try of one telling
-    ref: Mapped[str] = mapped_column(String(120), nullable=False)
+    key: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     tried_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     #: None = not yet taken
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: when what it is about was over; None = it lasts
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AdminLink(Base):
@@ -124,6 +126,8 @@ class Snapshot(Base):
     ``doc`` names people by the publisher's ``external_id``. Who that is was decided when the file was
     taken and stands in ``people``, so a later change of the ids on the roster takes nobody out of a
     group. Only an id that nobody had is filled in later (station/files.py · ``complete``).
+
+    ``roster`` is the last roster file as it was matched, with the decisions about it (station/roster.py · ``Case``).
     """
 
     __tablename__ = "snapshots"
@@ -134,6 +138,9 @@ class Snapshot(Base):
     doc: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     #: ``external_id`` → ``persons.id``
     people: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    #: ⚠️ What holds: ``persons.id`` → what this person has by the files so far (station/files.py · ``Given``). It can
+    #: differ from ``doc`` for whom an open entry of the roster can mean. None = as ``doc`` says.
+    given: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
 
 
 class Invite(Base):

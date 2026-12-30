@@ -35,8 +35,9 @@ PhoneState = Literal["ready", "shown_only", "unknown", "silent"]
 #: How long the word of a phone about itself counts, when nobody asks it.
 CHECKED_FOR = timedelta(days=30)
 #: How long a phone that is asked every day may say nothing. ⚠️ And no phone counts as out of touch before the server
-#: watched it for so long (``Device.watched_since``), and waited so long for the answer to its question.
+#: watched it for so long (``Device.watched_since``), and waited ``ASKED_FOR`` for the answer to its question.
 SILENT_AFTER = timedelta(days=3)
+ASKED_FOR = timedelta(days=1)
 #: How long a click on «Einladen» is remembered, so that its late repeat makes no new link.
 KEEP_CLICKS = timedelta(days=400)
 #: How long the server knows that a session was ended.
@@ -84,7 +85,7 @@ async def groups(db: AsyncSession) -> list[Group]:
     row = await files.stored(db, "groups")
     if row is None:
         return []
-    who = await files.on_roster(db, row.people)
+    given = await files.given(db, "groups")
     return [
         Group(
             key=g["key"],
@@ -92,7 +93,7 @@ async def groups(db: AsyncSession) -> list[Group]:
             short=g["short"],
             codes=g["codes"],
             kind=g["kind"],
-            members=frozenset(who[m] for m in g["members"] if m in who),
+            members=frozenset(p for p, theirs in given.items() if g["key"] in theirs),
             unknown=frozenset(g["members"]) - row.people.keys(),
         )
         for g in row.doc["groups"]
@@ -101,11 +102,7 @@ async def groups(db: AsyncSession) -> list[Group]:
 
 async def emails(db: AsyncSession) -> dict[uuid.UUID, str]:
     """Addresses for the invitation. Never part of an answer to a member or to a machine."""
-    row = await files.stored(db, "contacts")
-    if row is None:
-        return {}
-    who = await files.on_roster(db, row.people)
-    return {who[p["external_id"]]: p["email"] for p in row.doc["people"] if p["external_id"] in who}
+    return {p: theirs["email"] for p, theirs in (await files.given(db, "contacts")).items() if theirs}
 
 
 def _needed(device: Device) -> tuple[str, ...]:
@@ -124,7 +121,7 @@ def out_of_touch(device: Device, now: datetime) -> bool:
     """So long without a word that nobody can say whether it still rings. A phone is only expected to speak up by
     itself once it was asked (crew/watch.py), so a server that stood still for days calls nobody silent."""
     asked = device.asked_since
-    waits = asked is not None and device.last_seen_at < asked < now - SILENT_AFTER
+    waits = asked is not None and device.last_seen_at < asked < now - ASKED_FOR
     # without a token the push service knows it no more: there is nothing to ask
     quiet = SILENT_AFTER if waits or not device.push_token else CHECKED_FOR
     return device.last_seen_at < now - quiet and device.watched_since < now - SILENT_AFTER

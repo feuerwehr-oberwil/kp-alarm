@@ -1,10 +1,13 @@
 """What the server does when the station's files need a person: a word for the admin page, and one notice."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy import select, update
 
 from app import jobs, ringing
+from app.db import sessions
 from app.models import DoorState, Notice
 from app.station import files
 from tests.support import admin_browser, configure, group, publish
@@ -39,12 +42,16 @@ async def read(db, monkeypatch, tmp_path):
     return go
 
 
+def last_notice():
+    return select(Notice).order_by(Notice.tried_at.desc()).limit(1).execution_options(populate_existing=True)
+
+
 async def _later(db, **time: float) -> None:
     """So much time passed for the notice, and the job looks again."""
     back = timedelta(**time)
     row = await db.get_one(DoorState, jobs.FILES_NOTICE, populate_existing=True)
     row.detail = {**row.detail, "since": (datetime.fromisoformat(row.detail["since"]) - back).isoformat()}
-    if notice := await db.get(Notice, jobs.FILES_NOTICE, populate_existing=True):
+    if notice := await db.scalar(last_notice()):
         notice.tried_at -= back
         notice.sent_at = notice.sent_at and notice.sent_at - back
     await db.commit()
@@ -102,12 +109,30 @@ async def test_a_notice_that_failed_goes_again_and_two_processes_send_one(db, re
 
     monkeypatch.setattr(ringing.ThisStation, "tell", fails)
     await read(*CREW[:5])
-    ref = (await db.get_one(Notice, jobs.FILES_NOTICE)).ref
+    ref = (await db.scalar(last_notice())).ref
     monkeypatch.setattr(ringing.ThisStation, "tell", works)
     await jobs._files_notice(db)  # the other process, while the first is at it
     assert told == []
     await _later(db, hours=1)
-    assert len(told) == 1 and (await db.get_one(Notice, jobs.FILES_NOTICE, populate_existing=True)).ref == ref
+    assert len(told) == 1 and (await db.scalar(last_notice())).ref == ref
+
+
+async def test_two_processes_that_see_a_new_fault_send_one_notice(db, read, told):
+    await read(*CREW)
+    await read(*CREW[:5])
+    row = await db.get_one(DoorState, jobs.FILES_NOTICE, populate_existing=True)
+    row.detail = {**row.detail, "what": "refused"}  # what both read before
+    await db.execute(update(Notice).values(key=f"{jobs.FILES_NOTICE}:refused"))
+    await db.commit()
+    told.clear()
+
+    async def job() -> None:
+        async with sessions() as other:
+            await jobs._files_notice(other)
+            await other.commit()
+
+    await asyncio.gather(job(), job())
+    assert len(told) == 1
 
 
 async def test_the_log_quotes_nothing_of_the_files(db, monkeypatch, tmp_path, caplog):

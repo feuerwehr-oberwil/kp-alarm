@@ -96,10 +96,13 @@ async def _tell(db: AsyncSession, letters: list[mail.Mail]) -> None:
 async def tell_members(db: AsyncSession) -> None:
     """One mail to who does not know that their phone is silent, and one more every ``MEMBER_AGAIN``."""
     now = datetime.now(UTC)
+    await notices.lock(db)
+    silent = await _silent(db, now, people.SILENT_AFTER)
+    await notices.over(db, "phone_silent", [f"phone_silent:{p.id}" for p in silent])
     if not _time_for_mail(now):
         return
     addresses, letters = await people.emails(db), []
-    for p in await _silent(db, now, people.SILENT_AFTER):
+    for p in silent:
         if p.id in addresses and (ref := await notices.claim(db, f"phone_silent:{p.id}", MEMBER_AGAIN)):
             link = f"{settings.public_url}/crew"
             letters.append(mail.Mail("phone_silent", ref, addresses[p.id], p.display_name, link))
@@ -109,7 +112,11 @@ async def tell_members(db: AsyncSession) -> None:
 async def tell_admins(db: AsyncSession) -> None:
     """Once a week, how many people are still not in reach; who, says the list on the admin page."""
     now = datetime.now(UTC)
-    if not _time_for_mail(now) or not (count := len(await _silent(db, now, ADMINS_AFTER))):
+    await notices.lock(db)
+    count = len(await _silent(db, now, ADMINS_AFTER))
+    if not count:
+        await notices.over(db, "silent_phones", ())
+    if not count or not _time_for_mail(now):
         return
     addresses, letters = await people.emails(db), []
     for p in await db.scalars(select(Person).where(Person.is_active.is_(True), Person.admin.is_(True))):

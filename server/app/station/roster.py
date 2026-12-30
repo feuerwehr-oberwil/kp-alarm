@@ -4,8 +4,11 @@ Who an entry is: whoever has the file's own id, else whoever has another id that
 one from the publisher), else the one person with that name whom the publisher did not know by an id yet.
 
 ⚠️ An entry that is not clear by that is a `Conflict`: it changes nothing about anybody it can mean, here and in the
-other files (files.py · `Unclear`), until an admin decides. So does one with the name of somebody who would leave by
-the same file.
+other files (files.py · `held`), until an admin decides. So does one with the name of somebody who would leave by the
+same file.
+
+A file is matched once, with the roster as it was when it came (`Case`). Each decision about it is kept, and what
+becomes of the roster always follows from that one match and all decisions (`settle`).
 
 Nobody is deleted here. Who left is inactive, and signed out by that (models.py). A partial file takes nobody away.
 """
@@ -14,11 +17,11 @@ import unicodedata
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import and_, delete, or_, select, tuple_
+from sqlalchemy import delete, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import AdminLink, Identity, Invite, Person
@@ -68,11 +71,6 @@ class RosterSnapshot(BaseModel):
 
     def ids(self, entry: Entry) -> list[tuple[str, str]]:
         return [(self.provider, entry.external_id), *((i.provider, i.external_id) for i in entry.identities)]
-
-
-def placeholder(person_id: uuid.UUID | str) -> str:
-    """An id of our own for somebody whom the publisher's ids do not name for sure. No file lists it."""
-    return f"~{person_id}"
 
 
 class MayBe(BaseModel):
@@ -125,27 +123,41 @@ class DecisionOverError(Exception):
     """The roster is another one by now, or nobody asks that any more."""
 
 
+class Case(BaseModel):
+    """One roster file as it was matched when it first came, and what admins decided about it since. People are ids of
+    ours."""
+
+    sha256: str
+    #: who was on the roster, and everybody's ids
+    active: list[str]
+    ids: dict[str, dict[str, str]]
+    #: whose id at the publisher went to somebody else: no file can list them any more
+    lost: list[str]
+    #: each clear entry, None = somebody new
+    who: dict[str, str | None]
+    conflicts: list[Conflict]
+    decisions: list[Decision] = []
+    #: entry → the new person, once written
+    made: dict[str, str] = {}
+
+
 @dataclass
 class Plan:
-    """What a file changes. Nothing is written before ``apply``."""
+    """What the roster is by a file and the decisions about it. Nothing is written before ``apply``."""
 
-    #: entry and the person it is, None = somebody new
-    people: list[tuple[Entry, Person | None]] = field(default_factory=list)
-    leaving: list[Person] = field(default_factory=list)
-    conflicts: list[Conflict] = field(default_factory=list)
-    #: ``(provider, id)`` of each entry in conflict: they name nobody for sure
-    unclear_ids: set[tuple[str, str]] = field(default_factory=set)
-    #: who loses the publisher's id to somebody else, by a decision
-    unlisted: list[Person] = field(default_factory=list)
-    #: whose ids a decision changes
-    rebound: set[uuid.UUID] = field(default_factory=set)
-    active_before: int = 0
+    who: dict[str, str | None]
+    ids: dict[str, dict[str, str]]
+    lost: set[str]
+    conflicts: list[Conflict]
+    leaving: set[str]
+    returning: set[str]
+    active_before: int
+    active_after: int
 
     @property
-    def active_after(self) -> int:
-        there = {p.id for entry, p in self.people if p and entry.active and not p.is_active}
-        new = sum(1 for entry, p in self.people if p is None and entry.active)
-        return self.active_before - len(self.leaving) + len(there) + new
+    def frozen(self) -> set[str]:
+        """⚠️ Whom an open entry can mean, and who is on the roster: nothing about them changes by any file."""
+        return {str(p.person_id) for c in self.conflicts for p in c.people if p.active}
 
 
 def _name(name: str) -> str:
@@ -161,69 +173,45 @@ def _names(entry: Entry) -> set[str]:
     return names
 
 
-async def _known(db: AsyncSession) -> tuple[list[Person], dict[uuid.UUID, dict[str, str]]]:
-    ids: dict[uuid.UUID, dict[str, str]] = defaultdict(dict)
+async def _known(db: AsyncSession) -> tuple[dict[str, Person], dict[str, dict[str, str]]]:
+    ids: dict[str, dict[str, str]] = defaultdict(dict)
     for row in await db.scalars(select(Identity)):
-        ids[row.person_id][row.provider] = row.external_id
-    return list(await db.scalars(select(Person).execution_options(populate_existing=True))), ids
+        ids[str(row.person_id)][row.provider] = row.external_id
+    known = await db.scalars(select(Person).execution_options(populate_existing=True))
+    return {str(p.id): p for p in known}, ids
 
 
-async def plan(db: AsyncSession, file: RosterSnapshot, decision: Decision | None = None) -> Plan:
-    """DecisionOverError when no conflict of this file is the one that was decided."""
-    known, ids = await _known(db)
-    out = _plan(known, ids, file, None)
-    if decision is None:
-        return out
-    if not any(map(decision.fits, out.conflicts)):
-        raise DecisionOverError
-    return _plan(known, ids, file, decision)
-
-
-def _plan(
-    known: list[Person], stored: dict[uuid.UUID, dict[str, str]], file: RosterSnapshot, decision: Decision | None
-) -> Plan:
-    ids = {p.id: dict(stored.get(p.id, {})) for p in known}
-    by_name: dict[str, dict[uuid.UUID, Person]] = defaultdict(dict)
-    for p in known:
-        by_name[_name(p.display_name)][p.id] = p
+async def match(
+    db: AsyncSession, file: RosterSnapshot, sha256: str, open_before: dict[str, list[str]], lost: Iterable[str]
+) -> Case:
+    """Who each entry is. ``open_before``: the entries that the file before left open, and whom each could mean. ⚠️ One
+    of them is not clear only because another one is gone or decided: it takes an id, or an admin's word."""
+    known, stored = await _known(db)
+    ids = {i: dict(stored.get(i, {})) for i in known}
+    gave_away = set(lost) & known.keys()
+    owner = {pair: i for i, theirs in ids.items() for pair in theirs.items()}
+    by_name: dict[str, set[str]] = defaultdict(set)
+    for i, p in known.items():
+        by_name[_name(p.display_name)].add(i)
     listed = {entry.external_id for entry in file.people}
-    out = Plan(active_before=sum(p.is_active for p in known))
-    taken: set[uuid.UUID] = set()
-    held: set[uuid.UUID] = set()
-    entries = file.people
-    decided = next((p for p in known if decision and p.id == decision.person_id), None)
-    chosen: Person | None = None  # who the decided entry is, None = somebody new
-    if decision:
-        entry = next(e for e in file.people if e.external_id == decision.external_id)
-        entries = [e for e in file.people if e is not entry]
-        chosen = None if decision.what == "left" and entry.active else decided
-        for provider, external_id in file.ids(entry):
-            for p in known:
-                if p is chosen or ids[p.id].get(provider) != external_id:
-                    continue
-                out.rebound.add(p.id)
-                del ids[p.id][provider]
-                if provider == file.provider:
-                    ids[p.id][provider] = placeholder(p.id)
-                    out.unlisted.append(p)
-        if chosen:
-            ids[chosen.id].update(file.ids(entry))
-        if decided:
-            taken.add(decided.id)
-            out.rebound.add(decided.id)
-        out.people.append((entry, chosen))
-    owner = {pair: p for p in known for pair in ids[p.id].items()}
+    case = Case(
+        sha256=sha256,
+        active=[i for i, p in known.items() if p.is_active],
+        ids=ids,
+        lost=sorted(gave_away),
+        who={},
+        conflicts=[],
+    )
+    taken: set[str] = set()
 
-    def take(entry: Entry, person: Person) -> None:
-        taken.add(person.id)
-        out.people.append((entry, person))
+    def take(entry: Entry, person_id: str) -> None:
+        taken.add(person_id)
+        case.who[entry.external_id] = person_id
 
-    def conflict(entry: Entry, reason: Literal["ids", "name"], may_be: Iterable[Person]) -> None:
-        those = sorted(may_be, key=lambda p: p.display_name)
-        held.update(p.id for p in those)
+    def conflict(entry: Entry, reason: Literal["ids", "name"], may_be: Iterable[str]) -> None:
+        those = sorted((known[i] for i in set(may_be)), key=lambda p: (p.display_name, str(p.id)))
         if entry.active or any(p.is_active for p in those):
-            out.unclear_ids.update(file.ids(entry))
-            out.conflicts.append(
+            case.conflicts.append(
                 Conflict(
                     external_id=entry.external_id,
                     name=entry.display_name,
@@ -233,99 +221,150 @@ def _plan(
                 )
             )
 
-    def other_ids(entry: Entry, person: Person) -> bool:
-        return any(ids[person.id].get(i.provider, i.external_id) != i.external_id for i in entry.identities)
+    def other_ids(entry: Entry, person_id: str) -> bool:
+        return any(ids[person_id].get(i.provider, i.external_id) != i.external_id for i in entry.identities)
+
+    def unlisted(person_id: str) -> bool:
+        """The publisher knew them, and this file does not list them."""
+        own = ids[person_id].get(file.provider)
+        return own not in listed if own is not None else person_id in gave_away
 
     # All ids first, so that no name takes a person whom another entry has by id.
-    hits = [{owner[pair].id: owner[pair] for pair in file.ids(entry) if pair in owner} for entry in entries]
+    hits = [{owner[pair] for pair in file.ids(entry) if pair in owner} for entry in file.people]
     claimed = Counter(person_id for those in hits for person_id in those)
 
-    def is_by_id(entry: Entry, person: Person) -> bool:
+    def is_by_id(entry: Entry, person_id: str) -> bool:
         """By the file's own id. By another one only if nobody else in the file can be this person: then the
         publisher gave them a new id."""
-        own = ids[person.id].get(file.provider)
-        alone = own not in listed and claimed[person.id] == 1
-        return (own == entry.external_id or alone) and not other_ids(entry, person)
+        own = ids[person_id].get(file.provider)
+        alone = own not in listed and claimed[person_id] == 1
+        return (own == entry.external_id or alone) and not other_ids(entry, person_id)
 
     by_names = []
-    for entry, those in zip(entries, hits, strict=True):
-        person = next(iter(those.values()), None)
-        if person is None:
-            by_names.append((entry, {i: p for name in _names(entry) for i, p in by_name[name].items()}))
-        elif len(those) == 1 and is_by_id(entry, person):
-            take(entry, person)
+    for entry, those in zip(file.people, hits, strict=True):
+        if not those:
+            by_names.append((entry, {i for name in _names(entry) for i in by_name[name]}))
+        elif len(those) == 1 and is_by_id(entry, *those):
+            take(entry, *those)
         else:
-            conflict(entry, "ids", those.values())
+            conflict(entry, "ids", those)
 
-    leaves = {p.id for entry, p in out.people if p and not entry.active}
+    inactive = {entry.external_id for entry in file.people if not entry.active}
+    leaves = {i for external_id, i in case.who.items() if external_id in inactive}
     wanted = Counter(person_id for _entry, same in by_names for person_id in same)
     for entry, same in by_names:
-        free = [p for i, p in same.items() if i not in taken and file.provider not in ids[i]]
+        free = [i for i in same if i not in taken and file.provider not in ids[i] and i not in gave_away]
         # Whom this very file takes away, or leaves out: the entry can be the same person under a new id.
-        going = [
-            p
-            for i, p in same.items()
-            if p.is_active
-            and (i in leaves or (i not in taken and ids[i].get(file.provider, entry.external_id) not in listed))
+        going = [i for i in same if known[i].is_active and (i in leaves or (i not in taken and unlisted(i)))]
+        still = [
+            i for i in open_before.get(entry.external_id, ()) if i in known and known[i].is_active and i not in taken
         ]
-        sure = not going and len(free) == 1 and wanted[free[0].id] == 1 and not other_ids(entry, free[0])
-        if sure and (entry.active or not free[0].is_active):
+        sure = not going and not still and len(free) == 1 and wanted[free[0]] == 1 and not other_ids(entry, free[0])
+        if sure and (entry.active or not known[free[0]].is_active):
             take(entry, free[0])
-        elif free or going:
-            conflict(entry, "name", [*free, *going])
+        elif free or going or still:
+            conflict(entry, "name", [*free, *going, *still])
         elif entry.active:
-            out.people.append((entry, None))
-
-    # ⚠️ Whom an unclear entry can mean stays, whatever else the file says. Only an admin's word is more.
-    if decided:
-        held.discard(decided.id)
-    out.people = [(entry, p) for entry, p in out.people if p is None or entry.active or p.id not in held]
-    out.leaving = [p for entry, p in out.people if p and p.is_active and not entry.active]
-    if decided and decided.is_active and chosen is None and decided not in out.leaving:
-        out.leaving.append(decided)
-    if file.complete:
-        for p in known:
-            own = ids[p.id].get(file.provider)
-            if p.is_active and own is not None and own not in listed and p.id not in taken | held:
-                out.leaving.append(p)
-    return out
+            case.who[entry.external_id] = None
+    return case
 
 
-async def _give_ids(db: AsyncSession, person: Person, pairs: list[tuple[str, str]]) -> None:
-    """These ids are this person's from now on, and nobody else's."""
-    theirs = and_(Identity.person_id == person.id, Identity.provider.in_([provider for provider, _ in pairs]))
-    those = tuple_(Identity.provider, Identity.external_id).in_(pairs)
-    await db.execute(delete(Identity).where(or_(theirs, those)).execution_options(synchronize_session="fetch"))
-    db.add_all(Identity(person_id=person.id, provider=provider, external_id=ext) for provider, ext in pairs)
-    await db.flush()
+def settle(case: Case, file: RosterSnapshot) -> Plan:
+    entries = {entry.external_id: entry for entry in file.people}
+    who, still_open = dict(case.who), {c.external_id: c for c in case.conflicts}
+    left, decided = set(), set()
+    for word in case.decisions:
+        person_id = str(word.person_id) if word.person_id else None
+        del still_open[word.external_id]
+        if person_id:
+            decided.add(person_id)
+        if person_id and word.what == "left":
+            left.add(person_id)
+            if entries[word.external_id].active:
+                person_id = None  # then the entry is somebody else
+        who[word.external_id] = person_id
+
+    ids, lost = {i: dict(theirs) for i, theirs in case.ids.items()}, set(case.lost)
+    owner = {pair: i for i, theirs in ids.items() for pair in theirs.items()}
+    entry_of: dict[str, Entry] = {}
+    for external_id, person_id in who.items():
+        if person_id in entry_of:
+            continue  # listed twice: the first id stays
+        for provider, theirs in file.ids(entries[external_id]):
+            other = owner.get((provider, theirs))
+            if other and other != person_id and ids[other].get(provider) == theirs:
+                del ids[other][provider]
+                if provider == file.provider:
+                    lost.add(other)
+        if person_id:
+            ids[person_id].update(file.ids(entries[external_id]))
+            lost.discard(person_id)
+            entry_of[person_id] = entries[external_id]
+
+    # ⚠️ Whom an open entry can mean stays, whatever else the file says. Only an admin's word is more.
+    stays = {str(p.person_id) for c in still_open.values() for p in c.people} - decided
+
+    def leaves(person_id: str) -> bool:
+        if person_id in left or person_id in stays:
+            return person_id in left
+        if person_id in entry_of:
+            return not entry_of[person_id].active
+        return file.complete and (file.provider in case.ids[person_id] or person_id in lost)
+
+    before = set(case.active)
+    leaving = {i for i in before if leaves(i)}
+    returning = {i for i, entry in entry_of.items() if entry.active and i not in before | left}
+    there = (before - leaving) | returning
+    conflicts = [
+        c.model_copy(update={"people": [p.model_copy(update={"active": str(p.person_id) in there}) for p in c.people]})
+        for c in still_open.values()
+    ]
+    new = sum(1 for external_id, i in who.items() if i is None and entries[external_id].active)
+    return Plan(who, ids, lost, conflicts, leaving, returning, len(before), len(there) + new)
 
 
-def _new(entry: Entry) -> Person:
-    return Person(display_name=entry.display_name, rank=entry.rank, is_active=entry.active, rings=not settings.trial)
-
-
-async def apply(db: AsyncSession, file: RosterSnapshot, todo: Plan) -> None:
-    """Write the plan. The caller holds the lock of the station's files and commits."""
-    _, ids = await _known(db)
-    for loser in todo.unlisted:
-        await _give_ids(db, loser, [(file.provider, placeholder(loser.id))])
-    # in one order, like every other lock of people (crew/people.py · ``lock``)
-    for entry, person in sorted(todo.people, key=lambda pair: str(pair[1].id) if pair[1] else ""):
+async def apply(db: AsyncSession, file: RosterSnapshot, case: Case, todo: Plan) -> None:
+    """Write the plan, and into ``case`` who is new. The caller holds the lock of the station's files and commits."""
+    known, stored = await _known(db)
+    entries = {entry.external_id: entry for entry in file.people}
+    want = {i: theirs for i, theirs in todo.ids.items() if i in known}
+    for external_id, person_id in todo.who.items():
+        entry = entries[external_id]
+        person = known.get(person_id or case.made.get(external_id, ""))
         if person is None:
-            db.add(person := _new(entry))
+            # after the trial they ring by themselves
+            person = Person(display_name=entry.display_name, is_active=entry.active, rings=not settings.trial)
+            db.add(person)
             await db.flush()
-        else:
-            person.display_name, person.rank = entry.display_name, entry.rank or person.rank
-            if entry.active and not person.is_active and person.rings_by is None and not settings.trial:
-                person.rings = True  # back after the trial, and no admin ever switched them off
-            person.is_active = entry.active
-        if new := [pair for pair in file.ids(entry) if pair not in ids[person.id].items()]:
-            await _give_ids(db, person, new)
-    for person in todo.leaving:
-        person.is_active = False
+            case.made[external_id] = str(person.id)
+        if str(person.id) != person_id:
+            want[str(person.id)] = dict(file.ids(entry))
+        person.display_name, person.rank = entry.display_name, entry.rank or person.rank
+    for person_id in todo.returning & known.keys():
+        person = known[person_id]
+        if not person.is_active and person.rings_by is None and not settings.trial:
+            person.rings = True  # back after the trial, and no admin ever switched them off
+        person.is_active = True
+    for person_id in todo.leaving & known.keys():
+        known[person_id].is_active = False
     await db.flush()
-    if todo.rebound:
-        # A link that is on its way can lie in the mailbox of somebody else.
-        await db.scalars(select(Person.id).where(Person.id.in_(todo.rebound)).order_by(Person.id).with_for_update())
-        await db.execute(delete(Invite).where(Invite.person_id.in_(todo.rebound), Invite.used_at.is_(None)))
-        await db.execute(delete(AdminLink).where(AdminLink.person_id.in_(todo.rebound)))
+
+    changed = {i for i, theirs in want.items() if stored.get(i, {}) != theirs}
+    pairs = [pair for i in changed for pair in want[i].items()]
+    those = tuple_(Identity.provider, Identity.external_id).in_(pairs)
+    mine = Identity.person_id.in_(map(uuid.UUID, changed))
+    await db.execute(delete(Identity).where(or_(mine, those)).execution_options(synchronize_session="fetch"))
+    db.add_all(
+        Identity(person_id=uuid.UUID(i), provider=provider, external_id=external_id)
+        for i in changed
+        for provider, external_id in want[i].items()
+    )
+    await db.flush()
+    # A link that is on its way can lie in the mailbox of somebody else.
+    rebound = {i for i in changed if stored.get(i, {}).items() - want[i].items()}
+    rebound |= {str(word.person_id) for word in case.decisions if word.person_id}
+    if rebound:
+        who = [uuid.UUID(i) for i in rebound]
+        await db.scalars(select(Person.id).where(Person.id.in_(who)).order_by(Person.id).with_for_update())
+        await db.execute(delete(Invite).where(Invite.person_id.in_(who), Invite.used_at.is_(None)))
+        await db.execute(delete(AdminLink).where(AdminLink.person_id.in_(who)))

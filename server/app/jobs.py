@@ -5,14 +5,13 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from . import doors, notices, ringing
 from .admin import auth as admin_auth
 from .crew import alarms, availability, messages, people, watch
 from .db import sessions
-from .models import DoorState, Notice
+from .models import DoorState
 from .sending import store
 from .settings import settings
 from .station import files, index
@@ -58,24 +57,21 @@ SAY: dict[files.Weak, str] = {
 
 async def _files_notice(db: AsyncSession) -> None:
     """Tell IT once when the station's files need a person, and again after ``NOTICE_AGAIN``. No name, no number."""
+    await notices.lock(db)  # a change of the fault and the claim are one step
     door = await db.get(DoorState, doors.PEOPLE, populate_existing=True)
     last = await db.get(DoorState, FILES_NOTICE, populate_existing=True)
     what = files.weak(door.detail) if door and index.configured() else None
-    if last and what != last.detail["what"]:
-        # the next one is a new one
-        await db.delete(last)
-        await db.flush()
-        await db.execute(delete(Notice).where(Notice.key == FILES_NOTICE))
-        last = None
-    if what is None:
-        return
+    key = f"{FILES_NOTICE}:{what}"
+    await notices.over(db, FILES_NOTICE, [key])
     now = datetime.now(UTC)
-    if last is None:
+    if last is None or last.detail["what"] != what:
         await doors.came(db, FILES_NOTICE, detail={"what": what, "since": now.isoformat()})
-    since = datetime.fromisoformat(last.detail["since"]) if last else now
-    if what == "unreadable" and now - since < UNREADABLE_FOR:
+        since = now
+    else:
+        since = datetime.fromisoformat(last.detail["since"])
+    if what is None or (what == "unreadable" and now - since < UNREADABLE_FOR):
         return
-    ref = await notices.claim(db, FILES_NOTICE, NOTICE_AGAIN)
+    ref = await notices.claim(db, key, NOTICE_AGAIN)
     await db.commit()  # the claim is stored before, and no transaction waits for the channel
     if ref is None:
         return

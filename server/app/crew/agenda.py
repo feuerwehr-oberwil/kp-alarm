@@ -21,12 +21,8 @@ async def _mine(db: AsyncSession, person_id: uuid.UUID) -> list[tuple[dict[str, 
     file = await files.stored(db, "agenda")
     if file is None:
         return []
-    me = {e for e, p in file.people.items() if p == str(person_id)}
-    mine = [
-        (event, "\n".join(n["text"] for n in event["notes"] if n["external_id"] in me))
-        for event in file.doc["events"]
-        if me.intersection(event["people"])
-    ]
+    notes = files.given_by(file).get(str(person_id), {})
+    mine = [(event, notes[event["uid"]]) for event in file.doc["events"] if event["uid"] in notes]
     return sorted(mine, key=lambda e: datetime.fromisoformat(e[0]["start"]))
 
 

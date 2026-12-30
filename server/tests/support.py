@@ -135,7 +135,9 @@ def group(key: str, *members: str, kind: str = "alarm", codes: list[str] | None 
 async def set_groups(db, groups: Iterable[dict[str, Any]]) -> None:
     """The groups as if a file had brought them. Members are ids of ``PROVIDER``."""
     doc = {"groups": [{"short": None, **g} for g in groups]}
-    await db.merge(Snapshot(kind="groups", provider=PROVIDER, generated_at=datetime.now(UTC), doc=doc, people={}))
+    await db.merge(
+        Snapshot(kind="groups", provider=PROVIDER, generated_at=datetime.now(UTC), doc=doc, people={}, given=None)
+    )
     await db.flush()
     await files.complete(db)
     await db.commit()

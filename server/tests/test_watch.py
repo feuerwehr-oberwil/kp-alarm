@@ -107,8 +107,9 @@ async def test_only_an_asked_phone_counts_as_out_of_touch_after_days(db, asked):
     await db.commit()
     await db.refresh(phone)
     assert people.phone_state(phone) == "ready"
-    assert not people.out_of_touch(phone, now + timedelta(days=2.9))
-    assert people.out_of_touch(phone, now + timedelta(days=3, minutes=1))
+    # it gets a day for the answer
+    assert not people.out_of_touch(phone, now + timedelta(hours=23))
+    assert people.out_of_touch(phone, now + timedelta(days=1, minutes=1))
     # its answer
     member = await sign_in(db, await _who(db, "Anna"))
     body = device(push_token="token-anna", proto=2)
@@ -184,14 +185,15 @@ async def test_a_member_hears_once_that_their_phone_is_silent(db, mails):
     (one,) = mails
     assert (one.purpose, one.to, one.name) == ("phone_silent", "p2@example.org", "Muster Beat")
     assert one.body().keys() == {"purpose", "external_ref", "to", "name", "link"}
-    told = await db.get_one(Notice, f"phone_silent:{beat.id}", populate_existing=True)
+    told = await db.scalar(select(Notice).where(Notice.key == f"phone_silent:{beat.id}"))
+    first = mails[0].external_ref
     for days, more in ((13, 0), (15, 1)):
         mails.clear()
         told.sent_at = ago(days=days)
         await db.commit()
         await watch.tell_members(db)
         await db.commit()
-        assert len(mails) == more
+        assert [m.external_ref == first for m in mails] == [False] * more
 
 
 async def test_nobody_gets_a_mail_before_three_days_of_watching(db, mails):
@@ -219,10 +221,20 @@ async def test_a_mail_that_failed_goes_again_with_its_reference_and_only_it(db, 
     await watch.tell_admins(db)
     assert tried == []  # another process may be at it
     for row in await db.scalars(select(Notice).execution_options(populate_existing=True)):
-        row.tried_at = ago(hours=1)
+        row.tried_at = ago(days=9)  # the server stood still
     await db.commit()
     await watch.tell_admins(db)
-    assert tried == [lost]
+    assert [m.external_ref for m in tried] == [lost.external_ref]
+
+
+async def test_a_phone_that_spoke_and_goes_silent_again_is_a_new_time(db, mails):
+    phone = await _quiet(db, "Beat", 3.1)
+    for since in (ago(days=3.1), ago(minutes=1), ago(days=3.2)):
+        phone.last_seen_at, phone.asked_since = since, since + timedelta(hours=1)
+        await db.commit()
+        await watch.tell_members(db)
+        await db.commit()
+    assert len(mails) == 2 and mails[0].external_ref != mails[1].external_ref
 
 
 @pytest.mark.parametrize("why", ["off", "muted", "another_phone", "trial", "night"])

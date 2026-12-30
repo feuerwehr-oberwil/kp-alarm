@@ -42,20 +42,16 @@ async def _from_files(db: AsyncSession, person_id: uuid.UUID) -> dict[str, Any]:
     for kind in files.KINDS:
         if (row := await files.stored(db, kind)) is None:
             continue
-        ids = {e for e, p in row.people.items() if p == str(person_id)}
+        theirs = files.given_by(row).get(str(person_id), {})
         if kind == "groups":
-            out[kind] = [g["name"] for g in row.doc["groups"] if ids & set(g["members"])]
+            out[kind] = [g["name"] for g in row.doc["groups"] if g["key"] in theirs]
         elif kind == "contacts":
-            out[kind] = [p["email"] for p in row.doc["people"] if p["external_id"] in ids]
+            out[kind] = list(theirs.values())
         else:
             out[kind] = [
-                {
-                    "title": e["title"],
-                    "start": e["start"],
-                    "notes": [n["text"] for n in e["notes"] if n["external_id"] in ids],
-                }
+                {"title": e["title"], "start": e["start"], "note": theirs[e["uid"]]}
                 for e in row.doc["events"]
-                if ids & set(e["people"])
+                if e["uid"] in theirs
             ]
     return out
 

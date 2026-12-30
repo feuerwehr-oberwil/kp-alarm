@@ -7,8 +7,9 @@ from sqlalchemy import select
 
 from app.crew import people
 from app.crew.auth import mint_invite
-from app.models import Identity, Invite, Person, PhoneSession, Snapshot
-from app.station.roster import Decision, RosterSnapshot, plan
+from app.models import DoorState, Identity, Invite, Person, PhoneSession
+from app.station import files
+from app.station.roster import Decision
 from tests.support import PROVIDER, admin_browser, configure, group, person, publish, read_files, sign_in
 
 
@@ -213,95 +214,188 @@ async def test_who_loses_their_id_to_somebody_new_leaves(roster, db):
     assert old.is_active is False
 
 
-async def test_who_leaves_by_a_decision_counts_for_the_guards(roster, db, monkeypatch):
+async def test_a_decision_that_takes_too_many_waits_for_its_release(roster, db, monkeypatch):
     await roster(*CREW)
     page = await admin_browser(db)
     await roster(*CREW[:9], entry("99", "Muster 10"))
     configure(monkeypatch, station_max_lost_percent=0)
-    r = (await _decide(page, "new", "99")).json()["files"]["roster"]
-    assert r["state"] == "held" and r["conflicts"] and (await _named(db, "Muster 10")).is_active
-    r = (await _decide(page, "new", "99", release=True)).json()["files"]["roster"]
-    assert (r["state"], r["conflicts"]) == ("applied", [])
+    held = (await _decide(page, "new", "99")).json()["files"]["roster"]
+    assert held["state"] == "held" and held["conflicts"] and (await _named(db, "Muster 10")).is_active
+    # still there after the next read
+    again = (await page.post("/api/admin/sync", json={})).json()["files"]["roster"]
+    assert again == {**held, "reason": None}
+    assert [d["external_id"] for d in again["pending"]] == ["99"]
+    word = {"release": {"kind": "roster", "sha256": again["sha256"]}}
+    r = (await page.post("/api/admin/sync", json=word)).json()["files"]["roster"]
+    assert (r["state"], r["conflicts"], r["pending"]) == ("applied", [], [])
+    # and with another file nothing waits any more
+    await roster(*CREW[:8], entry("99", "Muster 10"), entry("98", "Muster 9"))
+    assert (await _decide(page, "new", "98")).json()["files"]["roster"]["pending"]
+    state, _ = await roster(*CREW[:8], entry("99", "Muster 10"), entry("98", "Muster 9"))
+    assert (state["state"], state.get("pending"), state["unclear"]) == ("applied", None, 1)
 
 
-async def test_a_decision_about_the_last_one_leaves_nobody_and_the_plan_says_so(roster, db):
+async def test_a_decision_about_the_last_one_never_leaves_nobody(roster, db):
     await roster(two("1", "Muster 1", "o-1"))
     who = await _named(db, "Muster 1")
-    await roster(two("1", "Muster 1", "o-2", active=False))
-    todo = {"provider": PROVIDER, "sha256": "0" * 64, "external_id": "1", "what": "left", "person_id": who.id}
-    file = RosterSnapshot.model_validate(
-        {
-            "schema": "roster-snapshot/1",
-            "generated_at": "2026-01-01T00:00:00Z",
-            "provider": PROVIDER,
-            "complete": True,
-            "count": 1,
-            "people": [two("1", "Muster 1", "o-2", active=False)],
-        }
-    )
-    planned = await plan(db, file, Decision.model_validate(todo))
-    assert (planned.active_before, planned.active_after, [p.id for p in planned.leaving]) == (1, 0, [who.id])
+    state, _ = await roster(two("1", "Muster 1", "o-2", active=False))
+    word = Decision(provider=PROVIDER, sha256=state["used"], external_id="1", what="left", person_id=who.id)
+    out = await files.run(db, decision=word)
+    await db.refresh(who)
+    assert (out["roster"]["state"], out["roster"]["code"]) == ("refused", "nobody_left") and who.is_active
 
 
-async def _of_group(db, key: str) -> set[str]:
-    ids = next(set(g.members) for g in await people.groups(db) if g.key == key)
-    return set(await db.scalars(select(Person.display_name).where(Person.id.in_(ids))))
+async def test_one_decision_never_settles_another_entry(roster, db):
+    """Two new entries that can both mean Anna, whom the publisher did not know by an id yet."""
+    anna = await person(db, "Muster Anna", "x")
+    await db.execute(Identity.__table__.delete())
+    await db.commit()
+    page, file = await admin_browser(db), [*CREW, entry("20", "Muster Anna"), entry("21", "Muster Anna")]
+    await roster(*file)
+    r = (await _decide(page, "new", "20")).json()["files"]["roster"]
+    assert [c["external_id"] for c in r["conflicts"]] == ["21"]
+    # nor does the next file
+    state, _ = await roster(*file, entry("50", "Muster Neu"))
+    assert [c["external_id"] for c in state["conflicts"]] == ["21"]
+    r = (await _decide(page, "same", "21", anna.id)).json()["files"]["roster"]
+    owner = await db.scalar(select(Identity.person_id).where(Identity.external_id == "21"))
+    assert r["conflicts"] == [] and owner == anna.id
+
+
+async def test_a_later_decision_keeps_the_ones_before(roster, db):
+    three = {"identities": [{"provider": "other", "external_id": "o"}, {"provider": "third", "external_id": "t"}]}
+    await roster(*CREW[:9], entry("10", "Muster 10", **three))
+    page, member = await admin_browser(db), await _named(db, "Muster 10")
+    second = entry("98", "Muster 98", identities=[{"provider": "third", "external_id": "t"}])
+    await roster(*CREW, two("97", "Muster 97", "o"), second)
+    for what, external_id, who in (("left", "97", member.id), ("new", "98", None)):
+        assert (await _decide(page, what, external_id, who)).status_code == 200
+        await db.refresh(member)
+        assert member.is_active is False
+    names = await db.scalars(select(Person.display_name).where(Person.is_active.is_(True)))
+    assert {"Muster 97", "Muster 98"} < set(names)
 
 
 MAILS = [{"external_id": str(n), "email": f"p{n}@example.org"} for n in range(1, 11)]
+OPEN = [*CREW[:9], entry("99", "Muster 10")]
+REUSED = [*BOTH[:9], two("10", "Muster Neu", "o-77")]
 
 
-async def test_an_open_entry_takes_nothing_and_gives_nothing_new(roster, db):
-    """The files name them by the new id by then. It gives no group, no right and no address to anybody."""
-    officers = group("officers", "1", kind="function")
-    await roster(*CREW, groups=[group("g1", "1", "10"), officers], contacts=MAILS)
+def named(key: str, *members: str) -> dict:
+    return group(key, *members, kind="function" if key == "officers" else "alarm")
+
+
+def g(*members: str, **more: tuple) -> dict:
+    """The groups file: ``g1`` with these, and further ones by key."""
+    return {"groups": [named("g1", *members), *(named(k, *m) for k, m in more.items())]}
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        # what is published, or decided, and who is in the groups then: «10» is Muster 10, «neu» somebody new
+        pytest.param(
+            [
+                ({"roster": OPEN}, {"g1": "1 10"}),
+                ({"roster": OPEN, **g("1", "99")}, {"g1": "1 10"}),
+                ("same", {"g1": "1 10"}),
+                ({"roster": OPEN, **g("1", "99")}, {"g1": "1 10"}),
+                ({"roster": OPEN, **g("1")}, {"g1": "1"}),
+            ],
+            id="the same person under a new id",
+        ),
+        pytest.param(
+            [
+                ({"roster": OPEN, **g("1")}, {"g1": "1 10"}),
+                ("same", {"g1": "1 10"}),
+                ({"roster": [*OPEN, entry("50", "Muster 50")]}, {"g1": "1 10"}),
+                ({"roster": OPEN, **g("1")}, {"g1": "1"}),
+            ],
+            id="a file that leaves them out counts only when it is newer than the decision",
+        ),
+        pytest.param(
+            [
+                ({"roster": OPEN, **g("1")}, {"g1": "1 10"}),
+                ({"roster": CREW}, {"g1": "1 10"}),
+                ({"roster": CREW, **g("1")}, {"g1": "1"}),
+            ],
+            id="an open entry that vanishes",
+        ),
+        pytest.param(
+            [
+                ({"roster": OPEN, **g("99")}, {"g1": "10"}),
+                ({"roster": OPEN, **g("1", officers=("1", "10", "99"))}, {"g1": "1 10", "officers": "1"}),
+                ("new", {"g1": "1", "officers": "1 neu"}),
+            ],
+            id="no right comes by any id of theirs",
+        ),
+        pytest.param(
+            [
+                ({"roster": OPEN, "groups": [named("g2", "2", "99")]}, {"g1": "1 10"}, "held"),
+                ({"roster": OPEN, "groups": [named("g2", "2", "99")]}, {"g1": "10", "g2": "2"}, "release"),
+                ({"roster": OPEN, "groups": [named("g2", "2", "3", "99")]}, {"g1": "10", "g2": "2 3"}),
+                ("same", {"g1": "10", "g2": "2 3"}),
+                ({"roster": OPEN, "groups": [named("g2", "2", "3", "99")]}, {"g1": "10", "g2": "2 3"}, "held"),
+                ({"roster": OPEN, "groups": [named("g2", "2", "3", "99")]}, {"g2": "2 3 10"}, "release"),
+            ],
+            id="a group that the file leaves out",
+        ),
+        pytest.param(
+            [
+                ({"roster": REUSED}, {"g1": "1 10"}),
+                ({"roster": REUSED, **g("1", "10", officers=("10",))}, {"g1": "1 10", "officers": ""}),
+                ("new", {"g1": "1 neu", "officers": ""}),
+                ({"roster": REUSED, **g("1", "10", officers=("10",))}, {"g1": "1 neu", "officers": "neu"}),
+            ],
+            id="their id is of somebody new",
+        ),
+    ],
+)
+async def test_the_groups_after_each_step(roster, db, steps):
+    await roster(*BOTH, **g("1", "10"))
     page = await admin_browser(db)
-    changed = [*MAILS[:9], {"external_id": "99", "email": "new@example.org"}]
-    files = {
-        "groups": [group("g1", "1", "99"), group("officers", "1", "99", kind="function")],
-        "contacts": changed,
-    }
-    state, _ = await roster(*CREW[:9], entry("99", "Muster 10"), **files)
-    old = (await _named(db, "Muster 10")).id
-    for _again in range(2):  # and through one more file
-        assert await _of_group(db, "g1") == {"Muster 1", "Muster 10"}
-        assert await _of_group(db, "officers") == {"Muster 1"}
+    ten = (await _named(db, "Muster 10")).id
+    for step, want, *how in steps:
+        if isinstance(step, str):
+            entry_id = "10" if steps[0][0]["roster"] is REUSED else "99"
+            r = await _decide(page, step, entry_id, ten if step == "same" else None)
+            assert r.json()["files"]["roster"]["conflicts"] == []
+        else:
+            others = dict(step)
+            await roster(*others.pop("roster"), release=how == ["release"], **others)
+        door = await db.get_one(DoorState, "people", populate_existing=True)
+        assert (door.detail["groups"]["state"] == "held") is (how == ["held"]), (step, door.detail["groups"])
+        numbers = {p.id: p.display_name.removeprefix("Muster ") for p in await db.scalars(select(Person))}
+        numbers = {i: "10" if i == ten else "neu" if n in ("Neu", "10") else n for i, n in numbers.items()}
+        got = {x.key: {numbers[m] for m in x.members} for x in await people.groups(db)}
+        assert got == {k: set(v.split()) for k, v in want.items()}, step
+
+
+async def test_an_open_entry_gives_no_address_and_takes_none(roster, db):
+    await roster(*CREW, contacts=MAILS)
+    page, old = await admin_browser(db), (await _named(db, "Muster 10")).id
+    # by the new id, and by the one that they had
+    for changed in ({"external_id": "99", "email": "new@example.org"}, {**MAILS[9], "email": "new@example.org"}):
+        await roster(*OPEN, contacts=[*MAILS[:9], changed])
         assert (await people.emails(db))[old] == "p10@example.org"
-        files["groups"].append(group("g2", "2"))
-        state, _ = await roster(*CREW[:9], entry("99", "Muster 10"), **files)
-    assert state["unclear"] == 1
+        assert "new@example.org" not in (await people.emails(db)).values()
+    await roster(*OPEN, contacts=[*MAILS[:9], {"external_id": "99", "email": "new@example.org"}])
     await _decide(page, "new", "99")
     new = await db.scalar(select(Identity.person_id).where(Identity.external_id == "99"))
-    assert await _of_group(db, "g1") == {"Muster 1", "Muster 10"}
     assert (await people.emails(db)).get(new) == "new@example.org" and old not in await people.emails(db)
-    assert not any("~" in str(row.doc) for row in await db.scalars(select(Snapshot)))
-
-
-async def test_an_entry_that_fits_two_takes_none_of_them_out_of_an_alarm(roster, db):
-    both = [entry("20", "Muster Doppelt"), entry("21", "Muster Doppelt")]
-    await roster(*CREW, *both, groups=[group("g1", "1", "20", "21")])
-    before = {p.id for p in await db.scalars(select(Person).where(Person.display_name == "Muster Doppelt"))}
-    await roster(*CREW, entry("99", "Muster Doppelt"), groups=[group("g1", "1", "99")])
-    (g1,) = await people.groups(db)
-    assert before < g1.members and len(g1.members) == 3
 
 
 async def test_an_id_for_somebody_new_brings_no_old_address_and_ends_the_links(roster, db):
     """The contacts file did not change since: its address is of who had the id before."""
-    files = {"groups": [group("g1", "1", "10")], "contacts": MAILS}
     at = datetime.now(UTC)
-    await roster(*BOTH, at=at, **files)
+    await roster(*BOTH, at=at, contacts=MAILS)
     page, old = await admin_browser(db), await _named(db, "Muster 10")
     await mint_invite(db, old.id)
     await db.commit()
-    crew = [*BOTH[:9], two("10", "Muster Neu", "o-77")]
-    await roster(*crew, at=at, **files)
+    await roster(*REUSED, at=at, contacts=MAILS)
     assert (await _decide(page, "new", "10")).status_code == 200
     new = await _named(db, "Muster Neu")
     assert new.id not in await people.emails(db) and "p10@example.org" not in (await people.emails(db)).values()
     assert (await db.scalars(select(Invite))).all() == []
-    # an alarm for the group rings the one whom the id means now
-    assert await _of_group(db, "g1") == {"Muster 1", "Muster Neu"}
-    files["contacts"] = [*MAILS[:9], {"external_id": "10", "email": "neu@example.org"}]
-    await roster(*crew, **files)
+    await roster(*REUSED, contacts=[*MAILS[:9], {"external_id": "10", "email": "neu@example.org"}])
     assert (await people.emails(db))[new.id] == "neu@example.org"

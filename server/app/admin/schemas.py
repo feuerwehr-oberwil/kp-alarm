@@ -63,6 +63,8 @@ class FileState(ReadProblem):
     #: entries of the roster that fit nobody for sure: how many, and which
     unclear: int = 0
     conflicts: list[Conflict] = []
+    #: decisions about the roster that would take too many away: it is ``held`` until a ``release`` with ``sha256``
+    pending: list[Decision] = []
 
 
 class PeopleDoor(BaseModel):
@@ -89,8 +91,7 @@ class PeopleDoor(BaseModel):
 
 class SyncIn(BaseModel):
     release: Release | None = None
-    #: About one of the ``conflicts`` of the roster. When too many would leave by it the roster is ``held``: then
-    #: the same ``decision`` again, together with the ``release``.
+    #: about one of the ``conflicts`` of the roster
     decision: Decision | None = None
 
 

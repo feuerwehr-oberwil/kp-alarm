@@ -39,9 +39,11 @@ curl -X PUT https://alarm.example.org/api/intake/alarms/2041 -H "Authorization: 
 The roster says who an entry is by its own id, else by another id it lists, else by the name. An entry that is not
 clear by that changes nothing, and nobody it can mean leaves by that file: they stay on the list and ring. Such an entry
 stands in `conflicts` of `GET /api/admin/overview`, and an admin decides with `POST /api/admin/sync` and `decision`:
-`same` (it is this person), `new` (none of them) or `left` (this person left). Until then its ids give nobody anything:
-no group, no address. Who loses an id by a decision is judged like everybody who is missing from the file, and their
-open links end.
+`same` (it is this person), `new` (none of them) or `left` (this person left). Until then
+everybody whom it can mean keeps their groups and address, whatever a file says: nothing is added and nothing taken.
+After it they are judged like everybody, by the first groups and contacts file that was made later. Who loses an id by a
+decision is judged like everybody who is missing from the roster, and their open links end. A decision that takes too
+many away waits in `pending` for a `release`.
 
 ## Settings
 
