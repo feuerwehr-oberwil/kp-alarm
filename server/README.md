@@ -39,7 +39,9 @@ curl -X PUT https://alarm.example.org/api/intake/alarms/2041 -H "Authorization: 
 The roster says who an entry is by its own id, else by another id it lists, else by the name. An entry that is not
 clear by that changes nothing, and nobody it can mean leaves by that file: they stay on the list and ring. Such an entry
 stands in `conflicts` of `GET /api/admin/overview`, and an admin decides with `POST /api/admin/sync` and `decision`:
-`same` (it is this person), `new` (none of them) or `left` (this person left).
+`same` (it is this person), `new` (none of them) or `left` (this person left). Until then its ids give nobody anything:
+no group, no address. Who loses an id by a decision is judged like everybody who is missing from the file, and their
+open links end.
 
 ## Settings
 
@@ -55,7 +57,7 @@ All from the environment. A wrong value stops the start. Lists and objects are J
 | `STATION_INDEX_URL`, `STATION_INDEX_TOKEN` | the station's `index.json` and its key | no files |
 | `STATION_INDEX_MINUTES` | how often it is read | 60 |
 | `STATION_MAX_LOST_PERCENT` | a file that takes away more waits for an admin | 20 |
-| `STATION_MAX_AGE_DAYS` | an `index.json` that the publisher made longer ago is a fault; it has to renew it also when nothing changed | 3 |
+| `STATION_MAX_AGE_DAYS` | an `index.json`, a roster or a groups file whose `generated_at` is older is a fault; the publisher has to renew them also when nothing changed | 3 |
 | `INTAKE_KEYS` | `{"centre": "<key>"}`, at least 24 characters each | nobody |
 | `CONSUMER_KEYS` | `{"wall": {"key": "<key>", "rights": ["read"]}}` | nobody |
 | `PUSH_MODE` | `off`, `shadow` (decides and records, rings nobody) or `live` | `off` |

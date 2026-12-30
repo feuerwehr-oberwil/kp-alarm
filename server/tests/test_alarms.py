@@ -389,6 +389,11 @@ async def test_no_history_of_in_and_out_stays_of_a_clock_ahead(crew, client, db)
         assert (await anna.put("/api/crew/status", json=body)).status_code == 200
     row = (await db.execute(select(Status))).scalar_one()
     [[what, arrived]] = row.early
+    # an older one again, late: it is no news
+    late = {"available": True, "source": "location", "at": _at(60)}
+    assert (await anna.put("/api/crew/status", json=late)).status_code == 200
+    await db.refresh(row)
+    assert row.location is False and row.early == [[what, arrived]]
     assert "True" not in what and "False" not in what and row.location is False
 
     await availability.prune(db)

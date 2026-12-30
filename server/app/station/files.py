@@ -279,41 +279,94 @@ async def on_roster(db: AsyncSession, resolved: dict[str, str]) -> Who:
     return {e: p for e, p in ((e, uuid.UUID(p)) for e, p in resolved.items()) if p in active}
 
 
-def _meant(roster_state: dict[str, Any]) -> dict[str, str]:
-    """Ids of entries in conflict that can only mean one person who is there. ⚠️ For the groups alone: until an admin
-    decides, that person stays in them and rings. A mail address or a Termin could be somebody else's."""
-    out = {}
-    for conflict in map(roster.Conflict.model_validate, roster_state.get("conflicts", ())):
-        there = [p.person_id for p in conflict.people if p.active]
-        if len(there) == 1:
-            out[conflict.external_id] = str(there[0])
-    return out
+@dataclass(frozen=True)
+class Unclear:
+    """What the roster's entries in conflict leave open. ⚠️ Until an admin decides, their ids name nobody in a new
+    file, and whom they can mean keeps what the file before gave them: groups, address, Termine. So nobody falls out
+    of an alarm, and nobody gets a right or a sign-in link that is somebody else's."""
+
+    ids: frozenset[tuple[str, str]] = frozenset()
+    people: frozenset[str] = frozenset()
+
+    @classmethod
+    def by(cls, state: dict[str, Any]) -> "Unclear":
+        """From what the last run said about the roster."""
+        return cls(
+            frozenset((provider, external_id) for provider, external_id in state.get("unclear_ids", ())),
+            frozenset(p["person_id"] for c in state.get("conflicts", ()) for p in c["people"]),
+        )
+
+    def names(self, provider: str, external_id: str) -> bool:
+        return (provider, external_id) in self.ids
+
+
+#: Where the files with rows name people: the rows, the key of one, and its ids.
+_ROWS = {"groups": ("groups", "key", "members"), "agenda": ("events", "uid", "people")}
+
+
+def _without(kind: str, doc: dict[str, Any], ids: set[str]) -> dict[str, Any]:
+    if kind == "contacts":
+        return {**doc, "people": [c for c in doc["people"] if c["external_id"] not in ids]}
+    rows, _key, names = _ROWS[kind]
+    return {**doc, rows: [{**r, names: [n for n in r[names] if n not in ids]} for r in doc[rows]]}
+
+
+def _keep_unclear(kind: str, old: Snapshot, doc: dict[str, Any], who: dict[str, str], unclear: Unclear) -> None:
+    """Write whom the open entries can mean into the new file as they stood in the old one, by an id of our own."""
+    for person_id in unclear.people:
+        mine, own = {e for e, p in old.people.items() if p == person_id}, roster.placeholder(person_id)
+        if kind == "contacts":
+            was = [c for c in old.doc["people"] if c["external_id"] in mine][-1:]
+            doc["people"] += [{**c, "external_id": own} for c in was]
+        else:
+            rows, key, names = _ROWS[kind]
+            there = {r[key] for r in old.doc[rows] if mine.intersection(r[names])}
+            was = [r for r in doc[rows] if r[key] in there]
+            for row in was:
+                row[names].append(own)
+        if was:
+            who[own] = person_id
 
 
 async def _resolve(
-    db: AsyncSession, kind: str, old: Snapshot | None, provider: str, doc: dict[str, Any], meant: dict[str, str]
+    db: AsyncSession, kind: str, old: Snapshot | None, provider: str, doc: dict[str, Any], unclear: Unclear
 ) -> dict[str, str]:
     """Who is who in a new file. An id that the roster lacks right now, for example in the middle of an
     import, stays who it was in the file before."""
     before = old.people if old is not None and old.provider == provider else {}
-    known = before | (meant if kind == "groups" else {}) | await roster_ids(db, provider)
-    return {e: known[e] for e in KINDS[kind].ids(doc) if e in known}
+    known = before | await roster_ids(db, provider)
+    who = {e: known[e] for e in KINDS[kind].ids(doc) if e in known and not unclear.names(provider, e)}
+    if old is not None:
+        _keep_unclear(kind, old, doc, who, unclear)
+    return who
 
 
-async def complete(
-    db: AsyncSession, meant: dict[str, str] | None = None, meant_before: dict[str, str] | None = None
-) -> None:
-    """Fill in who came to the roster after the file that names them. Nobody is taken out or
-    exchanged, but for an id whose conflict (`_meant`) is over. The caller commits."""
-    meant, over = meant or {}, (meant_before or {}).items() - (meant or {}).items()
+async def complete(db: AsyncSession, unclear: Unclear | None = None, decision: roster.Decision | None = None) -> None:
+    """Fill in who came to the roster after the file that names them. Nobody is taken out or exchanged, but by a
+    ``decision`` that was just applied. The caller commits."""
+    unclear = unclear or Unclear()
+    over = roster.placeholder("")
+    there = {str(p) for p in await db.scalars(select(Person.id))}
     for kind in KINDS:
         row = await db.get(Snapshot, kind, with_for_update=True, populate_existing=True)
         if row is None:
             continue
-        there = set((await db.execute(select(Person.id))).scalars())
-        kept = {e: p for e, p in row.people.items() if uuid.UUID(p) in there and (e, p) not in over}
-        now = (meant if kind == "groups" else {}) | await roster_ids(db, row.provider)
-        row.people = {e: now[e] for e in KINDS[kind].ids(row.doc) if e in now} | kept
+        now = await roster_ids(db, row.provider)
+        # kept for an entry that is clear by now
+        drop = {e for e, p in row.people.items() if e.startswith(over) and p not in unclear.people}
+        gone = {e for e, p in row.people.items() if p not in there}
+        if decision and decision.provider == row.provider:
+            this = decision.external_id
+            other = {e for e, p in row.people.items() if (this == e or p == now.get(this)) and now.get(e) != p}
+            gone |= other if kind == "contacts" else other & {this}
+        if kind == "contacts":
+            # ⚠️ An address waits for a file that names the new owner of the id: this one meant somebody else.
+            drop |= gone
+        if drop:
+            row.doc = _without(kind, row.doc, drop)
+        kept = {e: p for e, p in row.people.items() if e not in drop | gone}
+        ids = [e for e in KINDS[kind].ids(row.doc) if e in now and not unclear.names(row.provider, e)]
+        row.people = {e: now[e] for e in ids} | kept
     await db.flush()
 
 
@@ -327,14 +380,14 @@ class Match(BaseModel):
     unknown: int
 
 
-async def compare_with_roster(db: AsyncSession, roster_state: dict[str, Any] | None = None) -> dict[str, Match]:
-    """``roster_state``: what the last run said about the roster. Its conflicts are named there, not here."""
-    out, meant = {}, _meant(roster_state or {})
+async def compare_with_roster(db: AsyncSession) -> dict[str, Match]:
+    out = {}
     for kind in KINDS:
         if (row := await stored(db, kind)) is None:
             continue
         now = await roster_ids(db, row.provider)
-        changed = {p for e, p in (await on_roster(db, row.people)).items() if now.get(e, meant.get(e)) != str(p)}
+        there = await on_roster(db, row.people)
+        changed = {p for e, p in there.items() if now.get(e) != str(p) and e != roster.placeholder(p)}
         out[kind] = Match(changed=len(changed), unknown=len(KINDS[kind].ids(row.doc) - row.people.keys()))
     return out
 
@@ -382,9 +435,7 @@ async def _take_roster(
         raise RefusedError("future", "roster file is from the future – check the publisher's clock")
     if not released and last.get("provider") == file.provider and str(last.get("generated_at")) > _stamp(file):
         raise RefusedError("older", "held: roster file is older than the one in use", held=True)
-    if decision:
-        await roster.decide(db, file, decision)
-    todo = await roster.plan(db, file)
+    todo = await roster.plan(db, file, decision)
     if todo.active_before and todo.active_after <= 0:
         raise RefusedError("nobody_left", "roster file would leave nobody")
     if not released and len(todo.leaving) > allowed(todo.active_before):
@@ -401,6 +452,7 @@ async def _take_roster(
         "count": file.count,
         "unclear": len(todo.conflicts),
         "conflicts": [c.model_dump(mode="json") for c in todo.conflicts],
+        "unclear_ids": sorted(todo.unclear_ids),
         "provider": file.provider,
         "generated_at": _stamp(file),
     }
@@ -411,11 +463,11 @@ def _stamp(file: roster.RosterSnapshot) -> str:
     return file.generated_at.astimezone(UTC).isoformat()
 
 
-async def _take(db: AsyncSession, kind: str, raw: bytes, released: bool, meant: dict[str, str]) -> dict[str, Any]:
+async def _take(db: AsyncSession, kind: str, raw: bytes, released: bool, unclear: Unclear) -> dict[str, Any]:
     old = await db.get(Snapshot, kind, populate_existing=True)
     new = _parse(kind, KINDS[kind].model, raw)
     doc = new.model_dump(mode="json", by_alias=True)
-    who = await _resolve(db, kind, old, new.provider, doc, meant)
+    who = await _resolve(db, kind, old, new.provider, doc, unclear)
     result: dict[str, Any] = {"state": "applied", "count": new.count, "generated_at": doc["generated_at"]}
     try:
         await check(db, kind, old, new, await on_roster(db, who), now=datetime.now(UTC))
@@ -423,7 +475,7 @@ async def _take(db: AsyncSession, kind: str, raw: bytes, released: bool, meant: 
         if not (e.held and released):
             raise
         result["released"] = str(e)
-        logger.warning("Station files: an admin released the %s file (%s)", kind, e)
+        logger.warning("Station files: an admin released the %s file (%s)", kind, e.code)
     if old is not None:
         KINDS[kind].carry(old.doc, old.people, doc, who, datetime.now(UTC))
     row = old or Snapshot(kind=kind)
@@ -456,15 +508,15 @@ async def _read(
     last: dict[str, Any],
     released: bool,
     decision: roster.Decision | None,
-    meant: dict[str, str],
+    unclear: Unclear,
 ) -> dict[str, Any]:
-    """One listed file. ``last`` = what the run before said about this kind."""
+    """One listed file. ``last`` = what the run before said about this kind. ``decision``: about the roster."""
     schema = "roster-snapshot/1" if entry.kind == "roster" else KINDS[entry.kind].schema
     if entry.schema_ != schema:
         raise RefusedError(
             "other_version", f"index lists {entry.kind} as {entry.schema_!r}; this version reads {schema!r}"
         )
-    if last.get("used") == entry.sha256 and not (decision and entry.kind == "roster"):
+    if last.get("used") == entry.sha256 and decision is None:
         return {**last, "state": "unchanged", **NO_PROBLEM}
     if raw is None:  # another run took a newer one meanwhile
         return last
@@ -473,7 +525,7 @@ async def _read(
     if entry.kind == "roster":
         result = await _take_roster(db, raw, last, released, decision)
     else:
-        result = await _take(db, entry.kind, raw, released, meant)
+        result = await _take(db, entry.kind, raw, released, unclear)
     return {**result, "used": entry.sha256, "at": datetime.now(UTC).isoformat()}
 
 
@@ -482,28 +534,30 @@ INDEX = "index"
 NO_PROBLEM: dict[str, Any] = {"reason": None, "code": None, "numbers": {}, "group": None, "sha256": None}
 
 
-#: What needs a person, the worst first. ``conflicts``: entries of the roster wait for a decision.
-Weak = Literal["refused", "held", "unreadable", "too_old", "conflicts"]
+#: What needs a person, the worst first. ``missing``: the index lists a file no more that is still in use.
+#: ``conflicts``: entries of the roster wait for a decision.
+Weak = Literal["refused", "held", "missing", "unreadable", "too_old", "conflicts"]
+#: the files that say who rings; they have to be there and renewed
+REQUIRED = ("roster", "groups")
 
 
 def weak(detail: dict[str, Any]) -> Weak | None:
     """The one word for the state of the station's files, by the detail of the last run. ⚠️ Until it is None, who is
     new may be missing in an alarm, and who left may still get one."""
     states = [state for kind, state in detail.items() if kind != INDEX]
+    in_use = [detail[kind] for kind in REQUIRED if detail.get(kind, {}).get("used")]
+    made = [s["generated_at"] for s in (detail.get(INDEX, {}), *in_use) if s.get("generated_at")]
+    oldest = datetime.now(UTC) - timedelta(days=settings.station_max_age_days)
     unreadable = {s.get("code") for s in detail.values()} & {"unreadable", "needs_https"}
     found: dict[Weak, bool] = {
         "refused": any(s.get("state") == "refused" and s.get("code") != "unreadable" for s in states),
         "held": any(s.get("state") == "held" for s in states),
+        "missing": any(s.get("state") == "not_listed" for s in in_use),
         "unreadable": bool(unreadable or detail.get(INDEX, {}).get("code")),
-        "too_old": bool(detail.get(INDEX, {}).get("too_old")),
+        "too_old": any(datetime.fromisoformat(at) < oldest for at in made),
         "conflicts": any(s.get("conflicts") for s in states),
     }
     return next((word for word, yes in found.items() if yes), None)
-
-
-def _age(listed: index.Index) -> dict[str, Any]:
-    old = datetime.now(UTC) - listed.generated_at > timedelta(days=settings.station_max_age_days)
-    return {**NO_PROBLEM, "generated_at": listed.generated_at.isoformat(), "too_old": old}
 
 
 def _problem(e: ValueError) -> dict[str, Any]:
@@ -521,7 +575,8 @@ async def run(
     db: AsyncSession, *, release: Release | None = None, decision: roster.Decision | None = None
 ) -> dict[str, Any]:
     """Read every kind once and record the outcome (``door_states``). One bad file does not stop the others.
-    ``decision``: read the roster once more, with an admin's word about one of its entries. Commits.
+    ``decision``: read the roster once more, with an admin's word about one of its entries; DecisionOverError, and
+    nothing is written, when it is not the file they saw. Commits.
 
     Returns ``{kind: {state, reason, code, numbers, group, count, generated_at, at, used, sha256}}``: ``used`` is
     the checksum of the file in use and ``at`` when it came; ``sha256`` names a held one."""
@@ -540,14 +595,19 @@ async def run(
     before: dict[str, Any] = door.detail if door else {}
     detail: dict[str, Any] = {**before, INDEX: NO_PROBLEM}
     error: str | None = None
+    codes: list[str] = []  # ⚠️ for the log: ``error`` can quote the publisher, and is for the admin page
     try:
         if isinstance(fetched, index.SourceError):
             raise fetched
         listed, raws = fetched
-        detail[INDEX] = _age(listed)
+        detail[INDEX] = {**NO_PROBLEM, "generated_at": listed.generated_at.isoformat()}
         for kind in ("roster", *KINDS):
             last = before.get(kind, {})
             entry = listed.entry(kind)
+            word = decision if kind == "roster" else None
+            seen_now = (last.get("provider"), last.get("used"), entry and entry.sha256)
+            if word and seen_now != (word.provider, word.sha256, word.sha256):
+                raise roster.DecisionOverError
             if entry is None:
                 detail[kind] = {**last, "state": "not_listed", **NO_PROBLEM}
                 continue
@@ -555,7 +615,7 @@ async def run(
             try:
                 async with db.begin_nested():
                     detail[kind] = await _read(
-                        db, entry, raws.get(kind), last, released, decision, _meant(detail.get("roster", {}))
+                        db, entry, raws.get(kind), last, released, word, Unclear.by(detail.get("roster", {}))
                     )
             except ValueError as e:
                 held = isinstance(e, RefusedError) and e.held
@@ -566,19 +626,24 @@ async def run(
                     "sha256": entry.sha256 if held else None,
                 }
                 error = error or str(e)[:400]
-        await complete(db, _meant(detail.get("roster", {})), _meant(before.get("roster", {})))
+                codes.append(f"{kind} {detail[kind]['code']}")
+        state = detail.get("roster", {})
+        await complete(db, Unclear.by(state), decision if state.get("state") == "applied" else None)
     except ValueError as e:
         error = str(e)[:400]
         detail[INDEX] = _problem(e)
-    for kind, match in (await compare_with_roster(db, detail.get("roster"))).items():
+        codes.append(f"index {detail[INDEX]['code']}")
+    for kind, match in (await compare_with_roster(db)).items():
         if match.changed:
+            codes.append(f"{kind}: {match.changed} by other ids")
             error = error or f"{kind} file: the roster knows {match.changed} of its people by other ids now"
-    if detail[INDEX].get("too_old"):
-        error = error or f"the publisher made the index more than {settings.station_max_age_days} days ago"
+    if weak(detail) in ("too_old", "missing"):
+        error = error or f"the publisher left out a file, or made it more than {settings.station_max_age_days} days ago"
+        codes.append(str(weak(detail)))
     await doors.came(db, doors.PEOPLE, error=error, detail=detail)
     await db.commit()
-    if error:
-        logger.warning("Station files: %s", error)
+    if codes:
+        logger.warning("Station files: %s", ", ".join(codes))
     return {kind: state for kind, state in detail.items() if kind != INDEX}
 
 

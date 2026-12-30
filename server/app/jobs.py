@@ -5,13 +5,14 @@ import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import doors, ringing
+from . import doors, notices, ringing
 from .admin import auth as admin_auth
 from .crew import alarms, availability, messages, people, watch
 from .db import sessions
-from .models import DoorState
+from .models import DoorState, Notice
 from .sending import store
 from .settings import settings
 from .station import files, index
@@ -43,11 +44,12 @@ async def _files(db: AsyncSession) -> None:
 NOTICE_AGAIN = timedelta(days=7)
 #: Files that cannot be read once are read again in an hour. A day of it is a fault.
 UNREADABLE_FOR = timedelta(days=1)
-#: that notice among the ``door_states``
+#: that notice, and since when among the ``door_states``
 FILES_NOTICE = "people:notice"
 SAY: dict[files.Weak, str] = {
     "refused": "eine Datei ist nicht brauchbar. Es gilt weiter die alte.",
     "held": "eine Datei wartet auf die Freigabe durch einen Admin. Bis dahin gilt die alte.",
+    "missing": "die Personalliste oder die Gruppen fehlen in der Ablage. Es gelten die alten.",
     "unreadable": "die Dateien sind seit einem Tag nicht lesbar. Es gelten die alten.",
     "too_old": "die Dateien werden nicht mehr erneuert.",
     "conflicts": "Einträge der Personalliste sind unklar. Ein Admin muss entscheiden, wer sie sind.",
@@ -59,23 +61,27 @@ async def _files_notice(db: AsyncSession) -> None:
     door = await db.get(DoorState, doors.PEOPLE, populate_existing=True)
     last = await db.get(DoorState, FILES_NOTICE, populate_existing=True)
     what = files.weak(door.detail) if door and index.configured() else None
+    if last and what != last.detail["what"]:
+        # the next one is a new one
+        await db.delete(last)
+        await db.flush()
+        await db.execute(delete(Notice).where(Notice.key == FILES_NOTICE))
+        last = None
     if what is None:
-        if last:
-            await db.delete(last)
         return
     now = datetime.now(UTC)
-    told: dict[str, str] = last.detail if last and last.detail["what"] == what else {}
-    since = datetime.fromisoformat(told.get("since", now.isoformat()))
-    before = told.get("told_at")
-    lasts = what != "unreadable" or now - since >= UNREADABLE_FOR
-    if lasts and (before is None or now - datetime.fromisoformat(before) >= NOTICE_AGAIN):
-        await db.commit()  # no transaction waits for the channel
-        logger.warning("Notice about the station's files: %s", what)
-        if await ringing.ThisStation().tell(f"Stationsdateien: {SAY[what]} {settings.public_url}/admin"):
-            before = now.isoformat()
-    detail = {"what": what, "since": since.isoformat(), **({"told_at": before} if before else {})}
-    if last is None or detail != last.detail:
-        await doors.came(db, FILES_NOTICE, detail=detail)
+    if last is None:
+        await doors.came(db, FILES_NOTICE, detail={"what": what, "since": now.isoformat()})
+    since = datetime.fromisoformat(last.detail["since"]) if last else now
+    if what == "unreadable" and now - since < UNREADABLE_FOR:
+        return
+    ref = await notices.claim(db, FILES_NOTICE, NOTICE_AGAIN)
+    await db.commit()  # the claim is stored before, and no transaction waits for the channel
+    if ref is None:
+        return
+    logger.warning("Notice about the station's files: %s", what)
+    if await ringing.ThisStation().tell(f"Stationsdateien: {SAY[what]} {settings.public_url}/admin"):
+        await notices.done(db, [ref])
 
 
 async def tick(number: int) -> None:

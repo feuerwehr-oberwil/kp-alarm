@@ -57,6 +57,9 @@ class FileState(ReadProblem):
     at: datetime | None = None
     #: names a held file, for ``release``
     sha256: str | None = None
+    #: the publisher and the checksum of the file in use; of the roster they name it in a ``decision``
+    provider: str | None = None
+    used: str | None = None
     #: entries of the roster that fit nobody for sure: how many, and which
     unclear: int = 0
     conflicts: list[Conflict] = []
@@ -70,8 +73,9 @@ class PeopleDoor(BaseModel):
     last_success: datetime | None
     #: of the last read, in English, for IT
     last_error: str | None
-    #: What needs a person, the worst of it; None = all is well. ``unreadable``: a file, or the index. ``too_old``: it
-    #: can be read, and the publisher renews it no more. ``conflicts``: of the roster.
+    #: What needs a person, the worst of it; None = all is well. ``missing``: the index lists the roster or the groups
+    #: no more. ``unreadable``: a file, or the index. ``too_old``: the index, the roster or the groups can be read, and
+    #: the publisher renews them no more. ``conflicts``: of the roster.
     weak: Weak | None = None
     #: when the publisher last renewed the index
     published_at: datetime | None = None
@@ -85,7 +89,8 @@ class PeopleDoor(BaseModel):
 
 class SyncIn(BaseModel):
     release: Release | None = None
-    #: about one of the ``conflicts`` of the roster
+    #: About one of the ``conflicts`` of the roster. When too many would leave by it the roster is ``held``: then
+    #: the same ``decision`` again, together with the ``release``.
     decision: Decision | None = None
 
 

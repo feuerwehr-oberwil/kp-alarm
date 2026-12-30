@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal, NamedTuple
 
 from fastapi import Cookie, Depends, HTTPException, Request, Response, status
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -43,9 +43,11 @@ SEEN_EVERY = timedelta(minutes=10)
 #: secrets are 256 random bits; this only keeps a script from keeping the database busy.
 invite_limiter = Limiter(100, 2)
 
-#: Who may ask for a mail how often: a caller, and for one address three mails, then one every five minutes.
+#: Who may ask for a mail how often: a caller.
 link_limiter = Limiter(20, 1 / 10)
-mail_limiter = Limiter(3, 1 / 300)
+#: And one address gets so few, counted from its invitations, those of an admin too.
+MAIL_EVERY = timedelta(minutes=10)
+MAILS_A_DAY = 5
 #: Two invitations of one person within this time are two admins at once, not «again».
 AT_ONCE = timedelta(minutes=1)
 
@@ -159,6 +161,10 @@ async def mint_invite(db: AsyncSession, person_id: uuid.UUID) -> Invitation:
     """A new link for this person, whom the caller locked (``people.lock``). An older one that nobody
     used stops working."""
     await execute_dml(db, delete(Invite).where(Invite.person_id == person_id, Invite.used_at.is_(None)))
+    return await _add_invite(db, person_id)
+
+
+async def _add_invite(db: AsyncSession, person_id: uuid.UUID) -> Invitation:
     invite_id, expires_at = uuid.uuid4(), datetime.now(UTC) + INVITE_TTL
     secret = _invite_secret(invite_id)
     db.add(Invite(id=invite_id, person_id=person_id, token_hash=hash_secret(secret), expires_at=expires_at))
@@ -172,14 +178,6 @@ def _still_open(row: Invite) -> str | None:
     secret = _invite_secret(row.id)
     works = row.used_at is None and row.expires_at > datetime.now(UTC) and row.token_hash == hash_secret(secret)
     return secret if works else None
-
-
-async def open_invite(db: AsyncSession, person_id: uuid.UUID) -> Invitation:
-    """The open link of this person, whom the caller locked, or a new one if they have none."""
-    for row in (await db.execute(select(Invite).where(Invite.person_id == person_id))).scalars():
-        if secret := _still_open(row):
-            return Invitation(row.id, secret, row.expires_at, "open")
-    return await mint_invite(db, person_id)
 
 
 async def invite(db: AsyncSession, person_id: uuid.UUID, replaces: uuid.UUID | None) -> Invitation:
@@ -197,18 +195,23 @@ async def invite(db: AsyncSession, person_id: uuid.UUID, replaces: uuid.UUID | N
 async def new_link_by_mail(email: str) -> None:
     """For a member with a new phone: the link goes to the address in the station's contacts file, never to what was
     typed. Several people can share an address; each gets a mail with their name. The phones they have go on ringing,
-    and a link that is open stays the same one: a stranger who asks all the time ends nothing.
+    and open links stay good until one is used: a stranger who asks all the time ends nothing, and brings few mails.
 
     ⚠️ After the answer, in a session of its own: how long this takes would say who is a member."""
     wanted, letters = email.strip().casefold(), []
     async with sessions.begin() as db:
         addresses = {p: a for p, a in (await people.emails(db)).items() if a.casefold() == wanted}
         on_roster = await people.lock(db, addresses)
+        now = datetime.now(UTC)
+        recent = Invite.person_id.in_(on_roster), Invite.created_at > now - timedelta(days=1)
+        per_person = select(func.max(Invite.created_at), func.count()).where(*recent).group_by(Invite.person_id)
+        for last, count in await db.execute(per_person):
+            if last > now - MAIL_EVERY or count >= MAILS_A_DAY:
+                return
         for person in await db.scalars(select(Person).where(Person.id.in_(on_roster))):
-            link = await open_invite(db, person.id)
-            assert link.secret and link.expires_at  # noqa: S101 – it is open
-            # A reference of its own: the mail service drops a second mail with the same one, and the first is lost.
-            ref = f"invite:{link.id}:{uuid.uuid4().hex[:8]}"
+            link = await _add_invite(db, person.id)
+            assert link.secret and link.expires_at  # noqa: S101 – it is new
+            ref = f"invite:{link.id}"
             url = link_url(link.secret)
             letters.append(
                 mail.Mail("invitation", ref, addresses[person.id], person.display_name, url, link.expires_at)
@@ -270,6 +273,8 @@ async def redeem(db: AsyncSession, request: Request, response: Response, invite:
     )
     if person_id not in on_roster or not used.rowcount:
         raise _bad_invite
+    others = delete(Invite).where(Invite.person_id == person_id, Invite.used_at.is_(None))
+    await execute_dml(db, others.execution_options(synchronize_session=False))
     secret = secrets.token_urlsafe(32)
     session = PhoneSession(person_id=person_id, token_hash=hash_secret(secret), expires_at=now + SESSION_TTL)
     db.add(session)

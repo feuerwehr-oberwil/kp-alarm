@@ -197,7 +197,11 @@ class MemberOut(BaseModel):
 
 
 class RingAllOut(BaseModel):
+    """``GET``: what the switch would do. ``POST``: what it did."""
+
     switched_on: int
+    #: ⚠️ Who they are, by name. Nobody knows of them whether an admin once switched them off.
+    undecided: list[str] = []
     #: people whom an admin switched off, by name: they stay off
     left_off: list[str]
 

@@ -32,6 +32,7 @@ from ..models import AdminSession, Device, DoorState, Invite, Person, PhoneSessi
 from ..sending.store import last_push
 from ..settings import settings
 from ..station import files, index
+from ..station.roster import DecisionOverError
 from . import auth
 from .auth import CurrentAdmin
 from .schemas import (
@@ -168,6 +169,24 @@ async def put_person(person_id: uuid.UUID, body: MemberIn, admin: CurrentAdmin, 
         person.admin = body.admin
 
 
+async def _off(db: AsyncSession) -> tuple[RingAllOut, list[Person]]:
+    off = select(Person).where(Person.is_active.is_(True), Person.rings.is_(False)).order_by(Person.display_name)
+    those = (await db.scalars(off.execution_options(populate_existing=True))).all()
+    undecided = [p for p in those if p.rings_by is None]
+    out = RingAllOut(
+        switched_on=len(undecided),
+        undecided=[p.display_name for p in undecided],
+        left_off=[p.display_name for p in those if p.rings_by],
+    )
+    return out, undecided
+
+
+@router.get("/people/ring-all", response_model=RingAllOut)
+async def whom_ring_all_means(_admin: CurrentAdmin, db: Db) -> RingAllOut:
+    """What «switch everybody on» would do now, for the question before it."""
+    return (await _off(db))[0]
+
+
 @router.post("/people/ring-all", response_model=RingAllOut)
 async def ring_all(admin: CurrentAdmin, db: Db) -> RingAllOut:
     """After the trial: switch on everybody but whom an admin switched off. 409 while ``TRIAL`` is on."""
@@ -175,15 +194,10 @@ async def ring_all(admin: CurrentAdmin, db: Db) -> RingAllOut:
         raise HTTPException(status.HTTP_409_CONFLICT, "Der Probebetrieb läuft noch (TRIAL)")
     on_roster = select(Person).where(Person.is_active.is_(True))
     await people.lock(db, await db.scalars(on_roster.with_only_columns(Person.id)))
-    off = on_roster.where(Person.rings.is_(False)).order_by(Person.display_name)
-    left_off, switched_on = [], 0
-    for person in await db.scalars(off.execution_options(populate_existing=True)):
-        if person.rings_by is None:
-            person.rings, person.rings_by = True, str(admin.person.id)
-            switched_on += 1
-        else:
-            left_off.append(person.display_name)
-    return RingAllOut(switched_on=switched_on, left_off=left_off)
+    out, undecided = await _off(db)
+    for person in undecided:
+        person.rings, person.rings_by = True, str(admin.person.id)
+    return out
 
 
 @router.delete("/people/{person_id}/phones", status_code=status.HTTP_204_NO_CONTENT)
@@ -325,7 +339,7 @@ async def _people_door(db: AsyncSession) -> PeopleDoor:
         published_at=detail.get(files.INDEX, {}).get("generated_at"),
         index=ReadProblem.model_validate(detail.get(files.INDEX, {})),
         files={kind: FileState.model_validate(state) for kind, state in detail.items() if kind != files.INDEX},
-        roster=await files.compare_with_roster(db, detail.get("roster")),
+        roster=await files.compare_with_roster(db),
     )
 
 
@@ -356,12 +370,11 @@ async def overview(_admin: CurrentAdmin, db: Db) -> OverviewOut:
 @router.post("/sync", response_model=PeopleDoor)
 async def sync_now(body: SyncIn, _admin: CurrentAdmin, db: Db) -> PeopleDoor:
     """Read the station's files now. ``release`` takes one file that was held back, and only that one. ``decision``
-    says who an entry of the roster is; 409 when nobody asks that any more."""
+    says who an entry of the roster is; 409 when the roster is another one by now, or nobody asks that any more."""
     if not index.configured():
         raise HTTPException(status.HTTP_409_CONFLICT, "Es ist keine Stationsablage eingerichtet")
-    if body.decision:
-        asked = (await _people_door(db)).files.get("roster")
-        if not asked or not any(map(body.decision.fits, asked.conflicts)):
-            raise HTTPException(status.HTTP_409_CONFLICT, "Dieser Eintrag ist nicht mehr offen")
-    await files.run(db, release=body.release, decision=body.decision)
+    try:
+        await files.run(db, release=body.release, decision=body.decision)
+    except DecisionOverError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Dieser Eintrag ist nicht mehr offen") from e
     return await _people_door(db)

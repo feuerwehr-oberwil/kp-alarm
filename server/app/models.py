@@ -55,8 +55,6 @@ class Person(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     #: when they left the roster
     left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    #: the last mail that said that their phone is silent (crew/watch.py)
-    silent_mail_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Identity(Base):
@@ -82,6 +80,20 @@ class DoorState(Base):
     last_success: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     detail: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+
+
+class Notice(Base):
+    """Something that is told once and again after a while, to one recipient (notices.py). No name, no address."""
+
+    __tablename__ = "notices"
+
+    #: what it is about, and whom it goes to
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    #: the same for every try of one telling
+    ref: Mapped[str] = mapped_column(String(120), nullable=False)
+    tried_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    #: None = not yet taken
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AdminLink(Base):
@@ -214,6 +226,8 @@ class Device(Base):
     #: the last silent question of the server, and the first one since the phone's last word (crew/watch.py)
     last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     asked_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: since when the server looks whether this person's phone goes silent
+    watched_since: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
 class Alarm(Base):

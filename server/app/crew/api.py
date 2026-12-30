@@ -7,7 +7,7 @@ always looked up together with the person.
 
 from typing import Annotated
 
-from fastapi import APIRouter, Cookie, HTTPException, Request, Response, status
+from fastapi import APIRouter, Cookie, Request, Response, status
 
 from .. import mail
 from ..db import Db
@@ -21,7 +21,6 @@ from .auth import (
     CREW_COOKIE_PATH,
     CurrentMember,
     link_limiter,
-    mail_limiter,
     new_link_by_mail,
     redeem,
     sign_out,
@@ -52,10 +51,6 @@ async def mail_me_a_link(body: LinkByMailIn, request: Request) -> None:
     link_limiter.check(client_ip(request))
     if not mail.available():
         raise Refusal(status.HTTP_503_SERVICE_UNAVAILABLE, "no_mail", "Es ist kein Mailversand eingerichtet")
-    try:
-        mail_limiter.check(body.email.strip().casefold())
-    except HTTPException:
-        return
     mail.later(new_link_by_mail(body.email))
 
 

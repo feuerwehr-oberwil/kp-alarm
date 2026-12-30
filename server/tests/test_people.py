@@ -7,14 +7,18 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app import mail, ringing
-from app.crew import devices, people
+from app import person as person_command
+from app.crew import availability, devices, people
+from app.crew.auth import Member
+from app.crew.schemas import AbsenceIn, StatusIn
 from app.db import sessions
 from app.keys import hash_secret
-from app.models import Absence, Device, DoorState, Identity, Invite, Person, PhoneSession, Snapshot
+from app.models import Absence, Device, DoorState, Identity, Invite, Person, PhoneSession, Snapshot, Status
 from app.person import forget, show
+from app.refusals import Refusal
 from app.station import files
 from tests.support import (
     FIXTURES,
@@ -381,7 +385,8 @@ async def test_one_rule_says_which_phone_rings(station, db):
     }
     for name, (body, _rings, _state) in phones.items():
         assert (await member.put(f"/api/crew/devices/{name}", json=body)).status_code == 200
-    (await db.get_one(Device, "phone-0008")).last_seen_at = old
+    quiet = await db.get_one(Device, "phone-0008")
+    quiet.last_seen_at = quiet.watched_since = old
     await db.commit()
     row = next(m for m in (await client.get("/api/admin/people")).json() if m["name"] == "Muster Anna")
     assert row["phone_state"] == "ready"
@@ -600,6 +605,8 @@ async def _in_background() -> None:
 
 async def test_a_member_with_a_new_phone_gets_a_link_by_mail(client, db, station, mail_service, caplog):
     old = await sign_in(db, station["anna"])
+    (await db.scalar(select(Invite))).created_at = datetime.now(UTC) - timedelta(minutes=11)
+    await db.commit()
     wishes = ("P1@example.org ", "nobody@example.org")
     answers = [await client.post("/api/crew/invites/mail", json={"email": e}) for e in wishes]
     # the same answer, and nothing of the work is done before it
@@ -617,14 +624,30 @@ async def test_a_member_with_a_new_phone_gets_a_link_by_mail(client, db, station
 
 async def test_asking_for_a_link_again_sends_few_mails_and_ends_no_link(client, db, station, mail_service):
     given = await _click(await admin_browser(db), invitation(station["anna"]))
-    mail_service.got.clear()
-    for _ in range(8):
-        assert (await client.post("/api/crew/invites/mail", json={"email": "p1@example.org"})).status_code == 202
-    await _in_background()
-    bodies = [json.loads(r.content) for r in mail_service.got]
-    assert [b["link"] for b in bodies] == [given["url"]] * 3
-    # the mail service drops a reference that it had
-    assert len({b["external_ref"] for b in bodies}) == 3
+
+    async def ask(times: int = 1) -> list[str]:
+        mail_service.got.clear()
+        for _ in range(times):
+            assert (await client.post("/api/crew/invites/mail", json={"email": "p1@example.org"})).status_code == 202
+        await _in_background()
+        return [json.loads(r.content)["link"] for r in mail_service.got]
+
+    async def later(**time: float) -> None:
+        await db.execute(update(Invite).values(created_at=Invite.created_at - timedelta(**time)))
+        await db.commit()
+
+    assert await ask(3) == []  # the mail of the admin is on its way
+    links = []
+    for _ in range(4):
+        await later(minutes=11)
+        links += await ask(2)
+    await later(minutes=11)
+    assert len(set(links)) == len(links) == 4 and await ask() == []  # five in a day
+    await later(days=1)
+    assert len(await ask()) == 1
+    # the first one still works, and ends the others
+    assert await _opens(browser(), given) == 204
+    assert [await _opens(browser(), {"url": u}) for u in links] == [401] * 4
 
 
 async def test_who_left_gets_no_link_by_mail(client, db, station, mail_service):
@@ -710,6 +733,31 @@ async def test_a_member_ends_one_of_their_own_phones(station, db):
     assert (await beat.get("/api/crew/me")).status_code == 200
 
 
+async def test_ending_one_phone_leaves_another_of_the_same_sign_in(station, db):
+    member = await sign_in(db, station["anna"])
+    for n in (1, 2):
+        await member.put(f"/api/crew/devices/phone-000{n}", json=device())
+    assert (await member.delete("/api/crew/devices/phone-0001")).status_code == 204
+    assert [d["id"] for d in (await member.get("/api/crew/me")).json()["devices"]] == ["phone-0002"]
+    assert (await member.delete("/api/crew/devices/phone-0002")).status_code == 204
+    assert (await member.get("/api/crew/me")).json()["detail"]["code"] == "signed_out"
+
+
+async def test_a_word_that_was_under_way_does_not_outlive_who_leaves(station, db):
+    anna = station["anna"]
+    await sign_in(db, anna)
+    member = Member(person=anna, session=await db.scalar(select(PhoneSession)))
+    anna.is_active = False
+    await db.commit()
+    now = datetime.now(UTC)
+    say = StatusIn(available=False, source="manual", at=now)
+    away = AbsenceIn.model_validate({"from": now, "to": now + timedelta(days=1)})
+    for word in (availability.put(db, member, say), availability.add_absence(db, member, away)):
+        with pytest.raises(Refusal):
+            await word
+    assert not await db.scalar(select(Absence)) and not await db.scalar(select(Status))
+
+
 async def test_an_admin_sees_and_ends_a_browser(station, db):
     client = await admin_browser(db)
     phone, page = await sign_in(db, station["anna"]), await sign_in(db, station["anna"])
@@ -792,7 +840,7 @@ async def test_who_leaves_keeps_nothing_for_a_return_and_goes_after_a_while(stat
         assert len((await db.scalars(select(Person.id))).all()) == there
 
 
-async def test_only_who_left_can_be_forgotten(station, db):
+async def test_only_who_left_can_be_forgotten(station, db, monkeypatch):
     member = await sign_in(db, station["anna"])
     await member.put("/api/crew/devices/phone-0001", json=device(push_token="secret-token"))
     told = await show("Muster Anna")
@@ -800,6 +848,21 @@ async def test_only_who_left_can_be_forgotten(station, db):
     assert "secret-token" not in told and PAYLOAD_KEY not in told
     with pytest.raises(SystemExit):
         await forget("Muster Anna")
+    station["anna"].is_active = False
+    await db.commit()
+    # back at the very moment
+    looked_up = person_command._find
+
+    async def comes_back(*args, **how):
+        found = await looked_up(*args, **how)
+        station["anna"].is_active = True
+        await db.commit()
+        return found
+
+    monkeypatch.setattr(person_command, "_find", comes_back)
+    with pytest.raises(SystemExit):
+        await forget("Muster Anna")
+    monkeypatch.setattr(person_command, "_find", looked_up)
     station["anna"].is_active = False
     await db.commit()
     await forget("Muster Anna")

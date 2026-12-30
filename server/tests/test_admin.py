@@ -163,8 +163,10 @@ async def test_after_the_trial_everybody_rings_but_who_was_switched_off(db, monk
 
     configure(monkeypatch, trial=False)
     assert (await page.get("/api/admin/me")).json()["trial"] is False
-    r = await page.post("/api/admin/people/ring-all")
-    assert r.json() == {"switched_on": 2, "left_off": ["Muster Beat"]}
+    means = {"switched_on": 2, "undecided": ["Muster Anna", "Muster Carla"], "left_off": ["Muster Beat"]}
+    assert (await page.get("/api/admin/people/ring-all")).json() == means
+    assert (await page.post("/api/admin/people/ring-all")).json() == means
+    assert (await page.get("/api/admin/people/ring-all")).json()["undecided"] == []
     crew = [{"external_id": str(n), "display_name": f"Muster {n}"} for n in ("Anna", "Beat", "Carla", "Dora")]
     crew = [{**c, "external_id": str(n)} for n, c in enumerate(crew, 1)]
     configure(monkeypatch, station_index_url=publish(tmp_path, roster=crew))

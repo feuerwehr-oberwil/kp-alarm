@@ -22,7 +22,7 @@ from ..models import Absence, Device, Person, Status
 from ..refusals import Refusal
 from ..station.area import HomeArea
 from . import people, press
-from .auth import Member
+from .auth import Member, hold
 from .schemas import (
     AbsenceIn,
     AbsenceOut,
@@ -148,10 +148,16 @@ def home_area_version(area: HomeArea | None) -> str | None:
 
 async def put(db: AsyncSession, member: Member, body: StatusIn) -> None:
     """Store one source's word. An older one that arrives late changes nothing."""
+    await hold(db, member)
     # The tap and the fence can write their first word at the same moment.
     await db.execute(insert(Status).values(person_id=member.person.id).on_conflict_do_nothing())
     row = await db.get_one(Status, member.person.id, with_for_update=True, populate_existing=True)
-    at, early = press.moment(row.early, body.source, body.at, datetime.now(UTC))
+    now = datetime.now(UTC)
+    for known, _arrived in row.early:
+        source, said = known.split()[0], datetime.fromisoformat(known.split()[-1])
+        if source == body.source and now < body.at < said:
+            return  # a late one of a clock that runs ahead
+    at, early = press.moment(row.early, body.source, body.at, now)
     # ⚠️ Only the last one of each source, without its «in» or «out»: no history of comings and goings.
     row.early = list({entry[0].split()[0]: entry for entry in early}.values())
     if body.source == "manual":
@@ -165,6 +171,7 @@ async def put(db: AsyncSession, member: Member, body: StatusIn) -> None:
 async def add_absence(db: AsyncSession, member: Member, body: AbsenceIn) -> None:
     if body.to <= datetime.now(UTC):
         raise Refusal(status.HTTP_422_UNPROCESSABLE_CONTENT, "absence_over", "Diese Abwesenheit ist schon vorbei")
+    await hold(db, member)
     mine = await db.execute(select(Absence.id).where(Absence.person_id == member.person.id))
     if len(mine.all()) >= MAX_ABSENCES:
         raise Refusal(status.HTTP_409_CONFLICT, "too_many_absences", "Zu viele Abwesenheiten")

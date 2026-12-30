@@ -4,7 +4,7 @@ from collections.abc import Collection, Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import String, cast, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -59,8 +59,11 @@ async def missed_alarms(db: AsyncSession, devices: Iterable[Device]) -> set[str]
             SendPush.alarm_id,
             func.row_number().over(partition_by=SendPush.device_id, order_by=func.max(SendPush.at).desc()).label("nth"),
         )
+        # not what went to this phone when it was somebody else's
+        .join(Device, (Device.id == SendPush.device_id) & (cast(Device.person_id, String) == SendPush.person_id))
         .where(
             SendPush.device_id.in_([d.id for d in devices]),
+            SendPush.at >= Device.created_at,
             SendPush.at.between(now - MISSED_WITHIN, now - ANSWERS_WITHIN),
             SendPush.kind.in_(("alarm", "test")),
             SendPush.outcome == "sent",
@@ -85,7 +88,7 @@ async def shown(db: AsyncSession, devices: Sequence[Device]) -> list[DeviceOut]:
 
 
 async def heard(db: AsyncSession, member: Member, receipts: Iterable[ReceiptIn]) -> None:
-    """A receipt is a word of the phone too: it is there, and it rang."""
+    """Receipts that count (``alarms.receive``) are a word of the phone too: it is there, and it rang."""
     now, rang = datetime.now(UTC), dict[str, datetime | None]()
     for r in receipts:
         best = rang.get(r.device_id)
@@ -141,11 +144,11 @@ async def register(db: AsyncSession, member: Member, device_id: str, body: Devic
     if device is None:
         if len(await of_person(db, member)) >= MAX_DEVICES:
             raise Refusal(status.HTTP_409_CONFLICT, "too_many_phones", "Zu viele Geräte – bitte eines abmelden")
-        device = Device(id=device_id, muted=False, created_at=now)
+        device = Device(id=device_id, muted=False, created_at=now, watched_since=now)
         db.add(device)
     elif device.person_id != member.person.id:
         # those were the other member's
-        device.muted, device.created_at = False, now
+        device.muted, device.created_at, device.watched_since = False, now, now
         device.model = device.last_rang_at = device.last_check_at = device.asked_since = None
     if body.muted is not None:
         device.muted = body.muted

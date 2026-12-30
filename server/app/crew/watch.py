@@ -13,9 +13,9 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import doors, mail
+from .. import mail, notices
 from ..db import execute_dml
-from ..models import Device, DoorState, Person
+from ..models import Device, Person
 from ..settings import settings
 from . import people
 
@@ -31,8 +31,6 @@ ADMINS_AFTER = people.SILENT_AFTER + timedelta(days=7)
 ADMINS_AGAIN = timedelta(days=6, hours=20)
 #: hours of the station in which mails go out; the job runs about once an hour
 MAIL_HOURS = (9, 10)
-#: the weekly mail among the ``door_states``
-WEEKLY = "silent_phones"
 
 
 async def send_check(phones: Sequence[Device]) -> dict[str, str]:
@@ -89,48 +87,33 @@ def _time_for_mail(now: datetime) -> bool:
     )
 
 
+async def _tell(db: AsyncSession, letters: list[mail.Mail]) -> None:
+    await db.commit()  # each claim is stored before its mail goes, and no transaction waits for the mail service
+    if letters:
+        await notices.done(db, await mail.send(letters))
+
+
 async def tell_members(db: AsyncSession) -> None:
     """One mail to who does not know that their phone is silent, and one more every ``MEMBER_AGAIN``."""
     now = datetime.now(UTC)
     if not _time_for_mail(now):
         return
-    addresses = await people.emails(db)
-    letters = {
-        # one reference a day: the mail service sends a second try of the same day once
-        f"phone_silent:{p.id}:{now.date()}": (p, addresses[p.id])
-        for p in await _silent(db, now, people.SILENT_AFTER)
-        if p.id in addresses and (p.silent_mail_at is None or p.silent_mail_at < now - MEMBER_AGAIN)
-    }
-    await db.commit()  # no transaction waits for the mail service
-    if not letters:
-        return
-    link = f"{settings.public_url}/crew"
-    taken = await mail.send(
-        [mail.Mail("phone_silent", ref, to, p.display_name, link) for ref, (p, to) in letters.items()]
-    )
-    told = update(Person).where(Person.id.in_([letters[ref][0].id for ref in taken])).values(silent_mail_at=now)
-    await execute_dml(db, told.execution_options(synchronize_session=False))
+    addresses, letters = await people.emails(db), []
+    for p in await _silent(db, now, people.SILENT_AFTER):
+        if p.id in addresses and (ref := await notices.claim(db, f"phone_silent:{p.id}", MEMBER_AGAIN)):
+            link = f"{settings.public_url}/crew"
+            letters.append(mail.Mail("phone_silent", ref, addresses[p.id], p.display_name, link))
+    await _tell(db, letters)
 
 
 async def tell_admins(db: AsyncSession) -> None:
     """Once a week, how many people are still not in reach; who, says the list on the admin page."""
     now = datetime.now(UTC)
-    if not _time_for_mail(now):
+    if not _time_for_mail(now) or not (count := len(await _silent(db, now, ADMINS_AFTER))):
         return
-    last = await db.get(DoorState, WEEKLY, populate_existing=True)
-    if last and last.last_success and last.last_success > now - ADMINS_AGAIN:
-        return
-    count = len(await _silent(db, now, ADMINS_AFTER))
-    addresses = await people.emails(db)
-    admins = (await db.scalars(select(Person).where(Person.is_active.is_(True), Person.admin.is_(True)))).all()
-    link = f"{settings.public_url}/admin"
-    letters = [
-        mail.Mail(
-            "silent_phones", f"silent_phones:{p.id}:{now.date()}", addresses[p.id], p.display_name, link, count=count
-        )
-        for p in admins
-        if p.id in addresses
-    ]
-    await db.commit()
-    if count and letters and await mail.send(letters):
-        await doors.came(db, WEEKLY, detail={"count": count})
+    addresses, letters = await people.emails(db), []
+    for p in await db.scalars(select(Person).where(Person.is_active.is_(True), Person.admin.is_(True))):
+        if p.id in addresses and (ref := await notices.claim(db, f"silent_phones:{p.id}", ADMINS_AGAIN)):
+            link = f"{settings.public_url}/admin"
+            letters.append(mail.Mail("silent_phones", ref, addresses[p.id], p.display_name, link, count=count))
+    await _tell(db, letters)

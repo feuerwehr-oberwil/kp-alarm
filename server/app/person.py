@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .crew import people
 from .db import Base, engine, sessions
 from .models import Identity, Person
 from .sending.tables import SendPush
@@ -80,8 +81,10 @@ async def show(who: str) -> str:
 async def forget(who: str) -> str:
     async with sessions.begin() as db:
         person_id = (await _find(db, who, left=True)).id
+        if await people.lock(db, [person_id]):
+            raise SystemExit("back on the roster meanwhile: nothing was deleted")
         await db.execute(delete(SendPush).where(SendPush.person_id == str(person_id)))
-        await db.execute(delete(Person).where(Person.id == person_id))
+        await db.execute(delete(Person).where(Person.id == person_id, Person.is_active.is_(False)))
     return "Deleted, with every answer and receipt."
 
 

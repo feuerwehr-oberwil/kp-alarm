@@ -3,8 +3,9 @@
 Who an entry is: whoever has the file's own id, else whoever has another id that the entry lists (they got a new
 one from the publisher), else the one person with that name whom the publisher did not know by an id yet.
 
-⚠️ An entry that is not clear by that is a `Conflict`: it changes nothing, and nobody it can mean leaves by the
-file. An admin decides. So does one with the name of somebody who would leave by the same file.
+⚠️ An entry that is not clear by that is a `Conflict`: it changes nothing about anybody it can mean, here and in the
+other files (files.py · `Unclear`), until an admin decides. So does one with the name of somebody who would leave by
+the same file.
 
 Nobody is deleted here. Who left is inactive, and signed out by that (models.py). A partial file takes nobody away.
 """
@@ -20,9 +21,9 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 from sqlalchemy import and_, delete, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import Identity, Person
+from ..models import AdminLink, Identity, Invite, Person
 from ..settings import settings
-from .index import Provider
+from .index import Provider, Sha256
 
 
 class ExternalId(BaseModel):
@@ -69,6 +70,11 @@ class RosterSnapshot(BaseModel):
         return [(self.provider, entry.external_id), *((i.provider, i.external_id) for i in entry.identities)]
 
 
+def placeholder(person_id: uuid.UUID | str) -> str:
+    """An id of our own for somebody whom the publisher's ids do not name for sure. No file lists it."""
+    return f"~{person_id}"
+
+
 class MayBe(BaseModel):
     person_id: uuid.UUID
     name: str
@@ -91,10 +97,13 @@ class Conflict(BaseModel):
 
 
 class Decision(BaseModel):
-    """What an admin says about an entry in conflict. ``same``: it is this person. ``new``: it is none of them; who
-    is not in the file otherwise leaves like everybody else. ``left``: this person left; an active entry is somebody
-    new."""
+    """What an admin says about an entry in conflict. ``same``: it is this person. ``new``: it is none of them.
+    ``left``: this person left; an active entry is somebody new. Whoever loses an id by it is judged like everybody
+    who is missing from the file."""
 
+    #: ``provider`` and ``used`` of the roster file that the admin saw
+    provider: Provider
+    sha256: Sha256
     external_id: str = Field(max_length=255)
     what: Literal["same", "new", "left"]
     #: one of ``people``, for ``same`` and ``left``
@@ -112,6 +121,10 @@ class Decision(BaseModel):
         )
 
 
+class DecisionOverError(Exception):
+    """The roster is another one by now, or nobody asks that any more."""
+
+
 @dataclass
 class Plan:
     """What a file changes. Nothing is written before ``apply``."""
@@ -120,12 +133,18 @@ class Plan:
     people: list[tuple[Entry, Person | None]] = field(default_factory=list)
     leaving: list[Person] = field(default_factory=list)
     conflicts: list[Conflict] = field(default_factory=list)
+    #: ``(provider, id)`` of each entry in conflict: they name nobody for sure
+    unclear_ids: set[tuple[str, str]] = field(default_factory=set)
+    #: who loses the publisher's id to somebody else, by a decision
+    unlisted: list[Person] = field(default_factory=list)
+    #: whose ids a decision changes
+    rebound: set[uuid.UUID] = field(default_factory=set)
     active_before: int = 0
 
     @property
     def active_after(self) -> int:
         there = {p.id for entry, p in self.people if p and entry.active and not p.is_active}
-        new = sum(1 for entry, p in self.people if p is None)
+        new = sum(1 for entry, p in self.people if p is None and entry.active)
         return self.active_before - len(self.leaving) + len(there) + new
 
 
@@ -149,9 +168,21 @@ async def _known(db: AsyncSession) -> tuple[list[Person], dict[uuid.UUID, dict[s
     return list(await db.scalars(select(Person).execution_options(populate_existing=True))), ids
 
 
-async def plan(db: AsyncSession, file: RosterSnapshot) -> Plan:
+async def plan(db: AsyncSession, file: RosterSnapshot, decision: Decision | None = None) -> Plan:
+    """DecisionOverError when no conflict of this file is the one that was decided."""
     known, ids = await _known(db)
-    owner = {pair: p for p in known for pair in ids[p.id].items()}
+    out = _plan(known, ids, file, None)
+    if decision is None:
+        return out
+    if not any(map(decision.fits, out.conflicts)):
+        raise DecisionOverError
+    return _plan(known, ids, file, decision)
+
+
+def _plan(
+    known: list[Person], stored: dict[uuid.UUID, dict[str, str]], file: RosterSnapshot, decision: Decision | None
+) -> Plan:
+    ids = {p.id: dict(stored.get(p.id, {})) for p in known}
     by_name: dict[str, dict[uuid.UUID, Person]] = defaultdict(dict)
     for p in known:
         by_name[_name(p.display_name)][p.id] = p
@@ -159,6 +190,29 @@ async def plan(db: AsyncSession, file: RosterSnapshot) -> Plan:
     out = Plan(active_before=sum(p.is_active for p in known))
     taken: set[uuid.UUID] = set()
     held: set[uuid.UUID] = set()
+    entries = file.people
+    decided = next((p for p in known if decision and p.id == decision.person_id), None)
+    chosen: Person | None = None  # who the decided entry is, None = somebody new
+    if decision:
+        entry = next(e for e in file.people if e.external_id == decision.external_id)
+        entries = [e for e in file.people if e is not entry]
+        chosen = None if decision.what == "left" and entry.active else decided
+        for provider, external_id in file.ids(entry):
+            for p in known:
+                if p is chosen or ids[p.id].get(provider) != external_id:
+                    continue
+                out.rebound.add(p.id)
+                del ids[p.id][provider]
+                if provider == file.provider:
+                    ids[p.id][provider] = placeholder(p.id)
+                    out.unlisted.append(p)
+        if chosen:
+            ids[chosen.id].update(file.ids(entry))
+        if decided:
+            taken.add(decided.id)
+            out.rebound.add(decided.id)
+        out.people.append((entry, chosen))
+    owner = {pair: p for p in known for pair in ids[p.id].items()}
 
     def take(entry: Entry, person: Person) -> None:
         taken.add(person.id)
@@ -168,6 +222,7 @@ async def plan(db: AsyncSession, file: RosterSnapshot) -> Plan:
         those = sorted(may_be, key=lambda p: p.display_name)
         held.update(p.id for p in those)
         if entry.active or any(p.is_active for p in those):
+            out.unclear_ids.update(file.ids(entry))
             out.conflicts.append(
                 Conflict(
                     external_id=entry.external_id,
@@ -182,7 +237,7 @@ async def plan(db: AsyncSession, file: RosterSnapshot) -> Plan:
         return any(ids[person.id].get(i.provider, i.external_id) != i.external_id for i in entry.identities)
 
     # All ids first, so that no name takes a person whom another entry has by id.
-    hits = [{owner[pair].id: owner[pair] for pair in file.ids(entry) if pair in owner} for entry in file.people]
+    hits = [{owner[pair].id: owner[pair] for pair in file.ids(entry) if pair in owner} for entry in entries]
     claimed = Counter(person_id for those in hits for person_id in those)
 
     def is_by_id(entry: Entry, person: Person) -> bool:
@@ -193,7 +248,7 @@ async def plan(db: AsyncSession, file: RosterSnapshot) -> Plan:
         return (own == entry.external_id or alone) and not other_ids(entry, person)
 
     by_names = []
-    for entry, those in zip(file.people, hits, strict=True):
+    for entry, those in zip(entries, hits, strict=True):
         person = next(iter(those.values()), None)
         if person is None:
             by_names.append((entry, {i: p for name in _names(entry) for i, p in by_name[name].items()}))
@@ -221,9 +276,13 @@ async def plan(db: AsyncSession, file: RosterSnapshot) -> Plan:
         elif entry.active:
             out.people.append((entry, None))
 
-    # ⚠️ Whom an unclear entry can mean stays, whatever else the file says.
+    # ⚠️ Whom an unclear entry can mean stays, whatever else the file says. Only an admin's word is more.
+    if decided:
+        held.discard(decided.id)
     out.people = [(entry, p) for entry, p in out.people if p is None or entry.active or p.id not in held]
     out.leaving = [p for entry, p in out.people if p and p.is_active and not entry.active]
+    if decided and decided.is_active and chosen is None and decided not in out.leaving:
+        out.leaving.append(decided)
     if file.complete:
         for p in known:
             own = ids[p.id].get(file.provider)
@@ -245,28 +304,11 @@ def _new(entry: Entry) -> Person:
     return Person(display_name=entry.display_name, rank=entry.rank, is_active=entry.active, rings=not settings.trial)
 
 
-async def decide(db: AsyncSession, file: RosterSnapshot, decision: Decision) -> None:
-    """Write what an admin said about an entry in conflict, as ids: so it holds for each later file. The caller
-    makes the plan again. Nothing happens when that conflict is not there any more."""
-    entry = next((e for e in file.people if e.external_id == decision.external_id), None)
-    if entry is None or not any(decision.fits(c) for c in (await plan(db, file)).conflicts):
-        return
-    person = await db.get(Person, decision.person_id) if decision.person_id else None
-    if person and decision.what == "left":
-        person.is_active = False
-        await db.flush()
-        if entry.active:
-            person = None  # then the entry is somebody else
-    if person is None:
-        person = _new(entry)
-        db.add(person)
-        await db.flush()
-    await _give_ids(db, person, file.ids(entry))
-
-
 async def apply(db: AsyncSession, file: RosterSnapshot, todo: Plan) -> None:
     """Write the plan. The caller holds the lock of the station's files and commits."""
     _, ids = await _known(db)
+    for loser in todo.unlisted:
+        await _give_ids(db, loser, [(file.provider, placeholder(loser.id))])
     # in one order, like every other lock of people (crew/people.py · ``lock``)
     for entry, person in sorted(todo.people, key=lambda pair: str(pair[1].id) if pair[1] else ""):
         if person is None:
@@ -282,3 +324,8 @@ async def apply(db: AsyncSession, file: RosterSnapshot, todo: Plan) -> None:
     for person in todo.leaving:
         person.is_active = False
     await db.flush()
+    if todo.rebound:
+        # A link that is on its way can lie in the mailbox of somebody else.
+        await db.scalars(select(Person.id).where(Person.id.in_(todo.rebound)).order_by(Person.id).with_for_update())
+        await db.execute(delete(Invite).where(Invite.person_id.in_(todo.rebound), Invite.used_at.is_(None)))
+        await db.execute(delete(AdminLink).where(AdminLink.person_id.in_(todo.rebound)))

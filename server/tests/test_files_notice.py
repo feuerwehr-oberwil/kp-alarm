@@ -5,9 +5,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app import jobs, ringing
-from app.models import DoorState
+from app.models import DoorState, Notice
 from app.station import files
-from tests.support import admin_browser, configure, publish
+from tests.support import admin_browser, configure, group, publish
 
 CREW = [{"external_id": str(n), "display_name": f"Muster {n}"} for n in range(1, 11)]
 
@@ -41,9 +41,12 @@ async def read(db, monkeypatch, tmp_path):
 
 async def _later(db, **time: float) -> None:
     """So much time passed for the notice, and the job looks again."""
+    back = timedelta(**time)
     row = await db.get_one(DoorState, jobs.FILES_NOTICE, populate_existing=True)
-    back = {k: datetime.fromisoformat(v) - timedelta(**time) for k, v in row.detail.items() if k != "what"}
-    row.detail = {**row.detail, **{k: v.isoformat() for k, v in back.items()}}
+    row.detail = {**row.detail, "since": (datetime.fromisoformat(row.detail["since"]) - back).isoformat()}
+    if notice := await db.get(Notice, jobs.FILES_NOTICE, populate_existing=True):
+        notice.tried_at -= back
+        notice.sent_at = notice.sent_at and notice.sent_at - back
     await db.commit()
     await jobs._files_notice(db)
     await db.commit()
@@ -80,9 +83,38 @@ async def test_each_fault_has_a_word_and_is_told(read, told, entries, how, word)
     assert await read(*entries, **how) == word and len(told) == 1
 
 
-async def test_files_that_did_not_change_for_long_are_fine_while_the_index_is_renewed(read, told):
-    old = datetime.now(UTC) - timedelta(days=200)
-    assert await read(*CREW, at=old, renewed=datetime.now(UTC)) is None and told == []
+async def test_a_fresh_index_hides_no_old_or_missing_roster(read, told, monkeypatch, tmp_path, db):
+    old = datetime.now(UTC) - timedelta(days=4)
+    assert await read(*CREW, at=old, renewed=datetime.now(UTC)) == "too_old" and len(told) == 1
+    assert await read(*CREW) is None
+    configure(monkeypatch, station_index_url=publish(tmp_path, contacts=[]))
+    await files.run(db)
+    door = await db.get_one(DoorState, "people", populate_existing=True)
+    assert files.weak(door.detail) == "missing"
+
+
+async def test_a_notice_that_failed_goes_again_and_two_processes_send_one(db, read, told, monkeypatch):
+    await read(*CREW)
+    works = ringing.ThisStation.tell
+
+    async def fails(_self, _text: str) -> bool:
+        return False
+
+    monkeypatch.setattr(ringing.ThisStation, "tell", fails)
+    await read(*CREW[:5])
+    ref = (await db.get_one(Notice, jobs.FILES_NOTICE)).ref
+    monkeypatch.setattr(ringing.ThisStation, "tell", works)
+    await jobs._files_notice(db)  # the other process, while the first is at it
+    assert told == []
+    await _later(db, hours=1)
+    assert len(told) == 1 and (await db.get_one(Notice, jobs.FILES_NOTICE, populate_existing=True)).ref == ref
+
+
+async def test_the_log_quotes_nothing_of_the_files(db, monkeypatch, tmp_path, caplog):
+    for groups in ([{**group("g1"), "name": "Secret name"}, group("g2")], [group("g2")]):
+        configure(monkeypatch, station_index_url=publish(tmp_path, groups=groups))
+        await files.run(db)
+    assert "group_gone" in caplog.text and "Secret" not in caplog.text and "g1" not in caplog.text
 
 
 async def test_files_that_cannot_be_read_are_told_after_a_day(db, read, told, monkeypatch, tmp_path):

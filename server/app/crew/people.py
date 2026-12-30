@@ -20,6 +20,7 @@ from ..models import (
     EndedSession,
     Invite,
     InviteClick,
+    Notice,
     Person,
     PhoneSession,
     end_sessions,
@@ -33,13 +34,15 @@ OFFICERS_KEY = "officers"
 PhoneState = Literal["ready", "shown_only", "unknown", "silent"]
 #: How long the word of a phone about itself counts, when nobody asks it.
 CHECKED_FOR = timedelta(days=30)
-#: How long a phone that is asked every day may say nothing, and for how long it must have been asked by then.
+#: How long a phone that is asked every day may say nothing. ⚠️ And no phone counts as out of touch before the server
+#: watched it for so long (``Device.watched_since``), and waited so long for the answer to its question.
 SILENT_AFTER = timedelta(days=3)
-ASKED_FOR = timedelta(days=1)
 #: How long a click on «Einladen» is remembered, so that its late repeat makes no new link.
 KEEP_CLICKS = timedelta(days=400)
 #: How long the server knows that a session was ended.
 KEEP_ENDED = timedelta(days=400)
+#: longer than any notice waits before it goes out again
+KEEP_NOTICES = timedelta(days=60)
 #: How long somebody who left the roster stays stored, with their answers to old alarms.
 KEEP_LEAVERS = timedelta(days=400)
 
@@ -121,10 +124,10 @@ def out_of_touch(device: Device, now: datetime) -> bool:
     """So long without a word that nobody can say whether it still rings. A phone is only expected to speak up by
     itself once it was asked (crew/watch.py), so a server that stood still for days calls nobody silent."""
     asked = device.asked_since
-    waits = asked is not None and device.last_seen_at < asked < now - ASKED_FOR
+    waits = asked is not None and device.last_seen_at < asked < now - SILENT_AFTER
     # without a token the push service knows it no more: there is nothing to ask
     quiet = SILENT_AFTER if waits or not device.push_token else CHECKED_FOR
-    return device.last_seen_at < now - quiet
+    return device.last_seen_at < now - quiet and device.watched_since < now - SILENT_AFTER
 
 
 def phone_state(device: Device, *, missed: bool = False) -> PhoneState:
@@ -170,19 +173,23 @@ async def end_phones(
     db: AsyncSession, person_id: uuid.UUID, device_id: str | None = None, session_id: uuid.UUID | None = None
 ) -> bool:
     """End one phone of this person, one session (a browser has no phone), or everything they are signed in on, the
-    admin page too. A phone goes with its push token and text key. The rest that a lost phone may hold goes in each
+    admin page too. A phone goes with its push token and text key, and with its session unless another phone hangs on
+    that. The rest that a lost phone may hold goes in each
     case (``PERSONAL_SECRETS``). False = this person has no such phone or session.
     """
     await lock(db, [person_id])
     which = [PhoneSession.person_id == person_id]
     if device_id is not None:
-        phone = select(Device.session_id).where(Device.id == device_id, Device.person_id == person_id)
-        which.append(PhoneSession.id.in_(phone))
+        phone = delete(Device).where(Device.id == device_id, Device.person_id == person_id)
+        ended = phone.returning(Device.session_id).execution_options(synchronize_session=False)
+        if (session_id := await db.scalar(ended)) is None:
+            return False
+        which.append(PhoneSession.id.not_in(select(Device.session_id)))
     if session_id is not None:
         which.append(PhoneSession.id == session_id)
-    everywhere = len(which) == 1
+    everywhere = session_id is None
     done = await execute_dml(db, end_sessions(*which))
-    if not everywhere and not done.rowcount:
+    if device_id is None and not everywhere and not done.rowcount:
         return False
     gone = [delete(t).where(t.person_id == person_id) for t in PERSONAL_SECRETS]
     if everywhere:
@@ -212,6 +219,8 @@ async def clean_up(db: AsyncSession) -> None:
     tables = (PhoneSession, *OF_MEMBERS)
     ended = delete(EndedSession).where(EndedSession.ended_at < now - KEEP_ENDED)
     await execute_dml(db, ended.execution_options(synchronize_session=False))
+    told = delete(Notice).where(Notice.tried_at < now - KEEP_NOTICES)
+    await execute_dml(db, told.execution_options(synchronize_session=False))
     those = union(
         old,
         select(Invite.person_id).where(dead_link),

@@ -2338,6 +2338,54 @@
       }
     },
     "/api/admin/people/ring-all": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Whom Ring All Means",
+        "description": "What «switch everybody on» would do now, for the question before it.",
+        "operationId": "whom_ring_all_means_api_admin_people_ring_all_get",
+        "parameters": [
+          {
+            "name": "admin_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Admin Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RingAllOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "tags": [
           "admin"
@@ -2925,7 +2973,7 @@
           "admin"
         ],
         "summary": "Sync Now",
-        "description": "Read the station's files now. ``release`` takes one file that was held back, and only that one. ``decision``\nsays who an entry of the roster is; 409 when nobody asks that any more.",
+        "description": "Read the station's files now. ``release`` takes one file that was held back, and only that one. ``decision``\nsays who an entry of the roster is; 409 when the roster is another one by now, or nobody asks that any more.",
         "operationId": "sync_now_api_admin_sync_post",
         "parameters": [
           {
@@ -4032,6 +4080,16 @@
       },
       "Decision": {
         "properties": {
+          "provider": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{1,31}$",
+            "title": "Provider"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256"
+          },
           "external_id": {
             "type": "string",
             "maxLength": 255,
@@ -4061,11 +4119,13 @@
         },
         "type": "object",
         "required": [
+          "provider",
+          "sha256",
           "external_id",
           "what"
         ],
         "title": "Decision",
-        "description": "What an admin says about an entry in conflict. ``same``: it is this person. ``new``: it is none of them; who\nis not in the file otherwise leaves like everybody else. ``left``: this person left; an active entry is somebody\nnew."
+        "description": "What an admin says about an entry in conflict. ``same``: it is this person. ``new``: it is none of them.\n``left``: this person left; an active entry is somebody new. Whoever loses an id by it is judged like everybody\nwho is missing from the file."
       },
       "DeviceIn": {
         "properties": {
@@ -4668,6 +4728,28 @@
               }
             ],
             "title": "Sha256"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "used": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used"
           },
           "unclear": {
             "type": "integer",
@@ -5849,6 +5931,7 @@
                 "enum": [
                   "refused",
                   "held",
+                  "missing",
                   "unreadable",
                   "too_old",
                   "conflicts"
@@ -6186,6 +6269,14 @@
             "type": "integer",
             "title": "Switched On"
           },
+          "undecided": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Undecided",
+            "default": []
+          },
           "left_off": {
             "items": {
               "type": "string"
@@ -6199,7 +6290,8 @@
           "switched_on",
           "left_off"
         ],
-        "title": "RingAllOut"
+        "title": "RingAllOut",
+        "description": "``GET``: what the switch would do. ``POST``: what it did."
       },
       "SessionIn": {
         "properties": {
