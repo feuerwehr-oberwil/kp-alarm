@@ -13,7 +13,8 @@ from app import mail, ringing
 from app.crew import devices, people
 from app.db import sessions
 from app.keys import hash_secret
-from app.models import Device, DoorState, Identity, Invite, PhoneSession, Snapshot
+from app.models import Absence, Device, DoorState, Identity, Invite, Person, PhoneSession, Snapshot
+from app.person import forget, show
 from app.station import files
 from tests.support import (
     FIXTURES,
@@ -668,6 +669,45 @@ async def test_a_member_mutes_a_phone(station, db):
     # an app that says nothing about it changes nothing
     assert await seen("phone-0001", first) == ([], False, True, False, True)
     assert await seen("phone-0001", first, muted=False) == (["phone-0001"], True, True, True, False)
+
+
+async def test_who_leaves_keeps_nothing_for_a_return_and_goes_after_a_while(station, db):
+    anna = station["anna"]
+    page, member = await admin_browser(db, anna), await sign_in(db, anna)
+    until = datetime.now(UTC) + timedelta(days=9)
+    away = {"from": datetime.now(UTC).isoformat(), "to": until.isoformat()}
+    assert (await member.post("/api/crew/absences", json=away)).status_code == 201
+    anna.is_active = False
+    await db.commit()
+    assert anna.left_at and anna.admin is False and (await db.scalars(select(Absence))).all() == []
+    assert "Muster Anna" in await show("1")
+    anna.is_active = True
+    await db.commit()
+    assert (anna.left_at, anna.admin) == (None, False)
+    assert (await page.get("/api/admin/me")).status_code == 401
+
+    for days, there in ((399, 3), (401, 2)):
+        anna.is_active = False
+        await db.commit()
+        anna.left_at = datetime.now(UTC) - timedelta(days=days)
+        await db.commit()
+        await people.clean_up(db)
+        await db.commit()
+        assert len((await db.scalars(select(Person.id))).all()) == there
+
+
+async def test_only_who_left_can_be_forgotten(station, db):
+    member = await sign_in(db, station["anna"])
+    await member.put("/api/crew/devices/phone-0001", json=device(push_token="secret-token"))
+    told = await show("Muster Anna")
+    assert "p1@example.org" in told and "phone-0001" in told
+    assert "secret-token" not in told and PAYLOAD_KEY not in told
+    with pytest.raises(SystemExit):
+        await forget("Muster Anna")
+    station["anna"].is_active = False
+    await db.commit()
+    await forget("Muster Anna")
+    assert "Muster Anna" not in (await db.scalars(select(Person.display_name))).all()
 
 
 async def test_a_phone_whose_session_is_over_does_not_ring(station, db):

@@ -7,11 +7,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal, get_args
 
-from sqlalchemy import Select, delete, select, union
+from sqlalchemy import Select, delete, select, union, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import execute_dml
-from ..models import PERSONAL_SECRETS, Device, Invite, InviteClick, Person, PhoneSession
+from ..models import OF_MEMBERS, PERSONAL_SECRETS, Device, Invite, InviteClick, Person, PhoneSession
 from ..station import files
 
 #: The group whose members may write messages.
@@ -23,6 +23,8 @@ PhoneState = Literal["ready", "shown_only", "unknown", "silent"]
 CHECKED_FOR = timedelta(days=30)
 #: How long a click on «Einladen» is remembered, so that its late repeat makes no new link.
 KEEP_CLICKS = timedelta(days=400)
+#: How long somebody who left the roster stays stored, with their answers to old alarms.
+KEEP_LEAVERS = timedelta(days=400)
 
 
 @dataclass(frozen=True)
@@ -157,17 +159,23 @@ async def end_phones(db: AsyncSession, person_id: uuid.UUID, device_id: str | No
 
 
 async def clean_up(db: AsyncSession) -> None:
-    """Remove the sessions that ran out, with their phones. For who left the roster it repeats what
-    their change already did (models.py · ``_sign_out_who_left``). The caller commits.
+    """Remove the sessions that ran out, with their phones, and who left long ago with everything of theirs. For who
+    left since it repeats what their change already did (models.py). The caller commits.
     """
     now = datetime.now(UTC)
+    inactive = Person.is_active.is_(False)
+    for stmt in (
+        update(Person).where(inactive, Person.left_at.is_(None)).values(left_at=now, admin=False),
+        delete(Person).where(inactive, Person.left_at < now - KEEP_LEAVERS),
+    ):
+        await execute_dml(db, stmt.execution_options(synchronize_session=False))
     clicks = delete(InviteClick).where(InviteClick.created_at < now - KEEP_CLICKS)
     await execute_dml(db, clicks.execution_options(synchronize_session=False))
     # an old link stays a while: a click sent again learns that it was used
     dead_link = Invite.expires_at < now - timedelta(days=30)
     old = select(PhoneSession.person_id).where(PhoneSession.expires_at <= now)
-    left = select(Person.id).where(Person.is_active.is_(False))
-    tables = (PhoneSession, *PERSONAL_SECRETS)
+    left = select(Person.id).where(inactive)
+    tables = (PhoneSession, *OF_MEMBERS)
     those = union(
         old,
         select(Invite.person_id).where(dead_link),

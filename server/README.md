@@ -150,3 +150,13 @@ python -m app.admin "Muster Anna"   # a name on the roster, or an id
 ```
 
 prints a link that works once, for 15 minutes.
+
+## What is stored about one person
+
+```bash
+python -m app.person show "Muster Anna"     # everything, as JSON
+python -m app.person forget "Muster Anna"   # deletes it; only for who left the roster
+```
+
+Who leaves the roster is signed out at once and loses the mark `admin`, their status and their absences. 400 days later
+the person is deleted, with their answers and receipts.

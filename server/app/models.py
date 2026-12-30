@@ -1,7 +1,7 @@
 """Every table but the ones of sending (sending/tables.py). Imported by Alembic."""
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import (
@@ -376,14 +376,26 @@ class MessagePerson(Base):
 PERSONAL_SECRETS = (Invite, Calendar)
 
 
+#: What a person said or did as a member. It goes when they leave the roster.
+OF_MEMBERS = (*PERSONAL_SECRETS, Status, Absence)
+
+
+@event.listens_for(Person, "before_update")
+def _leaves_or_comes_back(_mapper: Any, _connection: Connection, person: Person) -> None:
+    """⚠️ The mark ``admin`` does not wait for somebody who comes back years later."""
+    if inspect(person).attrs.is_active.history.has_changes():
+        person.left_at = None if person.is_active else datetime.now(UTC)
+        person.admin = person.admin and person.is_active
+
+
 @event.listens_for(Person, "after_update")
 def _sign_out_who_left(_mapper: Any, connection: Connection, person: Person) -> None:
     """End a person's sessions, phones and links in the same transaction that takes them off the roster,
     whoever writes it. So somebody who comes back needs a new invitation. The UPDATE of the row is the
-    lock of crew/people.py · ``lock``. The mark ``admin`` ends the same way."""
+    lock of crew/people.py · ``lock``. Without the mark ``admin`` the admin page ends the same way."""
     changed = inspect(person).attrs
     if not person.is_active and changed.is_active.history.has_changes():
-        tables: tuple[type[Base], ...] = (PhoneSession, *PERSONAL_SECRETS, AdminLink, AdminSession)
+        tables: tuple[type[Base], ...] = (PhoneSession, *OF_MEMBERS, AdminLink, AdminSession)
     elif not person.admin and changed.admin.history.has_changes():
         tables = (AdminLink, AdminSession)
     else:
