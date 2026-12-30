@@ -64,6 +64,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         CrewFence.shared.off(tell: false)
         CrewSender.shared.clear()
         CrewNotices.clear()
+        PageFiles.clear()
         let device = "ios-\(UUID().uuidString.lowercased())"
         box.begin(device, sound: box.setup.sound)
         CrewSecrets.set(CrewSecret(member: device, key: key, pass: pass))
@@ -158,7 +159,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         let now = await present(), plist = Bundle.main.infoDictionary ?? [:]
         var body: [String: Any] = [
             "platform": "ios", "push_token": now.token ?? NSNull(), "payload_key": secret.key.base64EncodedString(), "checks": now.checks, "muted": now.muted,
-            "app_version": "\(plist["CFBundleShortVersionString"] ?? "")+\(plist["CFBundleVersion"] ?? "")",
+            "app_version": "\(plist["CFBundleShortVersionString"] ?? "")+\(plist["CFBundleVersion"] ?? "")", "build": build, "proto": proto, "model": CrewModel.name,
         ]
         box.tells()
         func say() async -> (status: Int, body: Data)? {
@@ -181,6 +182,10 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         } else { box.setup.tries = nil }
         tell("state")
     }
+
+    private static let build = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String).flatMap { Int($0) } ?? 0
+    /// the form of the push that this app reads (push/)
+    private static let proto = 2
 
     /// What the station should know of this phone now.
     private static func present() async -> CrewBox.Told {
@@ -252,6 +257,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         CrewSender.shared.clear()
         CrewNotices.clear()
         CrewSound.stop()
+        PageFiles.clear()
         CrewSecrets.set(nil)
         box.clear()
         // ⚠️ after `clear`: from then on the extension starts none
@@ -272,7 +278,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         Task {
             let now = await Self.present(), setup = Self.box.setup, area = Self.box.area
             call.resolve([
-                "deviceId": setup.deviceId ?? "", "registered": Self.box.registered(now), "muted": now.muted, "checks": now.checks, "sound": setup.sound ?? CrewAlarm.sound,
+                "deviceId": setup.deviceId ?? "", "registered": Self.box.registered(now), "muted": now.muted, "build": Self.build, "checks": now.checks, "sound": setup.sound ?? CrewAlarm.sound,
                 "area": ["on": area != nil, "inside": area?.inside.map { $0 as Any } ?? NSNull(), "version": area?.version.map { $0 as Any } ?? NSNull()], "waiting": Self.box.unsent().count,
             ])
         }

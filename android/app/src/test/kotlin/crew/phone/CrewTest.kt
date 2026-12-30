@@ -973,6 +973,8 @@ class CrewTest {
         assertTrue(CrewSync.round(context))
         val body = asked.last().body()
         assertEquals("token", body.getString("push_token"))
+        assertEquals(2 to BuildConfig.VERSION_CODE, body.getInt("proto") to body.getInt("build"))
+        assertEquals(CrewSync.model(), body.getString("model"))
         assertEquals(32, Base64.decode(body.getString("payload_key"), Base64.DEFAULT).size)
         assertEquals(setOf("notifications", "loud", "battery", "location", "unused"), body.getJSONObject("checks").keys().asSequence().toSet())
         assertTrue(CrewSync.registered(context))
@@ -1002,6 +1004,14 @@ class CrewTest {
         assertTrue(daily.isPersisted && daily.intervalMillis == 24 * 3600_000L)
         CrewPhone.clear(context)
         assertTrue("without a member nothing asks", jobs.allPendingJobs.none { it.isPeriodic })
+    }
+
+    @Test fun `the phone's name is maker and model, once each`() {
+        for ((maker, model, name) in listOf(Triple("samsung", "SM-S911B", "Samsung SM-S911B"), Triple("Nokia", "Nokia G22", "Nokia G22"), Triple("x", "y".repeat(80), "X " + "y".repeat(58)))) {
+            ShadowBuild.setManufacturer(maker)
+            ShadowBuild.setModel(model)
+            assertEquals(name, CrewSync.model())
+        }
     }
 
     @Test fun `a Xiaomi phone says when its own switch keeps the alarm off the lock screen`() {
@@ -1101,7 +1111,10 @@ class CrewTest {
     @Test fun `leaving the station takes the member's part along`() {
         receive(push())
         CrewStore.sound(context, "bell")
+        val shared = File(context.cacheDir, "Plan.pdf").apply { writeText("x") }
+        val web = File(context.cacheDir, "WebView").apply { mkdirs() }
         assertTrue(StationWipe.ownData(context))
+        assertTrue("an attachment goes, the web view's own folder stays", !shared.exists() && web.exists())
         assertTrue(context.getSharedPreferences("crew", Context.MODE_PRIVATE).all.isEmpty())
         assertTrue(context.createDeviceProtectedStorageContext().getSharedPreferences("crew-open", Context.MODE_PRIVATE).all.isEmpty())
         assertFalse(CrewStore.active(context))

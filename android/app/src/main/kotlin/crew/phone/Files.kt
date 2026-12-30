@@ -24,4 +24,7 @@ fun InputStream.readUpTo(limit: Int): ByteArray {
     }
 }
 
+/** The files the page shared or opened. The web view's own cache is not the app's to touch. Whether all is gone. */
+fun Context.clearCache() = cacheDir.listFiles().orEmpty().filterNot { it.name.contains("webview", ignoreCase = true) }.map { it.deleteRecursively() }.all { it }
+
 fun Context.mainExecutorCompat() = ContextCompat.getMainExecutor(this)

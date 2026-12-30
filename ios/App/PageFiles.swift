@@ -10,7 +10,9 @@ class PageFiles: CAPPlugin, CAPBridgedPlugin {
     static let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("shared", isDirectory: true)
 
     /// Handed over by then: none waits for the next start.
-    override func load() { try? FileManager.default.removeItem(at: Self.folder) }
+    override func load() { Self.clear() }
+    /// Also with the sign-out: an attachment is the member's.
+    static func clear() { try? FileManager.default.removeItem(at: folder) }
 
     @objc func writeFile(_ call: CAPPluginCall) {
         guard let name = call.getString("path"), !name.isEmpty, !name.hasPrefix("."), !name.contains("/"), let data = call.getString("data").flatMap({ Data(base64Encoded: $0) }) else { return call.reject("No file") }

@@ -386,6 +386,11 @@ final class CrewCallTests: XCTestCase {
         XCTAssertEqual(ask?.allHTTPHeaderFields ?? [:], [:])
     }
 
+    func testAModelTheTableDoesNotKnowKeepsItsNumber() {
+        XCTAssertEqual(["iPhone15,2", "iPhone99,1"].map(CrewModel.name), ["iPhone 14 Pro", "iPhone99,1"])
+        XCTAssertFalse(CrewModel.name.isEmpty)
+    }
+
     func testWhatIsTriedAgain() {
         let own = Data(#"{"detail":{"code":"too_late"}}"#.utf8), foreign = Data(#"{"detail":"Forbidden"}"#.utf8), page = Data("<html>Bitte anmelden</html>".utf8), alarm = Data(#"{"id":"a","my_answer":"coming"}"#.utf8)
         XCTAssertEqual([401, 408, 429, 503].map { CrewCall.outcome($0, own) }, Array(repeating: .later, count: 4))

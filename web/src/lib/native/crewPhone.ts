@@ -28,6 +28,8 @@ export interface CrewPhoneState {
   waiting: number
   /** the member switched the alarms off on this phone (`setMuted`) */
   muted: boolean
+  /** the number of this build, only growing: the page compares it with the server's `min_app`. Absent in an older app */
+  build?: number
 }
 
 /** An alarm as this phone received it, readable without the station. Times are ISO 8601. */
@@ -79,7 +81,7 @@ export interface CrewPhonePlugin {
   setAreas(o: { areas: MultiPolygon | null; version?: string | null }): Promise<void>
   /** Opens KP Front on this phone, without it `url` in the browser. Rejects when neither opens. */
   openEinsatz(o: { url: string }): Promise<void>
-  /** The member is out: key, alarms, queue, areas and fences go. */
+  /** The member is out: key, alarms, queue, areas, fences and shared files go. */
   stop(): Promise<void>
   /** An alarm arrived, changed or was tapped – also the tap that started the app: the phone keeps
    *  that one until somebody listens (`retainUntilConsumed`). */

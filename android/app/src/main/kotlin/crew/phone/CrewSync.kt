@@ -10,6 +10,7 @@ import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import android.content.ComponentName
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
@@ -36,6 +37,10 @@ object CrewSync {
     /** The station's codes behind a 401: it ended this session, or it does not know it. */
     private const val SIGNED_OUT = "signed_out"
     private const val UNKNOWN = "session_unknown"
+    /** the form of the push that this app reads (push/) */
+    private const val PROTO = 2
+    /** What a person calls this phone, to tell a lost one from the new one. ⚠️ Never a serial number or the owner's own name for it. */
+    internal fun model() = (if (Build.MODEL.startsWith(Build.MANUFACTURER, ignoreCase = true)) Build.MODEL else "${Build.MANUFACTURER} ${Build.MODEL}").replaceFirstChar(Char::uppercase).take(60)
     /** the checks that every server takes */
     private val OLDEST = arrayOf("notifications", "loud", "battery", "location")
     private val line = Executors.newSingleThreadExecutor()
@@ -235,7 +240,8 @@ object CrewSync {
             CrewStore.identity(context).second to CrewChecks.all(context)
         }
         fun say(checks: JSONObject) = ask("PUT", "devices/$phone", JSONObject().put("platform", "android").put("push_token", token!!.ifEmpty { JSONObject.NULL })
-            .put("payload_key", key).put("app_version", BuildConfig.VERSION_NAME).put("checks", checks).put("muted", muted).toString())
+            .put("payload_key", key).put("app_version", BuildConfig.VERSION_NAME).put("build", BuildConfig.VERSION_CODE).put("proto", PROTO).put("model", model())
+            .put("checks", checks).put("muted", muted).toString())
         // a server from before a check refuses all of it because of that one
         val reply = say(checks).let { if (it.status == 422) say(JSONObject(checks, OLDEST)) else it }
         synchronized(CrewAlarms) { if (reply.status in 200..299 && CrewStore.device(context) == phone) CrewStore.confirmed(context, "${token!!.isNotEmpty()} ${said(checks, muted)}") }

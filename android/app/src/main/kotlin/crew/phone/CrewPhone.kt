@@ -132,7 +132,7 @@ class CrewPhone : Plugin() {
         .put("deviceId", CrewStore.device(context)).put("registered", CrewSync.registered(context))
         // without a member no channel is made, so nothing is looked at
         .put("checks", if (CrewStore.active(context)) CrewChecks.all(context) else JSONObject().put("notifications", false).put("loud", false).put("battery", false).put("location", false))
-        .put("xiaomi", Xiaomi.here).put("sound", CrewStore.sound(context)).put("muted", CrewStore.muted(context))
+        .put("xiaomi", Xiaomi.here).put("sound", CrewStore.sound(context)).put("muted", CrewStore.muted(context)).put("build", BuildConfig.VERSION_CODE)
         .put("area", JSObject().put("on", CrewStore.areas(context) != null).put("inside", CrewStore.inside(context) ?: JSONObject.NULL).put("version", CrewStore.areaVersion(context) ?: JSONObject.NULL))
         .put("waiting", CrewStore.words(context).count { it.key.startsWith("answer:") }))
 
@@ -297,14 +297,14 @@ class CrewPhone : Plugin() {
         /** [refused]: the station does not take it, and nobody tries again. */
         fun answered(id: String, answer: String, sent: Boolean, refused: Boolean = false) { page?.notifyListeners("answer", JSObject().put("alarmId", id).put("answer", answer).put("sent", sent).put("refused", refused)) }
 
-        /** The member is out: key, alarms, queue, areas and fences go. Whether all of it is gone. */
+        /** The member is out: key, alarms, queue, areas, fences and shared files go. Whether all of it is gone. */
         fun clear(context: Context): Boolean = synchronized(CrewAlarms) {
             // not between two steps of a push that arrives now
             CrewAreas.clear(context)
             CrewAlarms.clear(context)
             WhenOnline.CREW.cancel(context)
             CrewSync.clear(context)
-            CrewStore.clear(context)
+            context.clearCache() and CrewStore.clear(context)
         }
     }
 }
