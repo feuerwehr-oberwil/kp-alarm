@@ -5,12 +5,12 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Path, Query, Request, Response, status
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
 from sqlalchemy import String, cast, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import comparison, doors, mail, ringing
+from .. import doors, mail, ringing
 from ..crew import alarms, availability, devices, people
 from ..crew import auth as crew_auth
 from ..crew.schemas import (
@@ -23,7 +23,6 @@ from ..crew.schemas import (
     MemberIn,
     MemberOut,
     RingAllOut,
-    StationAlarm,
     TargetGroup,
 )
 from ..db import Db
@@ -37,7 +36,6 @@ from . import auth
 from .auth import CurrentAdmin
 from .schemas import (
     AdminOut,
-    AlarmAnswersOut,
     FileState,
     LinkIn,
     OverviewOut,
@@ -292,24 +290,6 @@ async def groups(_admin: CurrentAdmin, db: Db) -> list[TargetGroup]:
     return await ringing.targets(db)
 
 
-@router.get("/alarms", response_model=list[StationAlarm])
-async def last_alarms(
-    _admin: CurrentAdmin, db: Db, days: Annotated[int, Query(ge=1, le=400)] = 14
-) -> list[StationAlarm]:
-    """The alarms of the last days, newest first, also those of a trial (``shadow``)."""
-    return await alarms.of_station(db, days=days)
-
-
-@router.get("/alarms/{alarm_id}/answers", response_model=AlarmAnswersOut)
-async def alarm_answers(
-    alarm_id: Annotated[str, Path(max_length=120)], _admin: CurrentAdmin, db: Db
-) -> AlarmAnswersOut:
-    """Per person: the answer, and whether a phone of theirs confirmed the alarm and rang. Also whom other alarm
-    systems addressed, and why they did not ring here."""
-    answers = await alarms.answers(db, alarm_id)
-    return AlarmAnswersOut(**dict(answers), comparisons=await comparison.of_alarm(db, alarm_id))
-
-
 async def _who_rings(db: Db, admin_session: Annotated[str | None, Cookie()] = None) -> auth.Admin:
     try:
         return await auth.get_admin(db, admin_session)
@@ -318,10 +298,10 @@ async def _who_rings(db: Db, admin_session: Annotated[str | None, Cookie()] = No
 
 
 @router.post("/dispatch", response_model=DispatchOut)
-async def dispatch(body: DispatchIn, _admin: Annotated[auth.Admin, Depends(_who_rings)]) -> DispatchOut:
+async def dispatch(body: DispatchIn, admin: Annotated[auth.Admin, Depends(_who_rings)]) -> DispatchOut:
     """Ring groups or people by hand. Safe to repeat with the same ``external_ref``; other groups or people
     need a new one. ``expected_mode`` is what the page showed: nobody rings in a trial by mistake."""
-    return await ringing.by_hand(body)
+    return await ringing.by_hand(body, ringing.of_person(admin.person.id))
 
 
 # --- the doors --------------------------------------------------------------------------------

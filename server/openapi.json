@@ -490,6 +490,66 @@
         }
       }
     },
+    "/api/crew/alarms/{alarm_id}/end": {
+      "post": {
+        "tags": [
+          "crew"
+        ],
+        "summary": "End Alarm",
+        "description": "An officer ends an alarm that they got: phones say so without a tone, and nobody rings for it any more. A\nfurther group opens it again. An answer that comes later still counts.",
+        "operationId": "end_alarm_api_crew_alarms__alarm_id__end_post",
+        "parameters": [
+          {
+            "name": "alarm_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "title": "Alarm Id"
+            }
+          },
+          {
+            "name": "crew_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Crew Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlarmOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/crew/receipts": {
       "post": {
         "tags": [
@@ -2732,132 +2792,6 @@
         }
       }
     },
-    "/api/admin/alarms": {
-      "get": {
-        "tags": [
-          "admin"
-        ],
-        "summary": "Last Alarms",
-        "description": "The alarms of the last days, newest first, also those of a trial (``shadow``).",
-        "operationId": "last_alarms_api_admin_alarms_get",
-        "parameters": [
-          {
-            "name": "days",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 400,
-              "minimum": 1,
-              "default": 14,
-              "title": "Days"
-            }
-          },
-          {
-            "name": "admin_session",
-            "in": "cookie",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Admin Session"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/StationAlarm"
-                  },
-                  "title": "Response Last Alarms Api Admin Alarms Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/admin/alarms/{alarm_id}/answers": {
-      "get": {
-        "tags": [
-          "admin"
-        ],
-        "summary": "Alarm Answers",
-        "description": "Per person: the answer, and whether a phone of theirs confirmed the alarm and rang. Also whom other alarm\nsystems addressed, and why they did not ring here.",
-        "operationId": "alarm_answers_api_admin_alarms__alarm_id__answers_get",
-        "parameters": [
-          {
-            "name": "alarm_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "maxLength": 120,
-              "title": "Alarm Id"
-            }
-          },
-          {
-            "name": "admin_session",
-            "in": "cookie",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Admin Session"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AlarmAnswersOut"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/admin/dispatch": {
       "post": {
         "tags": [
@@ -3027,6 +2961,239 @@
         }
       }
     },
+    "/api/admin/alarms": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Last Alarms",
+        "description": "The alarms of the last days, newest first, also those of a trial (``shadow``).",
+        "operationId": "last_alarms_api_admin_alarms_get",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 400,
+              "minimum": 1,
+              "default": 14,
+              "title": "Days"
+            }
+          },
+          {
+            "name": "admin_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Admin Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StationAlarm"
+                  },
+                  "title": "Response Last Alarms Api Admin Alarms Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/alarms/proof": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Proof",
+        "description": "Every real alarm that is kept, newest first: whether this system alone would have been enough. No tests and\nno trial.",
+        "operationId": "proof_api_admin_alarms_proof_get",
+        "parameters": [
+          {
+            "name": "admin_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Admin Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AlarmProof"
+                  },
+                  "title": "Response Proof Api Admin Alarms Proof Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/alarms/{alarm_id}/answers": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Alarm Answers",
+        "description": "Per person: the answer, what became of the push, and whether a phone of theirs confirmed the alarm and rang. Who\nof the alarmed groups was not rung, and why. Also whom other alarm systems addressed.",
+        "operationId": "alarm_answers_api_admin_alarms__alarm_id__answers_get",
+        "parameters": [
+          {
+            "name": "alarm_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "title": "Alarm Id"
+            }
+          },
+          {
+            "name": "admin_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Admin Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlarmAnswersOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/alarms/{alarm_id}/end": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "End Alarm",
+        "description": "End an alarm, also one that this admin did not get. Phones say so without a tone. A further group opens it\nagain, and an answer that comes later still counts.",
+        "operationId": "end_alarm_api_admin_alarms__alarm_id__end_post",
+        "parameters": [
+          {
+            "name": "alarm_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "title": "Alarm Id"
+            }
+          },
+          {
+            "name": "admin_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Admin Session"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "summary": "Health",
@@ -3178,10 +3345,51 @@
           },
           "people": {
             "items": {
-              "$ref": "#/components/schemas/AnsweredPerson"
+              "$ref": "#/components/schemas/PersonOfAlarm"
             },
             "type": "array",
             "title": "People"
+          },
+          "not_rung": {
+            "items": {
+              "$ref": "#/components/schemas/NotRung"
+            },
+            "type": "array",
+            "title": "Not Rung"
+          },
+          "ordered_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ordered By"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "closed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed By"
           },
           "comparisons": {
             "items": {
@@ -3198,6 +3406,10 @@
           "mode",
           "counts",
           "people",
+          "not_rung",
+          "ordered_by",
+          "closed_at",
+          "closed_by",
           "comparisons"
         ],
         "title": "AlarmAnswersOut"
@@ -3431,6 +3643,66 @@
         ],
         "title": "AlarmOut",
         "description": "An alarm as the member's phone shows it."
+      },
+      "AlarmProof": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "origin": {
+            "type": "string",
+            "title": "Origin"
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Opened At"
+          },
+          "people": {
+            "type": "integer",
+            "title": "People"
+          },
+          "answered": {
+            "type": "integer",
+            "title": "Answered"
+          },
+          "rang": {
+            "type": "integer",
+            "title": "Rang"
+          },
+          "shown": {
+            "type": "integer",
+            "title": "Shown"
+          },
+          "nothing": {
+            "type": "integer",
+            "title": "Nothing"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "title",
+          "origin",
+          "opened_at",
+          "people",
+          "answered",
+          "rang",
+          "shown",
+          "nothing"
+        ],
+        "title": "AlarmProof",
+        "description": "One alarm, and how many of its people are proved to have got it. Each person counts once, by their ``Sign``."
       },
       "AnswerIn": {
         "properties": {
@@ -4024,6 +4296,16 @@
               }
             ],
             "title": "App Store Url"
+          },
+          "min_app": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MinAppOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -4985,6 +5267,31 @@
             "type": "string",
             "format": "date-time",
             "title": "Dispatched At"
+          },
+          "occurrence": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._:-]{1,90}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurrence"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMaximum": 9.223372036854776e+18,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seq"
           }
         },
         "type": "object",
@@ -5763,6 +6070,25 @@
         ],
         "title": "MessageSentOut"
       },
+      "MinAppOut": {
+        "properties": {
+          "android": {
+            "type": "integer",
+            "title": "Android"
+          },
+          "ios": {
+            "type": "integer",
+            "title": "Ios"
+          }
+        },
+        "type": "object",
+        "required": [
+          "android",
+          "ios"
+        ],
+        "title": "MinAppOut",
+        "description": "Build numbers. An older app says «Bitte aktualisieren», and rings."
+      },
       "NamedPerson": {
         "properties": {
           "person_id": {
@@ -5832,6 +6158,39 @@
           "reason"
         ],
         "title": "NamedReason"
+      },
+      "NotRung": {
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Person Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "rings",
+              "not_on_list",
+              "no_phone",
+              "phone_does_not_ring",
+              "switched_off",
+              "other_group"
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "person_id",
+          "name",
+          "reason"
+        ],
+        "title": "NotRung",
+        "description": "Somebody of the alarmed groups for whom no phone was called."
       },
       "OverviewOut": {
         "properties": {
@@ -6051,6 +6410,128 @@
         ],
         "title": "PersonAvailability"
       },
+      "PersonOfAlarm": {
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Person Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "identities": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalId"
+            },
+            "type": "array",
+            "title": "Identities"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "coming",
+                  "not_coming"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "answered_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answered At"
+          },
+          "received": {
+            "type": "boolean",
+            "title": "Received"
+          },
+          "rev": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rev"
+          },
+          "received_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received At"
+          },
+          "rang": {
+            "type": "boolean",
+            "title": "Rang"
+          },
+          "rang_rev": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rang Rev"
+          },
+          "sign": {
+            "type": "string",
+            "enum": [
+              "answered",
+              "rang",
+              "shown",
+              "nothing"
+            ],
+            "title": "Sign"
+          },
+          "phones": {
+            "items": {
+              "$ref": "#/components/schemas/PhoneOfAlarm"
+            },
+            "type": "array",
+            "title": "Phones"
+          }
+        },
+        "type": "object",
+        "required": [
+          "person_id",
+          "name",
+          "identities",
+          "answer",
+          "answered_at",
+          "received",
+          "rev",
+          "received_at",
+          "rang",
+          "rang_rev",
+          "sign",
+          "phones"
+        ],
+        "title": "PersonOfAlarm"
+      },
       "PersonOut": {
         "properties": {
           "id": {
@@ -6069,6 +6550,67 @@
           "name"
         ],
         "title": "PersonOut"
+      },
+      "PhoneOfAlarm": {
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "title": "Device Id"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "sent",
+              "would_ring",
+              "failed",
+              "timeout",
+              "dead_token",
+              "expired",
+              "superseded"
+            ],
+            "title": "Outcome"
+          },
+          "rings": {
+            "type": "integer",
+            "title": "Rings"
+          },
+          "checks": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Checks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "device_id",
+          "platform",
+          "outcome",
+          "rings",
+          "checks"
+        ],
+        "title": "PhoneOfAlarm",
+        "description": "What became of the alarm on the way to one phone."
       },
       "PhoneTestOut": {
         "properties": {
@@ -6096,7 +6638,8 @@
               "alarm",
               "update",
               "test",
-              "message"
+              "message",
+              "ended"
             ],
             "title": "Kind"
           },
@@ -6209,6 +6752,13 @@
           "rang": {
             "type": "boolean",
             "title": "Rang"
+          },
+          "r": {
+            "type": "integer",
+            "exclusiveMaximum": 2147483648.0,
+            "minimum": 1.0,
+            "title": "R",
+            "default": 1
           }
         },
         "type": "object",
