@@ -74,7 +74,12 @@ export function AlarmScreen({ alarm, other, onOther, onBack, onAnswer }: {
         {open && !ask && !alarm.test && alarm.alarmGroups && alarm.alarmGroups.length > 0 && <AlarmGroups groups={alarm.alarmGroups} next={alarm.nextGroup} />}
       </div>
       <footer className={s.alarmFoot}>
-        {!alarm.test && comes && <p className={s.counts} role="status"><strong>{comes}</strong> {rest}</p>}
+        {!alarm.test && comes && (
+          <div role="status">
+            <p className={s.counts}><strong>{comes}</strong> {rest}</p>
+            {!state.reached && <p className={s.age}><Icon id="cloud-off" />{fillTemplate(crewText().age.offline, { when: when(new Date(state.at).toISOString(), now) })}</p>}
+          </div>
+        )}
         {ask ? (
           alarm.test ? <button type="button" className={cx(s.answer, s.coming)} onClick={() => answer('coming')}>{C.testAnswer}</button> : (
             <>

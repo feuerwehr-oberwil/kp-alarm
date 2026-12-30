@@ -12,7 +12,7 @@ export function when(at: string, now: number): string {
   return d.toDateString() === new Date(now).toDateString() ? clock : `${weekday(d)} ${formatDate(d, { day: '2-digit', month: '2-digit' })} ${clock}`
 }
 
-/** A date tile's words; the month only when it is not the present one. ⚠️ The day comes from the text itself: an all-day event must not move with the phone's zone. */
+/** A date tile's words; the month only when it is not the present one. ⚠️ The day comes from the text itself, which has the station's zone: it must not move with the phone's. */
 export const eventDay = (iso: string, now: number) => {
   const [y, m, d] = iso.slice(0, 10).split('-').map(Number)
   const day = new Date(y, m - 1, d)
@@ -23,7 +23,8 @@ export const eventDay = (iso: string, now: number) => {
 
 export function eventLine(e: CrewEvent): string {
   const C = crewText()
-  const time = e.all_day ? C.events.allDay : fillTemplate(C.clock, { time: formatTime(new Date(e.start)) })
+  // the hour of the text too, without its offset
+  const time = e.all_day ? C.events.allDay : fillTemplate(C.clock, { time: formatTime(new Date(e.start.slice(0, 16))) })
   return [time, e.place].filter(Boolean).join(' · ')
 }
 

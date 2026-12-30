@@ -39,11 +39,13 @@ export const crewCopy: Localizable<CrewCopy> = {
       later: 'Later',
       done: 'Done',
       xiaomi: { notifications: 'On a Xiaomi it takes two steps: first accept the question, then tap “Allow” again and switch on “Show on Lock screen”.', battery: 'On a Xiaomi: choose “No restrictions”.' },
+      always: 'Choose “Always”.',
+      ownArea: 'Did you draw an area of your own? Then draw it again in the settings.',
       steps: {
         notifications: { title: 'Show alarms', text: 'The alarm appears on the lock screen. You can answer right there.', why: 'Without it you notice an alarm only when you open the app.' },
         loud: { title: 'Loud, even on silent', text: 'The alarm rings even when the phone is on silent or Do Not Disturb is on.', why: 'At night the phone is mostly on silent.' },
         battery: { title: 'Run in the background', text: 'Otherwise the phone holds alarms back to save battery.', why: 'An alarm often comes when you have not used the phone for hours.' },
-        location: { title: 'Available by itself', text: 'The app checks this phone’s location, even when it is closed or not in use. That is how it knows whether you are in your area. Only “in the area” or “outside” leaves the phone, never the place. Choose “Always”.', why: 'That keeps “Who is here” right without you thinking of it.' },
+        location: { title: 'Available by itself', text: 'The app checks this phone’s location, even when it is closed or not in use. That is how it knows whether you are in your area, and “Who is here” stays right without you thinking of it.', why: 'Only this is stored: in the area, yes or no. Your location stays on the phone.' },
       },
     },
     test: {

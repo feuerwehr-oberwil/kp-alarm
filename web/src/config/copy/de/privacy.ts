@@ -1,34 +1,40 @@
 import { brand } from '../../brand'
+import { crewCopy } from './crew'
 
 /** What the app and its server keep, and who sees it. German only: this text counts. `{station}` = the brigade. */
 export const privacy = {
   title: 'Datenschutz',
-  intro: `${brand.name} alarmiert die Mitglieder von {station} auf ihrem Telefon. Verantwortlich für die Daten ist {station}. Gespeichert sind sie auf dem Server der Feuerwehr.`,
+  intro: `${brand.name} alarmiert die Mitglieder von {station} auf ihrem Telefon. Verantwortlich für die Daten ist {station}.`,
   parts: [
     { title: 'Was gespeichert wird', lines: [
-      'Aus der Personalliste der Feuerwehr: Name, Grad, Gruppen und Mailadresse.',
-      'Von deinem Telefon: ob es klingeln kann, die Version der App, wann es sich zuletzt gemeldet hat und eine Kennung für den Versand der Alarme.',
-      'Zu jedem Alarm: ob er bei dir angekommen ist, ob das Telefon geklingelt hat und deine Antwort.',
-      'Ob du verfügbar bist, deine Abwesenheiten und deine Antworten auf Mitteilungen.',
+      'Aus den Listen der Feuerwehr: Name, Grad, Gruppen, Mailadresse und deine Kennungen in anderen Systemen der Feuerwehr.',
+      'Deine Termine, auch die Zeile, die nur für dich gilt, zum Beispiel deine Aufgabe.',
+      'Von deinem Telefon: das Modell, zum Beispiel «Samsung SM-S911B», damit ein verlorenes Telefon vom neuen zu unterscheiden ist. Dazu, was du der App erlaubt hast, ob es klingeln kann, die Version der App, wann es sich zuletzt gemeldet hat und eine Kennung für den Versand der Alarme.',
+      'Zu jedem Alarm: ob er bei dir angekommen ist, ob das Telefon geklingelt hat, deine Antwort und ihre Zeit. Hat die Feuerwehr noch ein anderes Alarmsystem: auch, ob es dich alarmiert hat.',
+      'Ob du verfügbar bist und seit wann, deine Abwesenheiten, ob du eine Mitteilung gelesen hast und deine Antwort darauf.',
     ] },
     { title: 'Dein Standort', lines: [
-      'Dein Standort verlässt das Telefon nie. Wenn du «Verfügbar» automatisch setzen lässt, prüft das Telefon selbst, ob du in deinem Gebiet bist, und meldet nur «drinnen» oder «draussen».',
+      crewCopy.crew.setup.steps.location.why,
+      'Das Telefon prüft ihn nur, wenn du «Von selbst verfügbar» einschaltest. Es rechnet selbst, ob du in deinem Gebiet bist, und meldet der Feuerwehr «im Gebiet» oder «ausserhalb» und die Zeit dazu.',
       'Ein eigenes Gebiet, das du zeichnest, bleibt auf dem Telefon.',
     ] },
     { title: 'Wer es sieht', lines: [
       'Alle Mitglieder sehen, wie viele Personen verfügbar sind und wie viele kommen.',
-      'Offiziere und die Verwaltung sehen auch die Namen.',
+      'Offiziere sehen auch die Namen, und seit wann jemand verfügbar oder abwesend ist. Die Verwaltung sieht, wer kommt und wessen Telefon klingelt.',
+      'Wer eine Frage stellt, sieht, wer was geantwortet hat.',
       'Programme der Feuerwehr, zum Beispiel ein Bildschirm im Magazin, sehen es nur, wenn die Feuerwehr es ihnen erlaubt.',
+      'Erstellst du eine Kalenderadresse, sieht jeder deine Termine, der sie hat, auch ohne Anmeldung. Sie gilt auch nach dem Abmelden, bis du sie abschaltest oder die Feuerwehr dein Telefon abmeldet.',
     ] },
     { title: 'Andere Dienste', lines: [
-      'Alarme und Mitteilungen gehen über den Dienst von Google auf das Telefon, beim iPhone auch über Apple. Der Inhalt ist verschlüsselt: Beide sehen nur, dass etwas an dieses Telefon geht.',
+      'Alarme und Mitteilungen gehen über den Dienst von Google auf das Telefon, beim iPhone auch über Apple. Titel, Adresse und Text sind verschlüsselt. Beide sehen, an welches Telefon etwas geht, welcher Art es ist, zum Beispiel Alarm, Test oder Mitteilung, eine Nummer und die Zeit. Beim iPhone steht das auch in Worten dabei, zum Beispiel «Alarm – Feuerwehr».',
+      'Verschickt die Feuerwehr Links zum Anmelden per Mail, bekommt ihr Mailversand deinen Namen, deine Mailadresse und den Link.',
       'Die Karten kommen vom Bundesamt für Landestopografie (swisstopo). Es sieht dabei die Internetadresse deines Geräts und den Ausschnitt der Karte.',
       'Es gibt keine Werbung, keine Auswertung deines Verhaltens und keinen Verkauf von Daten.',
     ] },
     { title: 'Wie lange', lines: [
       'Alarme, Antworten und Mitteilungen werden nach 400 Tagen gelöscht, eine Abwesenheit, sobald sie vorbei ist.',
       'Wenn du dich abmeldest, löscht die App alles auf dem Telefon, und es klingelt nicht mehr.',
-      'Wer nicht mehr auf der Personalliste steht, ist abgemeldet.',
+      'Wer nicht mehr auf der Personalliste steht, ist abgemeldet. Status und Abwesenheiten werden sofort gelöscht, alles andere nach 400 Tagen.',
     ] },
     { title: 'Deine Rechte', lines: [
       'Du kannst verlangen, dass dir {station} deine Daten zeigt, sie berichtigt oder löscht. Wende dich dafür an deine Feuerwehr.',

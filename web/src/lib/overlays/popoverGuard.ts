@@ -18,12 +18,6 @@ export function popoverOpen(): boolean {
   return openCount > 0 || Date.now() - closedAt < TAIL_MS
 }
 
-/** Test seam — the register is module state, so a test that opened one has to be able to reset. */
-export function resetPopoverGuard() {
-  openCount = 0
-  closedAt = 0
-}
-
 /**
  * Register a popover/menu/dropdown as open for as long as `open` is true.
  *

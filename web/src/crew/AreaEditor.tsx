@@ -15,7 +15,6 @@ import { Icon } from '../lib/icons'
 import { mapLocale } from '../lib/mapLocale'
 import { themeToken } from '../lib/themeToken'
 import { toast } from '../lib/ui'
-import { useFetched } from '../lib/useFetched'
 import { useNightTheme } from '../lib/useNightTheme'
 import { station as thisStation } from '../lib/station'
 import type { LngLat } from '../lib/swissMap'
@@ -24,6 +23,7 @@ import { turnAreaOn } from './areaSwitch'
 import { attempt, useCrew } from './context'
 import { quietStyle } from './quietMap'
 import { keepOwn, readArea, startArea, watched, type AreaState } from './myArea'
+import { useFetched } from './useFetched'
 import s from './Crew.module.css'
 
 /** how far beside the line a finger still means the line, in pixels */
@@ -145,6 +145,7 @@ function Editor({ known, onSaved, onDrawn }: Props & { known: AreaState }) {
       <div className={s.editorFoot}>
         <h1 className={s.editorTitle}>{crewText().settings.area}</h1>
         <p className={s.lead}>{area.length ? C.hint : C.empty}</p>
+        <p className={s.why}>{crewText().setup.steps.location.why}</p>
         <div className={s.pair}>
           {chosen
             ? <Button variant="danger" disabled={chosen.point !== undefined && area[chosen.place].length <= 3} onClick={remove}>{chosen.point === undefined ? C.removePlace : C.removePoint}</Button>

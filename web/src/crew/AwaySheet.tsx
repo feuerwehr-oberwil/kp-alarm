@@ -34,7 +34,9 @@ export function AwaySheet({ status, automatic, onClose }: { status: CrewStatus; 
   const [busy, setBusy] = useState(false)
   const A = crewText().away
   const C = crewText()
-  const watching = !!state.phone?.area.on
+  // without the permission the phone never says that the member is back
+  const area = state.phone?.checks.location && state.phone.area.on ? state.phone.area : undefined
+  const watching = !!area
   const days = dayRange(new Date(now), new Date(now + DAYS_AHEAD * 86_400_000))
 
   const change = async (act: () => Promise<CrewStatus>, close = true) => {
@@ -57,7 +59,7 @@ export function AwaySheet({ status, automatic, onClose }: { status: CrewStatus; 
   return (
     <Sheet open onClose={onClose} title={A.title} fit>
       <div className={s.stack}>
-        {!automatic && <Button variant="go" size="lg" block disabled={busy} onClick={() => void change(() => backToAutomatic(api, status, state.phone?.area))}>{watching ? A.automatic : C.status.again}</Button>}
+        {!automatic && <Button variant="go" size="lg" block disabled={busy} onClick={() => void change(() => backToAutomatic(api, status, area))}>{watching ? A.automatic : C.status.again}</Button>}
         <ListCard>
           <ListRow title={watching ? A.untilBack : A.untilSaid} sub={watching ? A.untilBackSub : undefined} disabled={busy} onClick={() => void change(() => goAway(api, null))} />
           <ListRow title={A.hours} sub={fillTemplate(A.until, { when: when(twoHours, now) })} disabled={busy} onClick={() => void change(() => goAway(api, twoHours))} />

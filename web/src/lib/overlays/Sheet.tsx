@@ -22,7 +22,7 @@ export interface SheetProps {
   /** Accessible name when `title` is absent or decorative. */
   ariaLabel?: string
   children: ReactNode
-  /** Right-aligned action row (`.ip-actions`). Use <SheetClose> for dismissing buttons. */
+  /** Right-aligned action row (`.ip-actions`). */
   footer?: ReactNode
   /** `.ip-wide` frame. */
   wide?: boolean
@@ -95,9 +95,4 @@ export function Sheet({ open, onClose, title, ariaLabel, children, footer, wide,
       </Dialog.Portal>
     </Dialog.Root>
   )
-}
-
-/** A button that closes the containing <Sheet>. Merges onto a native button via `render`. */
-export function SheetClose({ children, className = 'ip-btn', onClick }: { children: ReactNode; className?: string; onClick?: () => void }) {
-  return <Dialog.Close className={className} onClick={onClick}>{children}</Dialog.Close>
 }

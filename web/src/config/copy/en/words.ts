@@ -9,7 +9,6 @@ export const words: Words = {
   retry: 'Try again',
   on: 'On',
   off: 'Off',
-  timeOfDay: '{time}',
   offline: {
     title: 'Server unreachable',
     hint: 'This does not work without a network.',

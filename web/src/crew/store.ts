@@ -13,7 +13,7 @@ import { withTimeout } from '../lib/withTimeout'
 import { mergeAlarms, type CrewAlarm, type PendingAnswer } from './alarms'
 import type { CrewApi } from './api'
 import type { CrewStatus, Me, ServerAlarm } from './types'
-import { forgetArea, readArea, watched } from './myArea'
+import { forgetArea, giveArea, movedArea, readArea } from './myArea'
 import { CHANGING, ENDING, isMemberPhone, setSignInMark, SIGN_IN, signInMark } from './start'
 
 const KEPT = 'crew.kept'
@@ -181,11 +181,21 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     // a tone this app no longer has must not hold up the rest
     await phone?.chooseSound({ id: before.sound }).catch(() => undefined)
     if (before.muted) await phone?.setMuted({ muted: true })
-    const areas = before.area.on && watched(await readArea(api, state.me?.home_area_version ?? null))
-    if (areas) await phone?.setAreas({ areas })
+    if (phone && before.area.on) await giveArea(phone, await readArea(api, state.me?.home_area_version ?? null))
     told = true; owed = null
     await idbDel(OWED)
     await askPhone()
+  }
+
+  /** The station moved its boundary: a phone that watches it gets the new one. */
+  async function followBoundary() {
+    const version = state.me?.home_area_version, mine = session
+    if (!phone || !version || !state.phone?.area.on) return
+    const moved = await movedArea(api, version)
+    if (!moved) return
+    // meanwhile the member may have switched it off, or signed out
+    await askPhone()
+    if (mine === session && ours() && state.phone.area.on) await giveArea(phone, moved)
   }
 
   function refuse(alarmId: string) {
@@ -267,6 +277,8 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
       if (owed?.person === me.person.id) await takeUp(owed.phone).catch(() => undefined)
       // not waited for: it may take a while, and an alarm must show at once
       else if (phone && !told) { told = true; void phone.register().then(askPhone, () => { told = false }) }
+      // the next refresh tries again
+      void followBoundary().catch(() => undefined)
     } catch { if (mine === session && ours()) set({ reached: false }) }
   }
 

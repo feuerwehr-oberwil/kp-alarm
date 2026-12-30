@@ -39,11 +39,13 @@ export const crewCopy: Localizable<CrewCopy> = {
       later: 'Plus tard',
       done: 'Terminé',
       xiaomi: { notifications: 'Sur Xiaomi, il faut deux étapes: accepte d’abord la question, puis touche encore «Autoriser» et active «Afficher sur l’écran de verrouillage».', battery: 'Sur Xiaomi: choisis «Aucune restriction».' },
+      always: 'Choisis «Toujours».',
+      ownArea: 'Tu avais dessiné ta propre zone? Dessine-la ensuite de nouveau dans les réglages.',
       steps: {
         notifications: { title: 'Afficher les alarmes', text: 'L’alarme apparaît sur l’écran verrouillé. Tu peux y répondre directement.', why: 'Sinon tu ne remarques une alarme qu’en ouvrant l’app.' },
         loud: { title: 'Fort, même en silencieux', text: 'L’alarme sonne aussi quand le téléphone est en silencieux ou en «Ne pas déranger».', why: 'La nuit, le téléphone est souvent en silencieux.' },
         battery: { title: 'Fonctionner en arrière-plan', text: 'Sinon le téléphone retient les alarmes pour économiser la batterie.', why: 'Une alarme arrive souvent quand le téléphone n’a pas servi depuis des heures.' },
-        location: { title: 'Disponible tout seul', text: 'L’app vérifie la position de ce téléphone, même quand elle est fermée ou pas utilisée. Elle sait ainsi si tu es dans ta zone. Seul «dans la zone» ou «hors de la zone» quitte le téléphone, jamais le lieu. Choisis «Toujours».', why: 'Ainsi «Qui est là» est juste sans que tu y penses.' },
+        location: { title: 'Disponible tout seul', text: 'L’app vérifie la position de ce téléphone, même quand elle est fermée ou pas utilisée. Elle sait ainsi si tu es dans ta zone, et «Qui est là» est juste sans que tu y penses.', why: 'Seul ceci est enregistré: dans la zone, oui ou non. Ta position reste sur le téléphone.' },
       },
     },
     test: {

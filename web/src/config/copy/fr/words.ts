@@ -9,7 +9,6 @@ export const words: Words = {
   retry: 'Réessayer',
   on: 'Activé',
   off: 'Désactivé',
-  timeOfDay: '{time}',
   offline: {
     title: 'Serveur injoignable',
     hint: 'Cela ne marche pas sans réseau.',
