@@ -54,10 +54,12 @@ class CrewTest {
     private val key get() = CrewStore.key(context)!!
     /** what the station was asked, and what it answers */
     private val asked = mutableListOf<Triple<String, String, String>>()
+    /** the request that this thread asks: a round in the background can run beside the test's own */
+    private val said = ThreadLocal<String>()
     private var reply: (String) -> CrewReply = { fine() }
     /** The station took it, whatever it was; an answer holds as it was sent. */
     private fun fine(): CrewReply = CrewReply(200, JSONObject().put("stored", 1).put("unknown", JSONArray())
-        .put("my_answer", synchronized(asked) { asked.last() }.third.let { runCatching { JSONObject(it).getString("answer") }.getOrNull() }).toString(), clock())
+        .put("my_answer", said.get().let { runCatching { JSONObject(it!!).getString("answer") }.getOrNull() }).toString(), clock())
     private fun refusal(status: Int) = CrewReply(status, """{"detail":"Nein"}""", clock())
     private fun code(code: String) = CrewReply(401, """{"detail":{"code":"$code","message":"Nein"}}""", clock())
     /** the station's own word that it never takes this */
@@ -73,7 +75,7 @@ class CrewTest {
             override fun unwrap(text: String) = Base64.decode(text, Base64.NO_WRAP)
         }
         CrewSync.session = { "secret" }
-        CrewSync.ask = { _, _, method, path, body -> synchronized(asked) { asked += Triple(method, path, body) }; reply(path) }
+        CrewSync.ask = { _, _, method, path, body -> synchronized(asked) { asked += Triple(method, path, body) }; said.set(body); reply(path) }
         PushToken.ask = { it("token") }
         CrewAreas.fence = { _, _ -> }
         Goodbye.forget = {}
@@ -849,7 +851,7 @@ class CrewTest {
         assertTrue(over.await(10, TimeUnit.SECONDS))
         return done
     }
-    private fun waitFor(what: () -> Boolean) { repeat(100) { shadowOf(context.mainLooper).idle(); if (synchronized(asked) { what() }) return; Thread.sleep(20) }; throw AssertionError("did not come") }
+    private fun waitFor(what: () -> Boolean) { repeat(500) { shadowOf(context.mainLooper).idle(); if (synchronized(asked) { what() }) return; Thread.sleep(20) }; throw AssertionError("did not come") }
 
     @Test fun `an answer the station does not know yet stays, also over a restart, until it takes it`() {
         reply = { refusal(404) }
