@@ -77,7 +77,7 @@ async def test_a_held_file_is_told_once_and_again_after_a_week(db, read, told):
     ("entries", "how", "word"),
     [
         ([{**CREW[0], "blood_group": "0"}], {}, "refused"),
-        ([*CREW[:9], {**CREW[9], "external_id": "99"}], {}, "conflicts"),
+        ([*CREW[:9], {**CREW[9], "external_id": "99"}], {}, "held"),
         (
             CREW,
             {"at": datetime.now(UTC) + timedelta(minutes=1), "renewed": datetime(2020, 1, 1, tzinfo=UTC)},
@@ -98,6 +98,11 @@ async def test_a_fresh_index_hides_no_old_or_missing_roster(read, told, monkeypa
     await files.run(db)
     door = await db.get_one(DoorState, "people", populate_existing=True)
     assert files.weak(door.detail) == "missing"
+    # groups that wait for it hide nothing
+    publish(tmp_path, groups=[group("g1", "1")])
+    await files.run(db)
+    door = await db.get_one(DoorState, "people", populate_existing=True)
+    assert door.detail["groups"]["state"] == "held" and files.weak(door.detail) == "missing"
 
 
 @pytest.mark.parametrize(

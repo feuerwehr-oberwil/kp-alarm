@@ -48,22 +48,21 @@ class FileState(ReadProblem):
     """One file of the station."""
 
     #: ``applied``: taken by the last read. ``unchanged``: the same as before. ``held``: short or older, an admin
-    #: can release it. ``refused``: not usable, the last good one stays. ``not_listed``: the station has none.
+    #: can release it, or the roster is ``unclear``: an admin decides each of ``conflicts``. Without ``sha256`` it
+    #: waits for the roster of the same index. ``refused``: not usable, the last good one stays. ``not_listed``: the station has none.
     state: Literal["applied", "unchanged", "held", "refused", "not_listed"]
     #: entries of the file in use
     count: int | None = None
     #: when the publisher made the file in use, and when it came here
     generated_at: datetime | None = None
     at: datetime | None = None
-    #: names a held file, for ``release``
+    #: names a held file, for ``release`` and ``decision``
     sha256: str | None = None
-    #: the publisher and the checksum of the file in use; of the roster they name it in a ``decision``
-    provider: str | None = None
-    used: str | None = None
-    #: entries of the roster that fit nobody for sure: how many, and which
+    #: open entries of the held roster, which fit nobody for sure: how many, and which
     unclear: int = 0
     conflicts: list[Conflict] = []
-    #: decisions about the roster that would take too many away: it is ``held`` until a ``release`` with ``sha256``
+    #: Decisions about the held roster that are made. They hold when none of ``conflicts`` is open any more; when they
+    #: would take too many away, the file waits for a ``release`` too.
     pending: list[Decision] = []
 
 
@@ -77,7 +76,7 @@ class PeopleDoor(BaseModel):
     last_error: str | None
     #: What needs a person, the worst of it; None = all is well. ``missing``: the index lists the roster or the groups
     #: no more. ``unreadable``: a file, or the index. ``too_old``: the index, the roster or the groups can be read, and
-    #: the publisher renews them no more. ``conflicts``: of the roster.
+    #: the publisher renews them no more.
     weak: Weak | None = None
     #: when the publisher last renewed the index
     published_at: datetime | None = None

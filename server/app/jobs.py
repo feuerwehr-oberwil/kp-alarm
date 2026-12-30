@@ -47,11 +47,11 @@ UNREADABLE_FOR = timedelta(days=1)
 FILES_NOTICE = "people:notice"
 SAY: dict[files.Weak, str] = {
     "refused": "eine Datei ist nicht brauchbar. Es gilt weiter die alte.",
-    "held": "eine Datei wartet auf die Freigabe durch einen Admin. Bis dahin gilt die alte.",
+    "held": "eine Datei wartet auf die Freigabe oder Entscheidung durch einen Admin. Bis dahin gilt die alte, und neue "
+    "Leute fehlen im Alarm.",
     "missing": "die Personalliste oder die Gruppen fehlen in der Ablage. Es gelten die alten.",
     "unreadable": "die Dateien sind seit einem Tag nicht lesbar. Es gelten die alten.",
     "too_old": "die Dateien werden nicht mehr erneuert.",
-    "conflicts": "Einträge der Personalliste sind unklar. Ein Admin muss entscheiden, wer sie sind.",
 }
 
 

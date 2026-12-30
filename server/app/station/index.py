@@ -49,7 +49,9 @@ Problem = Literal[
     "shrinks",  # {lost, before}
     "group_gone",
     "group_empty",
+    "group_kind",  # it was an alarm group, a function or a test, and is another of them now
     "nobody_left",
+    "unclear",  # {entries} of the roster that fit nobody for sure
 ]
 
 

@@ -117,7 +117,10 @@ async def test_a_person_joins_the_groups_with_the_roster(station, db):
             },
             "group_empty",
         ),
-        ({"groups": [group("ag1", "1"), group("ag2", "2", "3", "99"), group("officers")]}, "group_empty"),
+        (
+            {"groups": [group("ag1", "1"), group("ag2", "2", "3", "99"), group("officers", kind="function")]},
+            "group_empty",
+        ),
         ({"at": datetime(2020, 1, 1, tzinfo=UTC), "groups": [group("ag1", "1", "2")]}, "older"),
         ({"at": datetime.now(UTC) + timedelta(days=2), "groups": [group("ag1", "1", "2")]}, "future"),
         ({"groups": [group("ag1", "1")], "schemas": {"groups": "groups-snapshot/2"}}, "other_version"),

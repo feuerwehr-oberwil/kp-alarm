@@ -365,7 +365,7 @@ async def test_a_lost_phone_takes_the_calendar_address_with_it(crew, db):
 def test_what_is_over_is_not_kept_as_removed():
     old = {"events": [_event("alt", "1", days=-2), _event("neu", "1")]}
     new: dict[str, Any] = {"events": []}
-    files._keep_removed(old, {"anna": {e["uid"]: "" for e in old["events"]}}, new, {}, datetime.now(UTC))
+    files._keep_removed(old, {"1": "anna"}, new, {}, datetime.now(UTC))
     assert [e["uid"] for e in new["removed"]] == ["neu"]
 
 

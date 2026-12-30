@@ -36,15 +36,17 @@ curl -X PUT https://alarm.example.org/api/intake/alarms/2041 -H "Authorization: 
 
 ### People
 
-The roster says who an entry is by its own id, else by another id it lists, else by the name. An entry that is not
-clear by that changes nothing, and nobody it can mean leaves by that file: they stay on the list and ring. Such an entry
-stands in `conflicts` of `GET /api/admin/overview`, and an admin decides with `POST /api/admin/sync` and `decision`:
-`same` (it is this person), `new` (none of them) or `left` (this person left). Until then
-everybody whom it can mean keeps their groups and address, whatever a file says: nothing is added and nothing taken.
-After it they are judged like everybody, by the first groups and contacts file that is true later: by its
-`checked_at` in the index, else its own `generated_at`. So the same file can count again. Who loses an id by a
-decision is judged like everybody who is missing from the roster, and their open links end. A decision that takes too
-many away waits in `pending` for a `release`.
+The roster says who an entry is by its own id, else by another id it lists, else by the name. ⚠️ It decides for the
+whole set: while one entry is not clear by that, or the roster is held for another reason or cannot be used, no person,
+no group and no address changes. Everybody rings as before, and **who is new does not ring yet**. The groups and the
+contacts are taken only with the roster of the same index. Termine go on; those of an unclear entry are nobody's.
+
+The roster is `held` with the code `unclear` then, and its open entries stand in `conflicts` of
+`GET /api/admin/overview`. An admin decides each with `POST /api/admin/sync` and `decision`: `same` (it is this person),
+`new` (none of them) or `left` (this person left). With the last one the roster is taken with all of them together, the
+other files after it. 409 says why a decision cannot be taken, for example because another entry is that person already.
+In a newer file the decisions hold for the entries that did not change. Who loses an id by a decision is judged like
+everybody who is missing from the roster; their open links end, and so does an address that is only known by the old id.
 
 ## Settings
 

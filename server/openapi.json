@@ -2973,7 +2973,7 @@
           "admin"
         ],
         "summary": "Sync Now",
-        "description": "Read the station's files now. ``release`` takes one file that was held back, and only that one. ``decision``\nsays who an entry of the roster is; 409 when the roster is another one by now, or nobody asks that any more.",
+        "description": "Read the station's files now. ``release`` takes one file that was held back, and only that one. ``decision``\nsays who an open entry of the held roster is; the file is taken with the last one. 409, with the reason, when it\ncannot be taken.",
         "operationId": "sync_now_api_admin_sync_post",
         "parameters": [
           {
@@ -4039,6 +4039,11 @@
       },
       "Conflict": {
         "properties": {
+          "provider": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{1,31}$",
+            "title": "Provider"
+          },
           "external_id": {
             "type": "string",
             "title": "External Id"
@@ -4069,6 +4074,7 @@
         },
         "type": "object",
         "required": [
+          "provider",
           "external_id",
           "name",
           "active",
@@ -4076,7 +4082,7 @@
           "people"
         ],
         "title": "Conflict",
-        "description": "An entry that fits nobody for sure. It is not taken, and whom it can mean stays as they are until an admin\ndecides (`Decision`)."
+        "description": "An entry that fits nobody for sure. An admin decides (`Decision`)."
       },
       "Decision": {
         "properties": {
@@ -4633,7 +4639,9 @@
                   "shrinks",
                   "group_gone",
                   "group_empty",
-                  "nobody_left"
+                  "group_kind",
+                  "nobody_left",
+                  "unclear"
                 ]
               },
               {
@@ -4728,28 +4736,6 @@
               }
             ],
             "title": "Sha256"
-          },
-          "provider": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Provider"
-          },
-          "used": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Used"
           },
           "unclear": {
             "type": "integer",
@@ -5941,8 +5927,7 @@
                   "held",
                   "missing",
                   "unreadable",
-                  "too_old",
-                  "conflicts"
+                  "too_old"
                 ]
               },
               {
@@ -6139,7 +6124,9 @@
                   "shrinks",
                   "group_gone",
                   "group_empty",
-                  "nobody_left"
+                  "group_kind",
+                  "nobody_left",
+                  "unclear"
                 ]
               },
               {

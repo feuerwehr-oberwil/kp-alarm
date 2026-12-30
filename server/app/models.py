@@ -126,8 +126,6 @@ class Snapshot(Base):
     ``doc`` names people by the publisher's ``external_id``. Who that is was decided when the file was
     taken and stands in ``people``, so a later change of the ids on the roster takes nobody out of a
     group. Only an id that nobody had is filled in later (station/files.py · ``complete``).
-
-    ``roster`` is the last roster file as it was matched, with the decisions about it (station/roster.py · ``Case``).
     """
 
     __tablename__ = "snapshots"
@@ -136,11 +134,9 @@ class Snapshot(Base):
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
     generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     doc: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
-    #: ``external_id`` → ``persons.id``
+    #: ``external_id`` → ``persons.id``. None = nobody: an address of who had the id before, or a Termin of
+    #: an id that is not clear.
     people: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
-    #: ⚠️ What holds: ``persons.id`` → what this person has by the files so far (station/files.py · ``Given``). It can
-    #: differ from ``doc`` for whom an open entry of the roster can mean. None = as ``doc`` says.
-    given: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
 
 
 class Invite(Base):

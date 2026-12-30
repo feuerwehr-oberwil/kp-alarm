@@ -32,7 +32,7 @@ from ..models import AdminSession, Device, DoorState, Invite, Person, PhoneSessi
 from ..sending.store import last_push
 from ..settings import settings
 from ..station import files, index
-from ..station.roster import DecisionOverError
+from ..station.roster import DecisionError
 from . import auth
 from .auth import CurrentAdmin
 from .schemas import (
@@ -367,14 +367,24 @@ async def overview(_admin: CurrentAdmin, db: Db) -> OverviewOut:
     )
 
 
+NOT_DECIDED = {
+    "over": "Dieser Eintrag ist nicht mehr offen",
+    "unreadable": "Die Personalliste ist gerade nicht lesbar",
+    "taken": "Diese Person ist schon ein anderer Eintrag der Liste",
+    "still_there": "Diese Person ist nach einem anderen Eintrag der Liste noch dabei",
+    "nobody_left": "Danach wäre niemand mehr auf der Liste",
+}
+
+
 @router.post("/sync", response_model=PeopleDoor)
 async def sync_now(body: SyncIn, _admin: CurrentAdmin, db: Db) -> PeopleDoor:
     """Read the station's files now. ``release`` takes one file that was held back, and only that one. ``decision``
-    says who an entry of the roster is; 409 when the roster is another one by now, or nobody asks that any more."""
+    says who an open entry of the held roster is; the file is taken with the last one. 409, with the reason, when it
+    cannot be taken."""
     if not index.configured():
         raise HTTPException(status.HTTP_409_CONFLICT, "Es ist keine Stationsablage eingerichtet")
     try:
         await files.run(db, release=body.release, decision=body.decision)
-    except DecisionOverError as e:
-        raise HTTPException(status.HTTP_409_CONFLICT, "Dieser Eintrag ist nicht mehr offen") from e
+    except DecisionError as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, NOT_DECIDED[e.why]) from e
     return await _people_door(db)

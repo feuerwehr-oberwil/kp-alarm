@@ -85,7 +85,7 @@ async def groups(db: AsyncSession) -> list[Group]:
     row = await files.stored(db, "groups")
     if row is None:
         return []
-    given = await files.given(db, "groups")
+    who = await files.on_roster(db, row.people)
     return [
         Group(
             key=g["key"],
@@ -93,7 +93,7 @@ async def groups(db: AsyncSession) -> list[Group]:
             short=g["short"],
             codes=g["codes"],
             kind=g["kind"],
-            members=frozenset(p for p, theirs in given.items() if g["key"] in theirs),
+            members=frozenset(who[m] for m in g["members"] if m in who),
             unknown=frozenset(g["members"]) - row.people.keys(),
         )
         for g in row.doc["groups"]
@@ -102,7 +102,11 @@ async def groups(db: AsyncSession) -> list[Group]:
 
 async def emails(db: AsyncSession) -> dict[uuid.UUID, str]:
     """Addresses for the invitation. Never part of an answer to a member or to a machine."""
-    return {p: theirs["email"] for p, theirs in (await files.given(db, "contacts")).items() if theirs}
+    row = await files.stored(db, "contacts")
+    if row is None:
+        return {}
+    who = await files.on_roster(db, row.people)
+    return {who[p["external_id"]]: p["email"] for p in row.doc["people"] if p["external_id"] in who}
 
 
 def _needed(device: Device) -> tuple[str, ...]:
