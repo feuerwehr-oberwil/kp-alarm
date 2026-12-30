@@ -24,14 +24,15 @@ The name, the app ID and the kind of server come from `brand.json`, the sounds f
 | `ios/scripts/archive.sh` | Mac | the Release build with its check. `TEAM=…` signs it and makes `App.ipa`; nothing is uploaded |
 | `node ios/scripts/icon.mjs` | anywhere | the app icon out of `web/icons/icon.svg` |
 
-GitHub runs the two Mac scripts for a pull request that touches the app, the web part or the sounds.
+GitHub runs the two Mac scripts for a pull request that touches the app, the web part, the sounds or `push/`.
 
 ## Rules
 
 - In doubt it rings: a key that is missing, a text that does not open or a clock nobody knows never make an alarm quiet.
   Such a push changes nothing that the phone keeps.
-- It rings once per call: a newer `alarm` rings again, an `update` only where nothing rang.
-- The phone reports what it did (one receipt per revision), and an answer waits on the phone until the station has it.
+- `r` in the push alone says whether it is a new ring, `rev` alone which words are the newest. Without `r` it rings. An
+  `update` rings only where nothing rang. `push/cases.json` has the cases, the same for Android.
+- The phone reports what it did (one receipt per words and ring), and an answer waits on the phone until the station has it.
 - Everything belongs to one sign-in, with its own device ID and key. What still runs for an older one finds nothing.
 - The session goes to `/api/crew/…` of the one chosen station. No answer ends it: the page decides that, and calls `stop`.
 - The area is checked on the phone. The station hears only «available» or «away»; no position is kept, logged or sent.

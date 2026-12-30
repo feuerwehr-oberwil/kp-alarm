@@ -22,7 +22,7 @@ final class CrewNotices: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
         guard let push = CrewPush(notification.request.content.userInfo) else { return done([]) }
-        if Self.ours(notification) { CrewPhone.arrived(push, tapped: false) }
+        if Self.ours(notification), push.kind != .message { CrewPhone.arrived(push.id, push.rev) }
         // in the open app too: it can lie on the table with another page in front
         done([.banner, .list, .sound])
     }
@@ -52,7 +52,7 @@ final class CrewNotices: NSObject, UNUserNotificationCenterDelegate {
             guard self.told != response.notification.date else { return }
             self.told = response.notification.date
             // without the member's mark the tap opens the app and nothing else
-            if Self.ours(response.notification) { CrewPhone.arrived(push, tapped: true) }
+            if Self.ours(response.notification) { CrewPhone.tapped(push, page: response.notification.request.content.userInfo[CrewAlarm.page] as? String) }
         }
     }
 

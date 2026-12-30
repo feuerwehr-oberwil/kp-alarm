@@ -31,7 +31,8 @@ export interface CrewPhoneAlarm {
   id: string
   /** only grows; compare it, it does not start at 1 */
   rev: number
-  kind: 'alarm' | 'standdown' | 'test'
+  /** `ended`: over, by the newest word this phone has */
+  kind: 'alarm' | 'ended' | 'test'
   title: string
   address: string
   text: string
@@ -77,8 +78,8 @@ export interface CrewPhonePlugin {
   /** An alarm arrived, changed or was tapped – also the tap that started the app: the phone keeps
    *  that one until somebody listens (`retainUntilConsumed`). */
   addListener(event: 'alarm', listener: (o: { id: string }) => void): Promise<PluginListenerHandle>
-  /** Somebody tapped a message, also the tap that started the app: the page opens the list of them. */
-  addListener(event: 'message', listener: () => void): Promise<PluginListenerHandle>
+  /** Somebody tapped a message, also the tap that started the app: `page` is what it is about. */
+  addListener(event: 'message', listener: (o: { page: 'events' | 'messages' }) => void): Promise<PluginListenerHandle>
   /** Answered on the lock screen, or an answer of the queue reached the station. */
   addListener(event: 'answer', listener: (o: { alarmId: string; answer: CrewAnswer; sent: boolean; refused?: boolean }) => void): Promise<PluginListenerHandle>
   /** `state()` has something new. */

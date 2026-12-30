@@ -190,7 +190,7 @@ class CrewPhone : Plugin() {
     @PluginMethod fun alarms(call: PluginCall) = call.resolve(JSObject().put("alarms", JSArray(CrewStore.alarms(context).map {
         JSObject().put("id", it.id).put("rev", it.rev).put("kind", it.kind).put("title", it.title).put("address", it.address).put("text", it.text)
             .put("group", it.group).put("lat", it.lat ?: JSONObject.NULL).put("lng", it.lng ?: JSONObject.NULL)
-            .put("received_at", CrewStore.iso(it.receivedAt)).put("rang", it.rangAt != null).put("answer", it.answer).put("refused", it.refused)
+            .put("received_at", CrewStore.iso(it.receivedAt)).put("rang", it.rang).put("answer", it.answer).put("refused", it.refused)
     })))
 
     @PluginMethod fun answer(call: PluginCall) {
@@ -250,10 +250,9 @@ class CrewPhone : Plugin() {
     /** A tap on a notice, also when it started the app: kept until the page listens. */
     override fun handleOnNewIntent(intent: Intent) {
         val id = OwnTap.take(context, intent, CrewAlarms.OPEN) ?: return
-        if (id == CrewAlarms.MESSAGE) notifyListeners("message", JSObject(), true)
+        if (id == CrewAlarms.MESSAGES || id == CrewAlarms.EVENTS) notifyListeners("message", JSObject().put("page", id), true)
         else {
-            // awake and in the app
-            CrewStore.ringing(context)?.takeIf { it.id == id }?.let { CrewAlarms.quiet(context, it.token) }
+            CrewAlarms.looked(context, id)
             notifyListeners("alarm", JSObject().put("id", id), true)
         }
     }

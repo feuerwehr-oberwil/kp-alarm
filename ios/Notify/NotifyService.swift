@@ -22,8 +22,10 @@ final class NotifyService: UNNotificationServiceExtension {
         best = request.content.mutableCopy() as? UNMutableNotificationContent ?? best
         guard let push = CrewPush(request.content.userInfo) else { return finish() }
         // buttons and the member's mark come from here only, and only for a push that the key opened
-        change { $0.categoryIdentifier = ""; $0.userInfo[CrewAlarm.member] = nil; $0.threadIdentifier = push.id }
-        if push.kind == .standdown { quiet() } else if push.kind != .message { tone(CrewAlarm.sound) }
+        change { $0.categoryIdentifier = ""; $0.userInfo[CrewAlarm.member] = nil; $0.userInfo[CrewAlarm.page] = nil; $0.threadIdentifier = push.id }
+        // it comes without a notice, so this is never seen
+        if push.kind == .check { quiet(); return finish() }
+        if push.kind == .ended { quiet() } else if push.kind != .message { tone(CrewAlarm.sound) }
 
         let shared = CrewBox.shared, setup = shared.setup, muted = setup.muted ?? false
         guard !setup.signedOut else { signedOut(); return finish() }
@@ -40,10 +42,10 @@ final class NotifyService: UNNotificationServiceExtension {
 
         // behind a faster update the newer words stay
         let known = box.alarm(push.id), alarm = CrewAlarm.after(push, text, known: known)
-        let words = push.words(push.kind == .message ? text : alarm.text, known)
+        let words = push.kind == .message ? push.words(text) : push.words(alarm.text, known, over: alarm.kind == .ended)
         change { $0.title = words.title; $0.body = words.body; $0.userInfo[CrewAlarm.member] = box.member }
-        guard push.kind != .message else { return finish() }
-        let rings = push.rings(known, muted: muted, now: shared.clock?.now())
+        guard push.kind != .message else { change { $0.userInfo[CrewAlarm.page] = text.page }; return finish() }
+        let rings = push.rings(known, answered: box.answer(push.id) != nil, opened: box.opened(push.id), muted: muted, now: shared.clock?.now())
         if rings { tone(setup.sound) } else { quiet() }
         box.save(alarm)
         lock.lock()
@@ -54,8 +56,8 @@ final class NotifyService: UNNotificationServiceExtension {
             box.save(alarm)
         }
         lock.unlock()
-        if push.kind != .standdown { change { $0.categoryIdentifier = push.isTest(known) ? CrewAlarm.testCategory : CrewAlarm.category } }
-        clear(push, alarm) {
+        if alarm.kind != .ended { change { $0.categoryIdentifier = push.isTest(known) ? CrewAlarm.testCategory : CrewAlarm.category } }
+        clear(push, alarm, rings) {
             guard Self.critical, rings else { return self.finish() }
             UNUserNotificationCenter.current().getNotificationSettings { now in
                 if now.criticalAlertSetting != .enabled { self.tone(setup.sound, critical: false) }
@@ -109,11 +111,11 @@ final class NotifyService: UNNotificationServiceExtension {
         }
     }
 
-    private func clear(_ push: CrewPush, _ alarm: CrewAlarm, then: @escaping () -> Void) {
-        guard push.kind == .standdown || push.kind == .update else { return then() }
+    private func clear(_ push: CrewPush, _ alarm: CrewAlarm, _ rings: Bool, then: @escaping () -> Void) {
+        guard rings || push.kind == .ended || push.kind == .update else { return then() }
         let center = UNUserNotificationCenter.current()
         center.getDeliveredNotifications { shown in
-            let gone = shown.filter { CrewPush($0.request.content.userInfo).map { alarm.replaces($0, by: push) } ?? false }
+            let gone = shown.filter { CrewPush($0.request.content.userInfo).map { alarm.replaces($0, by: push, rings: rings) } ?? false }
             center.removeDeliveredNotifications(withIdentifiers: gone.map(\.request.identifier))
             then()
         }

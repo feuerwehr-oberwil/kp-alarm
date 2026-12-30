@@ -55,7 +55,7 @@ struct CrewBox {
         var muted: Bool
         var checks: [String: Bool]
     }
-    private struct Receipt: Codable { var alarm_id: String, rev: Int, device_id: String, received_at: String, rang: Bool }
+    private struct Receipt: Codable { var alarm_id: String, rev: Int, r: Int, device_id: String, received_at: String, rang: Bool }
 
     /// Older than this, nobody waits for it any more.
     static let keepsWaiting: TimeInterval = 24 * 3600
@@ -84,14 +84,18 @@ struct CrewBox {
         write(alarm, place("alarms/\(Self.name(alarm.id)).json"))
         guard names("alarms").count > Self.keepsAlarms else { return }
         let waits = Set(unsent().map(\.alarmId))
-        for old in alarms().dropFirst(Self.keepsAlarms) where !waits.contains(old.id) { remove(place("alarms/\(Self.name(old.id)).json")); remove(place("answers/\(Self.name(old.id)).json")) }
+        for old in alarms().dropFirst(Self.keepsAlarms) where !waits.contains(old.id) { remove(place("alarms/\(Self.name(old.id)).json")); remove(place("answers/\(Self.name(old.id)).json")); remove(place("opened/\(Self.name(old.id)).json")) }
     }
+
+    /// The member looked at this alarm: a repeat of it makes no tone.
+    func opened(_ id: String) -> Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent(place("opened/\(Self.name(id)).json")).path) }
+    func open(_ id: String) { write(true, place("opened/\(Self.name(id)).json")) }
 
     /// The body is one receipt in a list, as the station takes it. Its file, for the transfer.
     @discardableResult
     func receipt(_ push: CrewPush, rang: Bool, now: Date = Date()) -> URL? {
         let name = place("receipts/\(UUID().uuidString).json")
-        write([Receipt(alarm_id: push.id, rev: push.rev, device_id: member, received_at: CrewTime.text(now), rang: rang)], name)
+        write([Receipt(alarm_id: push.id, rev: push.rev, r: push.r ?? 1, device_id: member, received_at: CrewTime.text(now), rang: rang)], name)
         let file = folder.appendingPathComponent(name)
         return FileManager.default.fileExists(atPath: file.path) ? file : nil
     }

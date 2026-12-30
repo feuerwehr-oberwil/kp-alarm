@@ -73,7 +73,11 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
 
     @MainActor private static func inFront() {
         guard box.active else { return }
-        if let newest = box.alarms().first, seen != "\(newest.id) \(newest.rev)" { arrived(newest.id, newest.rev) }
+        // the page shows it now, as after a tap
+        if let newest = box.alarms().first {
+            box.mine.open(newest.id)
+            if seen != "\(newest.id) \(newest.rev)" { arrived(newest.id, newest.rev) }
+        }
         CrewFence.shared.look()
         checksMayHaveChanged()
         Task { await CrewSender.shared.flush() }
@@ -99,13 +103,15 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
 
     /// the alarm the page heard of last
     private static var seen: String?
-    private static func arrived(_ id: String, _ rev: Int, keep: Bool = false) {
+    static func arrived(_ id: String, _ rev: Int, keep: Bool = false) {
         seen = "\(id) \(rev)"
         tell("alarm", ["id": id], keep: keep)
     }
-    static func arrived(_ push: CrewPush, tapped: Bool) {
-        // a message opens the list; its id is the sender's own
-        if push.kind == .message { if tapped { tell("message", ["id": push.id], keep: true) } } else { arrived(push.id, push.rev, keep: tapped) }
+    static func tapped(_ push: CrewPush, page: String?) {
+        // the id of a message is the sender's own
+        if push.kind == .message { return tell("message", ["page": page == "events" ? "events" : "messages"], keep: true) }
+        box.mine.open(push.id)
+        arrived(push.id, push.rev, keep: true)
     }
 
     /// From the page and from the lock screen; `member` = the sign-in a notice was shown for. What became of it, nil when

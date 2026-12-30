@@ -15,33 +15,77 @@ final class NotifyTests: XCTestCase {
     }
     override func tearDown() async throws { CrewPhone.stop() }
 
-    private func shown(_ kind: String, _ id: String, rev: Int, age: TimeInterval = 0, key: Data? = nil) async -> UNNotificationContent {
-        let notice = await Lab.shown(Lab.push(kind, id, rev: rev, age: age, key: key ?? self.key))
+    private func shown(_ kind: String, _ id: String, rev: Int, r: String? = "1", age: TimeInterval = 0, title: String = "Brand mittel", key: Data? = nil) async -> UNNotificationContent {
+        let notice = await Lab.shown(Lab.push(kind, id, rev: rev, r: r, age: age, title: title, key: key ?? self.key))
         // «it rang» is noted right after iOS has the notice
         try? await Task.sleep(nanoseconds: 300_000_000)
         return notice
     }
     private func receipts() -> [String] { box.waiting().filter { $0.name.hasPrefix("receipts/") }.map { String(decoding: $0.body, as: UTF8.self) } }
 
-    func testAnAlarmRingsOnceAndASecondCallRingsAgain() async {
+    func testAnAlarmRingsOncePerRing() async {
         let first = await shown("alarm", "a", rev: 10)
         XCTAssertNotNil(first.sound)
         XCTAssertEqual(first.interruptionLevel, .timeSensitive)
         XCTAssertEqual([first.title, first.body, first.categoryIdentifier, first.userInfo[CrewAlarm.member] as? String], ["Brand mittel", "Musterdorf, Teststrasse 37", CrewAlarm.category, "ios-simulator"])
         let same = await shown("alarm", "a", rev: 10)
         XCTAssertNil(same.sound)
-        XCTAssertEqual(receipts().count, 1, "one receipt per revision")
+        XCTAssertEqual(receipts().count, 1, "one receipt per words and ring")
 
-        let update = await shown("update", "a", rev: 30), second = await shown("alarm", "a", rev: 20), again = await shown("alarm", "a", rev: 20)
+        let update = await shown("update", "a", rev: 30), second = await shown("alarm", "a", rev: 20, r: "2"), again = await shown("alarm", "a", rev: 20, r: "2")
         XCTAssertNil(update.sound)
         XCTAssertNotNil(second.sound, "called again, behind a faster update")
         XCTAssertNil(again.sound)
         XCTAssertEqual([box.alarm("a")?.rev, box.alarm("a")?.rangRev], [30, 20])
         XCTAssertEqual(receipts().count, 3)
 
-        let end = await shown("standdown", "a", rev: 31)
+        let end = await shown("ended", "a", rev: 31)
         XCTAssertNil(end.sound)
-        XCTAssertEqual([end.title, end.categoryIdentifier], ["Nicht mehr einrücken", ""])
+        XCTAssertEqual([end.title, end.categoryIdentifier], ["Beendet: Brand mittel", ""])
+        let late = await shown("alarm", "a", rev: 20, r: "3")
+        XCTAssertNil(late.sound)
+        XCTAssertEqual([late.title, late.categoryIdentifier], ["Beendet: Brand mittel", ""], "it came after the end")
+    }
+
+    /// push/cases.json, the same for Android, through all that the extension does.
+    func testCases() async throws {
+        let file = URL(fileURLWithPath: #filePath).appendingPathComponent("../../../push/cases.json").standardized
+        let all = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        for one in try XCTUnwrap(all["cases"] as? [[String: Any]]) {
+            var key = Data(repeating: 1, count: 32), before = key
+            func signIn(_ key: Data) {
+                let device = "ios-\(UUID().uuidString)"
+                box.begin(device, sound: nil)
+                CrewSecrets.set(CrewSecret(member: device, key: key, pass: CrewPass(station: "https://station.invalid", cookie: "x")))
+            }
+            signIn(key)
+            for (n, step) in try XCTUnwrap(one["steps"] as? [[String: Any]]).enumerated() {
+                let name = "\(one["name"] ?? ""), step \(n + 1)"
+                switch step["do"] as? String {
+                case "answer": XCTAssertTrue(box.answer("a", "coming", at: Date(), clock: nil), name); continue
+                case "open": box.open("a"); continue
+                case "reinstall": (before, key) = (key, Data(repeating: 2, count: 32)); signIn(key); continue
+                default: break
+                }
+                let seal = step["seal"] as? String, secret = CrewSecrets.of(box.member)
+                if seal == "no key" { CrewSecrets.set(nil) }
+                let push = Lab.push(try XCTUnwrap(step["k"] as? String), "a", rev: try XCTUnwrap(step["rev"] as? Int), r: step["r"].map { "\($0)" }, title: step["title"] as? String ?? "",
+                                    key: seal == "broken" ? Data(count: 32) : seal == "old key" ? before : key).mutableCopy() as! UNMutableNotificationContent
+                if step["title"] == nil { push.userInfo["c"] = nil; push.userInfo["n"] = nil }
+                let notice = await Lab.shown(push)
+                try await Task.sleep(nanoseconds: 100_000_000)
+                XCTAssertEqual(notice.sound != nil, step["rings"] as? Bool, name)
+                XCTAssertEqual(box.alarm("a").map { [$0.kind.rawValue, $0.text.title] }, step["holds"] as? [String], name)
+                CrewSecrets.set(secret)
+            }
+        }
+    }
+
+    /// A tap on it opens the page that the station named.
+    func testAMessageSaysItsPage() async {
+        let push = Lab.push("message", "m", rev: 1, page: "events", key: key), notice = await Lab.shown(push)
+        XCTAssertNil(notice.sound)
+        XCTAssertEqual(notice.userInfo[CrewAlarm.page] as? String, "events")
     }
 
     /// It rings like an alarm and asks for no answer.
@@ -55,7 +99,7 @@ final class NotifyTests: XCTestCase {
         XCTAssertEqual(buttons(test.categoryIdentifier), ["Gehört"])
         XCTAssertEqual(buttons(CrewAlarm.category), ["Ich komme", "Ich komme nicht"])
         // the same id in earnest
-        let alarm = await shown("alarm", "t", rev: 2)
+        let alarm = await shown("alarm", "t", rev: 2, r: "2")
         XCTAssertNotNil(alarm.sound)
         XCTAssertEqual([alarm.title, alarm.categoryIdentifier], ["Brand mittel", CrewAlarm.category])
     }
@@ -67,7 +111,7 @@ final class NotifyTests: XCTestCase {
 
     /// Nobody can vouch for it: it rings, and nothing that is kept changes.
     func testAPushThatDoesNotOpenRings() async {
-        for kind in ["alarm", "update", "standdown"] {
+        for kind in ["alarm", "update", "ended"] {
             let notice = await shown(kind, "c", rev: 1, key: Data(1..<33))
             XCTAssertNotNil(notice.sound, kind)
             XCTAssertEqual([notice.title, notice.body, notice.categoryIdentifier], ["Alarm", "App öffnen für die Angaben.", ""])

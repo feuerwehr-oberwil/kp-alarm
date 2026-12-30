@@ -23,6 +23,8 @@
     <string name="crew_you_come">Du kommst</string>
     <string name="crew_you_do_not">Du kommst nicht</string>
     <string name="crew_refused">Die Feuerwehr hat deine Antwort nicht angenommen</string>
+    <string name="crew_ended">Beendet</string>
+    <string name="crew_ended_title">Beendet: %1$s</string>
     <string name="crew_open">Noch keine Antwort</string>
     <string name="crew_quiet">Ton aus</string>
     <string name="crew_app">App öffnen</string>

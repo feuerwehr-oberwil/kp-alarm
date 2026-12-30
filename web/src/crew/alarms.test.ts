@@ -26,8 +26,8 @@ describe('an alarm out of phone and station', () => {
   })
 
   it('is over when the newest word says so, and stays open against an older stand-down', () => {
-    expect(mergeAlarms(says(server()), [phone({ rev: 6, kind: 'standdown' })], [], false)[0].closed).toBe(true)
-    expect(mergeAlarms(says(server({ rev: 7 })), [phone({ rev: 6, kind: 'standdown' })], [], false)[0].closed).toBe(false)
+    expect(mergeAlarms(says(server()), [phone({ rev: 6, kind: 'ended' })], [], false)[0].closed).toBe(true)
+    expect(mergeAlarms(says(server({ rev: 7 })), [phone({ rev: 6, kind: 'ended' })], [], false)[0].closed).toBe(false)
   })
 
   it('shows an answer the station does not have yet, and says that it is unsent', () => {

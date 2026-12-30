@@ -4,7 +4,7 @@ name: iPhone app
 # also runs in `just ci`.
 on:
   pull_request:
-    paths: &paths ['ios/**', 'web/**', 'sounds/**', 'brand.json', 'server/tests/fixtures/push_vector.json', '.github/workflows/ios.yml']
+    paths: &paths ['ios/**', 'web/**', 'sounds/**', 'brand.json', 'push/**', '.github/workflows/ios.yml']
   push:
     branches: [ios]
     paths: *paths

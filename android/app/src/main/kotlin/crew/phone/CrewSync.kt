@@ -67,9 +67,12 @@ object CrewSync {
         now(context)
     }
 
-    /** What became of one revision. Said again it replaces what still waits; the station keeps a `rang` once it has it. */
-    fun receipt(context: Context, id: String, rev: Long, at: Long, rang: Boolean) {
-        CrewStore.say(context, "receipt:$id:$rev", JSONObject().put("alarm_id", id).put("rev", rev)
+    /** What became of one push. Said again it replaces what still waits; the station keeps a `rang` once it has it. */
+    fun receipt(context: Context, ring: CrewRinging, rang: Boolean) = receipt(context, ring.id, ring.rev, ring.r, ring.since, rang)
+    /** A push that made no sound. */
+    fun receipt(context: Context, push: CrewPush, at: Long) = receipt(context, push.id, push.rev, push.r, at, false)
+    private fun receipt(context: Context, id: String, rev: Long, r: Long?, at: Long, rang: Boolean) {
+        CrewStore.say(context, "receipt:$id:$rev:${r ?: 1}", JSONObject().put("alarm_id", id).put("rev", rev).put("r", r ?: 1)
             .put("device_id", CrewStore.device(context)).put("received_at", CrewStore.iso(at)).put("rang", rang))
         now(context)
     }

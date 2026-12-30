@@ -60,9 +60,10 @@ class CrewScreen : Activity() {
         say(R.id.crew_title, now.title)
         say(R.id.crew_address, now.address)
         say(R.id.crew_text, if (now.test) getString(R.string.crew_test_text) else if (locked) "" else now.text)
-        val done = now.given != null && !rings
+        val done = (now.given != null || now.ended) && !rings
         say(R.id.crew_said, when {
             now.test -> if (done) getString(R.string.crew_heard) else ""
+            now.ended -> getString(R.string.crew_ended)
             now.refused -> getString(R.string.crew_refused)
             done -> getString(if (now.answer == CrewStore.COMING) R.string.crew_you_come else R.string.crew_you_do_not)
             else -> ""
@@ -99,9 +100,9 @@ class CrewScreen : Activity() {
 
     private fun app() {
         val id = alarm?.id ?: return
-        // another alarm can ring until the phone is unlocked
+        // the general alarm has no id: only its own ring ends, another alarm can ring until the phone is unlocked
         val own = ring?.takeIf { it.id == id }
-        val go = { own?.let { CrewAlarms.quiet(this, it.token) }; startActivity(CrewAlarms.openIntent(this, id)); finish() }
+        val go = { if (id.isEmpty()) own?.let { CrewAlarms.quiet(this, it.token) } else CrewAlarms.looked(this, id); startActivity(CrewAlarms.openIntent(this, id)); finish() }
         val lock = getSystemService(KeyguardManager::class.java)
         if (Build.VERSION.SDK_INT < 26 || !lock.isKeyguardLocked) go()
         else lock.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() { override fun onDismissSucceeded() { go() } })

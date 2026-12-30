@@ -70,7 +70,7 @@ export function mergeAlarms(station: StationWord, phone: readonly CrewPhoneAlarm
       groups: s?.groups ?? (p?.group ? [p.group] : []),
       place: text.lat !== null && text.lng !== null ? [text.lng, text.lat] : null,
       at: s?.dispatched_at ?? p?.received_at ?? '',
-      closed: text.kind === 'standdown' || !!s?.closed_at,
+      closed: text.kind === 'ended' || !!s?.closed_at,
       answer: kept ?? s?.my_answer ?? own ?? null,
       unsent: !!kept,
       refused: no,

@@ -14,6 +14,12 @@ the phone is locked, and after a restart before the first unlock.
 Name, app id and repository name come from `brand.json`, the sounds from `sounds/`, the plugins' code from
 `web/node_modules`. There is no `cap sync`: `src/main/assets/capacitor.plugins.json` lists the plugins.
 
+## When it rings
+
+`r` in the push alone says whether it is a new ring, `rev` alone which words are the newest. Without `r` it rings.
+`push/cases.json` has the cases; both phones run them in their tests, and `push/push_vector.json` is the encrypted push that
+the server and both phones agree on (`node push/make.mjs` writes it).
+
 ## Build
 
 Needs JDK 21 and the Android SDK (platform 36), as `JAVA_HOME` and `ANDROID_HOME`. Without them `just ci` skips this part and says so.

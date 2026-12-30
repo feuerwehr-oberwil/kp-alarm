@@ -58,6 +58,8 @@ extension CrewAlarm {
     static let sound = "pager"
     /// in a notice's `userInfo`: the sign-in it was shown for
     static let member = "member"
+    /// in a message's `userInfo`: what a tap on it opens (CrewPush.Text)
+    static let page = "page"
 }
 
 extension CrewCall {

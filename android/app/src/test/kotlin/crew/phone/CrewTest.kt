@@ -83,12 +83,13 @@ class CrewTest {
     }
     @After fun out() { CrewPhone.clear(context) }
 
-    private fun push(kind: String = "alarm", id: String = "a", rev: Long = 100, at: Long = now, title: String = "Brand mittel", key: ByteArray = this.key): Map<String, String> {
-        val head = "$id|$rev|$kind|${at / 1000}"
+    /** [r] null = a server that does not know it. */
+    private fun push(kind: String = "alarm", id: String = "a", rev: Long = 100, at: Long = now, title: String = "Brand mittel", key: ByteArray = this.key, r: Any? = 1, page: String? = null): Map<String, String> {
+        val head = "$id|$rev|$kind|${at / 1000}${r?.let { "|$it" }.orEmpty()}"
         val nonce = ByteArray(12) { 7 }
         val seal = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce)); updateAAD(head.toByteArray()) }
-        val text = seal.doFinal(JSONObject().put("title", title).put("address", "Lindenweg 14").toString().toByteArray())
-        return mapOf("v" to "1", "id" to id, "rev" to "$rev", "k" to kind, "ts" to "${at / 1000}", "n" to b64(nonce), "c" to b64(text))
+        val text = seal.doFinal(JSONObject().put("title", title).put("address", "Lindenweg 14").put("page", page).toString().toByteArray())
+        return mapOf("v" to "1", "id" to id, "rev" to "$rev", "k" to kind, "ts" to "${at / 1000}", "n" to b64(nonce), "c" to b64(text)) + if (r == null) emptyMap() else mapOf("r" to "$r")
     }
     private fun Triple<String, String, String>.body() = JSONObject(third)
     private fun answers(id: String) = synchronized(asked) { asked.filter { it.second == "alarms/$id/answer" } }.map { it.body() }
@@ -118,33 +119,92 @@ class CrewTest {
     }
     private fun notice(id: String): Notification? = shadowOf(manager).getNotification(id, 82)
 
-    @Test fun `the text of the shared test vector opens, and not with another key or head`() {
-        val key = Base64.decode("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=", Base64.DEFAULT)
-        val data = mapOf("v" to "1", "id" to "test-0001", "rev" to "2", "k" to "alarm", "ts" to "1798542000", "n" to "AAECAwQFBgcICQoL",
-            "c" to "PCCicrGJpzm3Y9X50IccTe6/80CVF3NcbAKW8W4dctNyY8vcnPYwtFbFG4n64ltLzGNCwC+l179N80Vrfs/VupVPsgmno0cSbzGKXditIspM77EWVFlxOpyI/aRYkcz+67w4hcwyvHX9dx5QyOYBvCYFF8WE5wm4Ko04uPLEVCz6PmG02bC5JniRLYEM+GDgWpWXFw8lpGS5c8oblLXL1KS5q2iiBVZxcdKR3Ep/T8IYIfeE")
-        val alarm = CrewPush.read(data, key)!!.alarm(context, null, now)
-        assertEquals(CrewAlarm("test-0001", 2, "alarm", "Brand mittel, Teststrasse 37", "Musterdorf, Teststrasse 37", "Rauch aus Dachstock – Übung", "Alarmgruppe 1", 47.5, 7.5, now), alarm)
-        assertNull(CrewPush.read(data + ("rev" to "3"), key)!!.content)
+    /** /push, the same files as for the iPhone. */
+    private fun shared(name: String) = JSONObject(File("../../push/$name").readText())
+    private fun JSONObject.map() = keys().asSequence().associateWith(::getString)
+
+    @Test fun `the shared test vector opens, and not with another key or head`() {
+        val vector = shared("push_vector.json")
+        val key = Base64.decode(vector.getString("payload_key"), Base64.DEFAULT)
+        val data = vector.getJSONObject("payload").map()
+        val alarm = CrewAlarm("test-0001", 2, "alarm", "Brand mittel, Teststrasse 37", "Musterdorf, Teststrasse 37", "Rauch aus Dachstock – Übung", "Alarmgruppe 1", 47.5, 7.5, now)
+        CrewPush.read(data, key)!!.let { assertEquals(alarm to 1L, it.alarm(context, null, now) to it.r) }
+        CrewPush.read(vector.getJSONObject("without_r").getJSONObject("payload").map(), key)!!.let { assertEquals(alarm to null, it.alarm(context, null, now) to it.r) }
+        for (other in listOf(data + ("rev" to "3"), data + ("r" to "2"), data - "r")) assertNull(CrewPush.read(other, key)!!.content)
         assertNull(CrewPush.read(data, ByteArray(32))!!.content)
         assertNull("something else", CrewPush.read(mapOf("url" to "/"), key))
     }
 
-    @Test fun `what each push does`() {
-        fun move(kind: String, rev: Long, known: CrewAlarm?, at: Long? = now, server: Long? = now, ringing: Long = -1) = CrewPush("a", rev, kind, at, JSONObject()).move(known, ringing, server)
-        val rung = CrewAlarm("a", 5, "alarm", "x", receivedAt = now, rangAt = now, rung = 5)
-        assertEquals(CrewPush.Move.RING, move("alarm", 5, null))
-        assertEquals("an update this phone never rang for", CrewPush.Move.RING, move("update", 5, null))
-        assertEquals("a kind of the future", CrewPush.Move.RING, move("evacuate", 5, null))
-        assertEquals("without a time", CrewPush.Move.RING, move("alarm", 5, null, null))
-        assertEquals("came late, the next one is in time", CrewPush.Move.RING, move("update", 6, rung.copy(rangAt = null)))
-        assertEquals(CrewPush.Move.SHOW, move("update", 6, rung))
-        assertEquals(CrewPush.Move.NOTHING, move("alarm", 5, rung))
-        assertEquals("called again", CrewPush.Move.RING, move("alarm", 6, rung))
-        assertEquals(CrewPush.Move.SHOW, move("alarm", 5, null, now - 11 * 60_000))
-        assertEquals("old, but the phone does not know the time", CrewPush.Move.RING, move("alarm", 5, null, now - 11 * 60_000, null))
-        assertEquals("the same that did not sound", CrewPush.Move.RING, move("alarm", 5, rung.copy(rangAt = null, rung = -1)))
-        assertEquals("it rings already", CrewPush.Move.NOTHING, move("alarm", 5, rung.copy(rangAt = null, rung = -1), ringing = 5))
-        assertEquals(CrewPush.Move.MESSAGE, move("message", 1, null, now - 11 * 60_000))
+    @Test fun `every case that both phones agree on`() {
+        val cases = shared("cases.json").getJSONArray("cases").let { all -> (0 until all.length()).map(all::getJSONObject) }
+        assertTrue(cases.size > 20)
+        val vault = CrewStore.vault
+        for (case in cases) {
+            CrewPhone.clear(context)
+            CrewSync.signIn(context)
+            rang()
+            var before = key
+            val steps = case.getJSONArray("steps").let { all -> (0 until all.length()).map(all::getJSONObject) }
+            steps.forEachIndexed { n, step ->
+                val name = "${case.getString("name")}, step ${n + 1}"
+                when (step.optString("do")) {
+                    "answer" -> return@forEachIndexed assertNotNull(CrewAlarms.answer(context, "a", CrewStore.COMING))
+                    "open" -> return@forEachIndexed CrewAlarms.looked(context, "a")
+                    "reinstall" -> { before = key; CrewPhone.clear(context); CrewSync.signIn(context); return@forEachIndexed }
+                }
+                val seal = step.optString("seal")
+                val sent = push(step.getString("k"), rev = step.getLong("rev"), r = step.opt("r"), title = step.optString("title"), key = when (seal) { "broken" -> ByteArray(32); "old key" -> before; else -> key })
+                if (seal == "no key") CrewStore.vault = object : Vault { override fun wrap(key: ByteArray) = ""; override fun unwrap(text: String) = throw IllegalStateException() }
+                receive(if (step.has("title")) sent else sent - "c" - "n")
+                CrewStore.vault = vault
+                assertEquals(name, step.getBoolean("rings"), rang())
+                if (step.getBoolean("rings")) play().also { pass(500); CrewAlarms.quiet(context) }.destroy()
+                val holds = step.optJSONArray("holds")?.let { listOf(it.getString(0), it.getString(1)) }
+                assertEquals(name, holds, alarm()?.let { listOf(it.kind, it.title) })
+            }
+        }
+    }
+
+    @Test fun `a push that came late is shown and does not ring`() {
+        fun move(kind: String, known: CrewAlarm?, at: Long?, server: Long?) = CrewPush("a", 5, kind, at, JSONObject(), 1).move(known, -1, server)
+        val late = now - 11 * 60_000
+        assertEquals(CrewPush.Move.SHOW, move("alarm", null, late, now))
+        assertEquals("the phone does not know the time", CrewPush.Move.RING, move("alarm", null, late, null))
+        assertEquals("without a time", CrewPush.Move.RING, move("alarm", null, null, now))
+        assertEquals(CrewPush.Move.MESSAGE, move("message", null, late, now))
+        assertEquals("the member answered on the page before it came", CrewPush.Move.SHOW, move("update", CrewAlarm("a", 4, "alarm", "x", receivedAt = now, answer = CrewStore.COMING), now, now))
+    }
+
+    @Test fun `the end of an alarm takes its ring, its buttons and its place on the page`() {
+        receive(push())
+        val page = Robolectric.buildActivity(CrewScreen::class.java).setup().get()
+        receive(push("ended", rev = 101))
+        shadowOf(context.mainLooper).idle()
+        assertNull(ringing())
+        assertEquals("Beendet: Brand mittel", notice("a")!!.extras.getString(Notification.EXTRA_TITLE))
+        assertTrue(notice("a")!!.actions.isNullOrEmpty())
+        assertEquals("Beendet", line(page, R.id.crew_said))
+        for (id in listOf(R.id.crew_coming, R.id.crew_not_coming)) assertEquals(View.GONE, page.findViewById<View>(id).visibility)
+        assertTrue(CrewStore.open(context, now).isEmpty())
+        pass(6_100)
+        assertTrue(page.isFinishing)
+    }
+
+    @Test fun `a question of the station is answered with the checks, and nobody sees it`() {
+        val ask = mapOf("v" to "1", "id" to "check", "rev" to "1", "k" to "check", "ts" to "${now / 1000}", "r" to "1")
+        assertTrue(receive(ask))
+        waitFor { asked.any { it.second.startsWith("devices/") } }
+        assertEquals(0, shadowOf(manager).size())
+        shadowOf(context.getSystemService(UserManager::class.java)).setUserUnlocked(false)
+        assertTrue(receive(ask))
+        assertFalse(rang())
+    }
+
+    @Test fun `a tapped message opens the page it is about`() {
+        fun opens(push: Map<String, String>) = receive(push).let { shadowOf(shadowOf(manager).getNotification("m", 83).contentIntent).savedIntent.getStringExtra(CrewAlarms.OPEN) }
+        assertEquals("messages", opens(push("message", id = "m")))
+        assertEquals("events", opens(push("message", id = "m", page = "events")))
+        assertEquals("messages", opens(push("message", id = "m", page = "elsewhere")))
     }
 
     @Test fun `a wrong clock of the phone does not silence an alarm`() {
@@ -325,7 +385,7 @@ class CrewTest {
     @Test fun `an alarm that made no sound rings with its update once it can`() {
         silent()
         receive(push())
-        assertNull(alarm()!!.rangAt)
+        assertFalse(alarm()!!.rang)
         assertNull(ringing())
         waitFor { receipts().any { !it.getBoolean("rang") } }
         loud()
@@ -339,15 +399,15 @@ class CrewTest {
         manager.getNotificationChannel(CrewAlarms.ringChannel(context)).importance = NotificationManager.IMPORTANCE_NONE
         ShadowAlarmManager.setCanScheduleExactAlarms(false)
         receive(push())
-        assertNull("no service, no channel", alarm()!!.rangAt)
+        assertFalse("no service, no channel", alarm()!!.rang)
         CrewAlarms.quiet(context)
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
         receive(push("update", rev = 101))
         assertTrue(rang())
-        assertNull("not before the tone", alarm()!!.rangAt)
+        assertFalse("not before the tone", alarm()!!.rang)
         val service = play()
         pass(300)
-        assertNotNull(alarm()!!.rangAt)
+        assertTrue(alarm()!!.rang)
         service.destroy()
     }
 
@@ -358,7 +418,7 @@ class CrewTest {
         val service = play()
         pass(1_500)
         assertEquals(true, CrewStore.ringing(context)?.loud)
-        assertNotNull("the notice rang", alarm()!!.rangAt)
+        assertTrue("the notice rang", alarm()!!.rang)
         service.destroy()
         ShadowMediaPlayer.setCreateListener(null)
         val note = shadowOf(manager).getNotification(null, 81)
@@ -381,7 +441,7 @@ class CrewTest {
         receive(push())
         receive(push("update", rev = 101))
         assertNull("the same again, and new words for it", ringing())
-        receive(push(rev = 102))
+        receive(push(r = 2))
         assertEquals("a", ringing())
     }
 
@@ -391,7 +451,7 @@ class CrewTest {
         manager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
         shadowOf(manager).setNotificationPolicyAccessGranted(false)
         receive(push())
-        assertNull(alarm()!!.rangAt)
+        assertFalse(alarm()!!.rang)
         CrewAlarms.quiet(context)
         receive(push("update", rev = 101))
         assertEquals("nobody answered yet", "a", ringing())
@@ -399,8 +459,8 @@ class CrewTest {
         receive(push("update", rev = 102, title = "Brand gross"))
         assertNull(ringing())
         assertEquals("Brand gross", notice("a")!!.extras.getString(Notification.EXTRA_TITLE))
-        receive(push(rev = 103))
-        assertEquals("a", ringing())
+        receive(push(r = 2))
+        assertNull("a repeat is for somebody who did not answer", ringing())
     }
 
     @Test fun `one receipt for each revision, the certain one`() {
@@ -435,10 +495,10 @@ class CrewTest {
         rang()
         receive(push("update", rev = 30, title = "Brand gross"))
         assertFalse(rang())
-        receive(push(rev = 20))
+        receive(push(rev = 20, r = 2))
         assertTrue(rang())
         assertEquals("Brand gross", CrewAlarms.shown(context, CrewStore.ringing(context)!!).title)
-        receive(push(rev = 20))
+        receive(push(rev = 20, r = 2))
         assertFalse("it rings already", rang())
     }
 
@@ -470,7 +530,7 @@ class CrewTest {
         receive(push())
         val first = CrewStore.ringing(context)!!
         val service = play()
-        receive(push(rev = 101))
+        receive(push(r = 2))
         val second = CrewStore.ringing(context)!!
         assertEquals("the same alarm, called again", "a", second.id)
         service.withIntent(Intent().putExtra(CrewAlarms.TOKEN, second.token)).startCommand(0, 2)
@@ -481,7 +541,7 @@ class CrewTest {
         service.withIntent(Intent().putExtra(CrewAlarms.TOKEN, first.token)).startCommand(0, 1)
         pass(500)
         assertEquals(second.token, CrewStore.ringing(context)?.token)
-        assertNotNull(alarm()!!.rangAt)
+        assertTrue(alarm()!!.rang)
         service.destroy()
     }
 
@@ -516,7 +576,7 @@ class CrewTest {
         val audio = context.getSystemService(AudioManager::class.java)
         audio.setStreamVolume(AudioManager.STREAM_ALARM, 5, 0)
         CrewStore.volume(context, 1)
-        CrewStore.ring(context, CrewRinging("t", "a", 1, now, Long.MAX_VALUE, 0))
+        CrewStore.ring(context, CrewRinging("t", "a", 1, 1, now, Long.MAX_VALUE, 0))
         CrewReceiver().onReceive(context, Intent(CrewAlarms.QUIET).putExtra(CrewAlarms.TOKEN, "t"))
         assertEquals(1, audio.getStreamVolume(AudioManager.STREAM_ALARM))
         assertNull(CrewStore.volume(context))
@@ -580,7 +640,7 @@ class CrewTest {
     @Test fun `a test rings like an alarm and asks for one «Gehört»`() {
         for (locked in listOf(true, false)) {
             shadowOf(context.getSystemService(android.app.KeyguardManager::class.java)).setIsDeviceLocked(locked)
-            receive(push("test", rev = if (locked) 100 else 101, title = "Testalarm"))
+            receive(push("test", r = if (locked) 1 else 2, title = "Testalarm"))
             assertTrue(rang())
             val note = CrewAlarms.ringNote(context, CrewStore.ringing(context)!!)
             assertNotNull(note.fullScreenIntent)

@@ -48,14 +48,15 @@ enum Lab {
     }
 
     /// The same words as the server's (server/app/sending/fcm.py). iOS shows it like this if Notify fails.
-    static func push(_ kind: String, _ id: String, rev: Int, age: TimeInterval = 0, key: Data) -> UNNotificationContent {
+    static func push(_ kind: String, _ id: String, rev: Int, r: String? = "1", age: TimeInterval = 0, title: String = "Brand mittel", page: String = "", key: Data) -> UNNotificationContent {
         let ts = Int(Date().timeIntervalSince1970 - age)
-        let text = try! JSONSerialization.data(withJSONObject: ["title": "Brand mittel", "address": "Musterdorf, Teststrasse 37", "text": "Rauch", "group": "Alarmgruppe 1", "lat": 47.5, "lng": 7.5])
-        let sealed = try! AES.GCM.seal(text, using: SymmetricKey(data: key), authenticating: Data("\(id)|\(rev)|\(kind)|\(ts)".utf8))
+        let text = try! JSONSerialization.data(withJSONObject: ["title": title, "address": "Musterdorf, Teststrasse 37", "text": "Rauch", "group": "Alarmgruppe 1", "lat": 47.5, "lng": 7.5, "page": page])
+        let sealed = try! AES.GCM.seal(text, using: SymmetricKey(data: key), authenticating: Data(([id, "\(rev)", kind, "\(ts)"] + (r.map { [$0] } ?? [])).joined(separator: "|").utf8))
         let out = UNMutableNotificationContent()
         out.title = "Alarm"
         out.sound = .default
         out.userInfo = ["v": "1", "id": id, "rev": "\(rev)", "k": kind, "ts": "\(ts)", "n": Data(sealed.nonce).base64EncodedString(), "c": (sealed.ciphertext + sealed.tag).base64EncodedString()]
+        if let r { out.userInfo["r"] = r }
         return out
     }
 
