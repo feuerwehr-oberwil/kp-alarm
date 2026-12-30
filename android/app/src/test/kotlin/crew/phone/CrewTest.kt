@@ -983,6 +983,19 @@ class CrewTest {
         assertFalse(CrewChecks.loud(context))
     }
 
+    @Test fun `once a day, after a restart and after an update the phone tells its checks by itself`() {
+        for (why in listOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED)) {
+            synchronized(asked) { asked.clear() }
+            CrewReceiver().onReceive(context, Intent(why))
+            waitFor { asked.any { it.second.startsWith("devices/") } }
+        }
+        val jobs = context.getSystemService(android.app.job.JobScheduler::class.java)
+        val daily = jobs.allPendingJobs.single { it.isPeriodic }
+        assertTrue(daily.isPersisted && daily.intervalMillis == 24 * 3600_000L)
+        CrewPhone.clear(context)
+        assertTrue("without a member nothing asks", jobs.allPendingJobs.none { it.isPeriodic })
+    }
+
     @Test fun `a Xiaomi phone says when its own switch keeps the alarm off the lock screen`() {
         val ops = shadowOf(context.getSystemService(AppOpsManager::class.java))
         assertTrue(Xiaomi.overLock(context))

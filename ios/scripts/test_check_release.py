@@ -25,6 +25,7 @@ def build(level: str = "", app: dict | None = PUSH, notify: dict | None = GROUP,
     said = {
         **VERSION, **WORDS, "CFBundleIdentifier": check.APP, "CFBundleDisplayName": check.BRAND["name"], "StationKind": check.BRAND["repo"], "CFBundleExecutable": "App",
         "CriticalAlerts": level, "ITSAppUsesNonExemptEncryption": False, "FirebaseAppDelegateProxyEnabled": False, "FirebaseMessagingAutoInitEnabled": False,
+        "UIBackgroundModes": ["fetch", "remote-notification"], "BGTaskSchedulerPermittedIdentifiers": [f"{check.APP}.daily"],
     }  # fmt: skip
     files = {
         "Info.plist": plistlib.dumps(said | (info or {})),
@@ -71,7 +72,7 @@ def test_an_unsigned_archive_can_be_checked(monkeypatch):
         (build(app=CRITICAL), "critical alerts"),
         (build(notify={}), "extension's signature"),
         (build(info={"NSMicrophoneUsageDescription": "why"}), "NSMicrophoneUsageDescription"),
-        (build(info={"UIBackgroundModes": ["location"]}), "UIBackgroundModes"),
+        (build(info={"UIBackgroundModes": ["fetch", "location", "remote-notification"]}), "UIBackgroundModes"),
         (build(**{"PlugIns/Other.appex/Info.plist": b""}), "Other.appex"),
         (build(**{"App": program(PUSH) + b"LAB_STATION"}), "for the tests"),
     ],

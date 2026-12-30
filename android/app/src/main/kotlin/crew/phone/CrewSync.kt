@@ -6,6 +6,9 @@
 // here belongs to one sign-in: with another cookie nothing is sent, and the end of the session ends it. Nothing here logs.
 package crew.phone
 
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
+import android.content.ComponentName
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -62,11 +65,21 @@ object CrewSync {
     }
 
     /** This phone and what it found out about itself. Nothing when no member is signed in. */
-    fun register(context: Context) {
-        if (!CrewStore.active(context)) return
+    fun register(context: Context, done: () -> Unit = {}) {
+        if (!CrewStore.active(context)) return done()
         CrewStore.say(context, "device:", JSONObject())
-        now(context)
+        now(context, done)
     }
+
+    private const val DAILY = 5
+    /** From now on `register` runs once a day, also when nobody opens the app: the station sees a phone that would stay silent. ⚠️ Not
+     *  from the job itself: scheduled again, Android would stop the one that runs. */
+    fun daily(context: Context) {
+        context.getSystemService(JobScheduler::class.java).schedule(JobInfo.Builder(DAILY, ComponentName(context, CrewJob::class.java))
+            .setPeriodic(24 * 3600_000L).setPersisted(true).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build())
+    }
+    fun isDaily(job: Int) = job == DAILY
+    fun clear(context: Context) = context.getSystemService(JobScheduler::class.java).cancel(DAILY)
 
     /** What became of one push. Said again it replaces what still waits; the station keeps a `rang` once it has it. */
     fun receipt(context: Context, ring: CrewRinging, rang: Boolean) = receipt(context, ring.id, ring.rev, ring.r, ring.since, rang)

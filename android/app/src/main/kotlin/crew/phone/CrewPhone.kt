@@ -121,8 +121,8 @@ class CrewPhone : Plugin() {
         if (!CrewSync.signIn(context)) return call.reject("Not signed in")
         CrewAlarms.channels(context)
         CrewAreas.arm(context)
-        CrewStore.say(context, "device:", JSONObject())
-        CrewSync.now(context) { call.resolve() }
+        CrewSync.daily(context)
+        CrewSync.register(context) { call.resolve() }
     }
 
     /** One step per call: the first thing that is missing. The page asks again while its check is still false. */
@@ -279,6 +279,7 @@ class CrewPhone : Plugin() {
             CrewAreas.clear(context)
             CrewAlarms.clear(context)
             WhenOnline.CREW.cancel(context)
+            CrewSync.clear(context)
             CrewStore.clear(context)
         }
     }

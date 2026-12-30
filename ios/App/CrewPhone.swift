@@ -130,6 +130,13 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
 
     @MainActor private static var registering: Task<Void, Never>?
 
+    /// How this phone is, and what waits. For a start of the app that nobody sees.
+    @MainActor static func report() async {
+        guard box.active else { return }
+        await register()
+        await CrewSender.shared.flush()
+    }
+
     /// Makes the key once and tells the station about this phone. One after the other.
     @MainActor static func register() async {
         let before = registering
@@ -271,6 +278,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
             guard let pass = StationProxy.shared.crew else { return call.reject("Not signed in", "denied") }
             guard Self.begin(pass) else { return call.reject("No key", "failed") }
             CrewSound.share()
+            CrewDaily.plan()
             let done = Flag()
             Task {
                 async let told: Void = Self.register()

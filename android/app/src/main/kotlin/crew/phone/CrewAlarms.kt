@@ -363,7 +363,9 @@ class CrewReceiver : BroadcastReceiver() {
                 // A ring ended with the old app or before the restart. The first unlock comes here too, and may find one that goes on.
                 if (intent.action != Intent.ACTION_BOOT_COMPLETED || CrewStore.ringing(context) == null) CrewAlarms.quiet(context)
                 CrewAreas.arm(context)
-                CrewSync.later(context)
+                CrewSync.daily(context)
+                val hold = goAsync()
+                CrewSync.register(context) { hold?.finish() }
             }
         }
     }

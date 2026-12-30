@@ -208,8 +208,10 @@ class CrewFenceReceiver : BroadcastReceiver() {
     }
 }
 
+/** The phone's regular looks: at the place (CrewAreas · arm), and once a day at itself (CrewSync · daily). */
 class CrewJob : JobService() {
     override fun onStartJob(job: JobParameters): Boolean {
+        if (CrewSync.isDaily(job.jobId)) { CrewSync.register(this) { jobFinished(job, false) }; return true }
         if (CrewStore.active(this) && CrewSync.outdated(this)) CrewSync.register(this)
         CrewAreas.check(this) { jobFinished(job, false) }
         return true

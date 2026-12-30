@@ -20,6 +20,8 @@ Name, app id and repository name come from `brand.json`, the sounds from `sounds
 `push/cases.json` has the cases; both phones run them in their tests, and `push/push_vector.json` is the encrypted push that
 the server and both phones agree on (`node push/make.mjs` writes it).
 
+Once a day, after a restart, after an update and when the server asks (`check`), the phone tells the server whether it would ring.
+
 ## Build
 
 Needs JDK 21 and the Android SDK (platform 36), as `JAVA_HOME` and `ANDROID_HOME`. Without them `just ci` skips this part and says so.
@@ -55,7 +57,7 @@ APK, and the check stops.
 | `WAKE_LOCK`, `VIBRATE` | the ring |
 | `ACCESS_NOTIFICATION_POLICY` | the ring through «Do not disturb», when the member allows it |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | no delay on a phone that lies still at night |
-| `RECEIVE_BOOT_COMPLETED` | the areas of «Im Dorf» are gone after a restart |
+| `RECEIVE_BOOT_COMPLETED` | after a restart the areas of «Im Dorf» are gone, and the station hears how the phone is |
 | `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`, `ACCESS_BACKGROUND_LOCATION` | «Im Dorf»: in or out of the member's area. Off by default; the position never leaves the phone |
 
 The release check knows the same list and refuses anything a library adds.
