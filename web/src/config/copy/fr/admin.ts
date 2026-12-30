@@ -41,7 +41,7 @@ export const admin: AdminTexts = {
     lastLine: '{when} · à {phones}, {received} l’ont reçue',
     lastShadow: '{when} · essai, aucun téléphone n’a sonné',
     come: '{n} viennent',
-    rest: '{no} non · {open} ouverts',
+    rest: '{no} non · {open} sans réponse',
   },
   alarms: { title: 'Alarmes', none: 'Pas encore d’alarme', noneSub: 'Les alarmes des 90 derniers jours apparaissent ici.', test: 'Test', byHand: 'À la main', number: 'N° {n}' },
   connections: {
@@ -204,7 +204,7 @@ export const admin: AdminTexts = {
     unheard: 'pas confirmé',
     heard: 'a sonné',
     confirmed: 'entendu',
-    counts: '{coming} viennent · {no} non · {open} ouverts',
+    counts: '{coming} viennent · {no} non · {open} sans réponse',
     testCounts: '{heard} entendu · {rang} ont sonné · {received} sur {all} arrivés',
     waiting: 'Les réponses apparaissent ici.',
     another: 'Autre alarme',
