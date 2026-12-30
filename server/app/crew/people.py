@@ -5,6 +5,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Literal, get_args
 
 from sqlalchemy import Select, delete, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +16,11 @@ from ..station import files
 
 #: The group whose members may write messages.
 OFFICERS_KEY = "officers"
+#: Best first. ``ready``: it rings. ``shown_only``: an iPhone that shows the alarm, with a tone only while its ring
+#: switch is on. ``unknown``: it did not say, or long ago. ``silent``: no alarm is heard there.
+PhoneState = Literal["ready", "shown_only", "unknown", "silent"]
+#: How long the word of a phone about itself counts.
+CHECKED_FOR = timedelta(days=30)
 #: How long a click on «Einladen» is remembered, so that its late repeat makes no new link.
 KEEP_CLICKS = timedelta(days=400)
 
@@ -80,10 +86,30 @@ async def emails(db: AsyncSession) -> dict[uuid.UUID, str]:
     return {who[p["external_id"]]: p["email"] for p in row.doc["people"] if p["external_id"] in who}
 
 
+def _needed(device: Device) -> tuple[str, ...]:
+    """The checks without which nobody hears an alarm on this phone."""
+    return ("notifications",) if device.platform == "ios" else ("notifications", "loud", "battery")
+
+
 def phone_rings(device: Device) -> bool:
-    """An alarm reaches this phone and it is loud – by what the phone says about itself."""
-    heard = device.checks.get("notifications") and device.checks.get("loud")
-    return bool(device.push_token and heard and not device.muted)
+    """An alarm reaches this phone and makes a tone there, by what the phone says about itself. ⚠️ An iPhone
+    without Apple's critical alerts (``loud``) counts: it rings while its ring switch is on. In doubt False: then a
+    group that nobody could hear rings everybody."""
+    return bool(device.push_token and not device.muted and all(device.checks.get(c) for c in _needed(device)))
+
+
+def phone_state(device: Device) -> PhoneState:
+    """The word for the pages. It decides nothing about an alarm: that is ``phone_rings``."""
+    if not device.push_token or device.muted or any(device.checks.get(c) is False for c in _needed(device)):
+        return "silent"
+    if not phone_rings(device) or device.last_seen_at < datetime.now(UTC) - CHECKED_FOR:
+        return "unknown"
+    return "ready" if device.checks.get("loud") else "shown_only"
+
+
+def best_state(states: Iterable[PhoneState]) -> PhoneState | None:
+    """Of one person's phones; None = they have none."""
+    return min(states, key=get_args(PhoneState).index, default=None)
 
 
 def all_muted(phones: Iterable[Device]) -> bool:

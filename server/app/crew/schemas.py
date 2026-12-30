@@ -20,6 +20,7 @@ from pydantic import (
 
 from ..settings import PushMode
 from ..station.area import HomeArea
+from .people import PhoneState
 
 Platform = Literal["android", "ios", "web"]
 DeviceId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{8,64}$")]
@@ -30,13 +31,17 @@ class SessionIn(BaseModel):
 
 
 class Checks(BaseModel):
-    """What the phone found out about itself. None = not known."""
+    """What the phone found out about itself. None = not known. crew/people.py · ``phone_rings`` says which count."""
 
     model_config = ConfigDict(extra="forbid")
     notifications: bool | None = None
     loud: bool | None = None
     battery: bool | None = None
     location: bool | None = None
+    #: iPhone: alarms may come through a focus
+    time_sensitive: bool | None = None
+    #: Android: the system does not pause the app when nobody opens it
+    unused: bool | None = None
 
 
 class DeviceIn(BaseModel):
@@ -47,6 +52,9 @@ class DeviceIn(BaseModel):
     #: 32 random bytes made on the phone, base64
     payload_key: str
     app_version: str = Field(max_length=32)
+    #: the build number of the app, and the format of the pushes that it reads
+    build: int | None = Field(default=None, ge=0, lt=2**31)
+    proto: int | None = Field(default=None, ge=0, lt=2**31)
     checks: Checks
     #: The member switched the alarms off on this phone. None = it does not say: a new phone is not
     #: muted, a known one stays as it is.
@@ -69,7 +77,12 @@ class DeviceOut(BaseModel):
     id: str
     platform: Platform
     app_version: str
+    build: int | None = None
+    proto: int | None = None
     checks: Checks
+    #: what a page says about this phone
+    state: PhoneState = "unknown"
+    #: an alarm makes a tone on it, by its ``checks``
     rings: bool
     #: it has a push token, so an alarm can be sent to it at all
     registered: bool
@@ -132,8 +145,10 @@ class MemberOut(BaseModel):
     rank: str | None
     #: may open the admin page
     admin: bool
-    #: at least one phone that receives an alarm and is loud
+    #: at least one phone that an alarm makes ring, by its checks
     phone_ready: bool
+    #: the best of the phones, None = no phone
+    phone_state: PhoneState | None = None
     #: by their own word, an absence or the phone's fence; decides nothing about the alarm
     available: bool
     #: The member switched the alarms off on every phone that could receive them. No alarm names

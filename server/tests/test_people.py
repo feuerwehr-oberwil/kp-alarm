@@ -13,14 +13,16 @@ from app import mail, ringing
 from app.crew import devices, people
 from app.db import sessions
 from app.keys import hash_secret
-from app.models import DoorState, Identity, Invite, PhoneSession, Snapshot
+from app.models import Device, DoorState, Identity, Invite, PhoneSession, Snapshot
 from app.station import files
 from tests.support import (
     FIXTURES,
     GOOD_CHECKS,
     PAYLOAD_KEY,
     PROVIDER,
+    SOURCE_KEY,
     admin_browser,
+    bearer,
     browser,
     configure,
     device,
@@ -31,6 +33,7 @@ from tests.support import (
     read_files,
     sign_in,
 )
+from tests.test_intake import fire
 
 MAIL_KEY = "mail-key-0123456789-abcdefghijk"  # gitleaks:allow
 
@@ -348,17 +351,40 @@ async def test_a_phone_handed_on_does_not_stay_muted(station, db):
     assert (await beat.put("/api/crew/devices/phone-0001", json=mine)).json()["muted"] is False
 
 
-async def test_a_phone_says_whether_it_is_registered(station, db):
-    """An iPhone that is not loud is registered and does not «ring»."""
+async def test_one_rule_says_which_phone_rings(station, db):
+    """An iPhone needs no critical alerts for it, an Android phone also its battery. Both pages get the same word."""
     client = await admin_browser(db)
     member = await sign_in(db, station["anna"])
-    quiet = device(platform="ios", checks={**GOOD_CHECKS, "loud": False})
-    await member.put("/api/crew/devices/phone-0001", json=quiet)
-    await member.put("/api/crew/devices/phone-0002", json=device(push_token=None))
-    want = {"phone-0001": (True, False), "phone-0002": (False, False)}
+    old = datetime.now(UTC) - timedelta(days=31)
+    phones = {
+        "phone-0001": (device(platform="ios", checks={**GOOD_CHECKS, "loud": False}), True, "shown_only"),
+        "phone-0002": (device(platform="ios"), True, "ready"),
+        "phone-0003": (device(platform="ios", checks={**GOOD_CHECKS, "notifications": False}), False, "silent"),
+        "phone-0004": (device(build=7, proto=2), True, "ready"),
+        "phone-0005": (device(checks={**GOOD_CHECKS, "battery": False}), False, "silent"),
+        "phone-0006": (device(checks={**GOOD_CHECKS, "loud": None}), False, "unknown"),
+        "phone-0007": (device(push_token=None), False, "silent"),
+        "phone-0008": (device(), True, "unknown"),
+    }
+    for name, (body, _rings, _state) in phones.items():
+        assert (await member.put(f"/api/crew/devices/{name}", json=body)).status_code == 200
+    (await db.get_one(Device, "phone-0008")).last_seen_at = old
+    await db.commit()
     row = next(m for m in (await client.get("/api/admin/people")).json() if m["name"] == "Muster Anna")
-    for phones in (row["devices"], (await member.get("/api/crew/me")).json()["devices"]):
-        assert {d["id"]: (d["registered"], d["rings"]) for d in phones} == want
+    assert row["phone_state"] == "ready"
+    for seen in (row["devices"], (await member.get("/api/crew/me")).json()["devices"]):
+        assert {d["id"]: (d["rings"], d["state"]) for d in seen} == {n: p[1:] for n, p in phones.items()}
+        assert next((d["build"], d["proto"]) for d in seen if d["id"] == "phone-0004") == (7, 2)
+
+
+async def test_a_group_of_iphones_alone_does_not_ring_everybody(google, village, client, db):
+    for name in ("anna", "beat"):
+        phone = await db.get_one(Device, f"phone-{name}")
+        phone.platform, phone.checks = "ios", {**GOOD_CHECKS, "loud": False}
+    await db.commit()
+    await client.put("/api/intake/alarms/A-1", json=fire(), headers=bearer(SOURCE_KEY))
+    await google.settled()
+    assert {name for name, _kind in google.took()} == {"anna", "beat"}
 
 
 # --- the admin page -----------------------------------------------------------------------------

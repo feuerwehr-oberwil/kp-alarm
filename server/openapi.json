@@ -3463,12 +3463,34 @@
               }
             ],
             "title": "Location"
+          },
+          "time_sensitive": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Sensitive"
+          },
+          "unused": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unused"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "title": "Checks",
-        "description": "What the phone found out about itself. None = not known."
+        "description": "What the phone found out about itself. None = not known. crew/people.py · ``phone_rings`` says which count."
       },
       "ChoiceIn": {
         "properties": {
@@ -3764,6 +3786,32 @@
             "maxLength": 32,
             "title": "App Version"
           },
+          "build": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMaximum": 2147483648.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build"
+          },
+          "proto": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMaximum": 2147483648.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proto"
+          },
           "checks": {
             "$ref": "#/components/schemas/Checks"
           },
@@ -3807,8 +3855,41 @@
             "type": "string",
             "title": "App Version"
           },
+          "build": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build"
+          },
+          "proto": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proto"
+          },
           "checks": {
             "$ref": "#/components/schemas/Checks"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "shown_only",
+              "unknown",
+              "silent"
+            ],
+            "title": "State",
+            "default": "unknown"
           },
           "rings": {
             "type": "boolean",
@@ -4830,6 +4911,23 @@
           "phone_ready": {
             "type": "boolean",
             "title": "Phone Ready"
+          },
+          "phone_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ready",
+                  "shown_only",
+                  "unknown",
+                  "silent"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone State"
           },
           "available": {
             "type": "boolean",

@@ -11,6 +11,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -35,7 +36,7 @@ def _person_fk() -> ForeignKey:
 
 class Person(Base):
     """Somebody on the station's roster (station/roster.py). Never deleted by a file: who left is
-    ``is_active = False`` and signed out."""
+    ``is_active = False`` and signed out, and goes some time later (crew/people.py · ``clean_up``)."""
 
     __tablename__ = "persons"
 
@@ -46,9 +47,15 @@ class Person(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     #: alarms go to this person's phones; the station decides it
     rings: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    #: ``persons.id`` of the admin who last decided ``rings``; None = nobody did, it is as the file brought it
+    rings_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
     #: may open the admin page
     admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    #: when they left the roster
+    left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: the last mail that said that their phone is silent (crew/watch.py)
+    silent_mail_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Identity(Base):
@@ -157,6 +164,16 @@ class PhoneSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class EndedSession(Base):
+    """The cookie of a session that somebody ended or that ran out, as a hash. Only for these a phone hears
+    «signed out» and deletes what it has; one the server never saw can be a database that was restored."""
+
+    __tablename__ = "ended_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    ended_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class Device(Base):
     """A phone that can receive alarms. It goes with the session that registered it.
 
@@ -178,12 +195,21 @@ class Device(Base):
     push_token: Mapped[str | None] = mapped_column(Text, nullable=True, unique=True)
     payload_key: Mapped[str] = mapped_column(String(64), nullable=False)
     app_version: Mapped[str] = mapped_column(String(32), nullable=False)
-    #: what the phone says about itself: {notifications, loud, battery, location}
+    #: the build number of the app, and the format of the pushes it reads; None = it did not say
+    build: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    proto: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: what the phone says about itself (crew/schemas.py · ``Checks``)
     checks: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     #: the member switched the alarms off on this phone
     muted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    #: its last word of any kind
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    #: when it last said that it rang
+    last_rang_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: the last silent question of the server, and the first one since the phone's last word (crew/watch.py)
+    last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    asked_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Alarm(Base):

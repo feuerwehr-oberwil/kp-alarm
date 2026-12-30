@@ -26,7 +26,10 @@ def device_out(device: Device) -> DeviceOut:
         id=device.id,
         platform=device.platform,
         app_version=device.app_version,
+        build=device.build,
+        proto=device.proto,
         checks=device.checks,
+        state=people.phone_state(device),
         rings=people.phone_rings(device),
         registered=device.push_token is not None,
         muted=device.muted,
@@ -86,6 +89,7 @@ async def register(db: AsyncSession, member: Member, device_id: str, body: Devic
         device.muted = body.muted
     device.person_id, device.session_id = member.person.id, member.session.id
     device.platform, device.app_version = body.platform, body.app_version
+    device.build, device.proto = body.build, body.proto
     device.push_token, device.payload_key = body.push_token or device.push_token, body.payload_key
     device.checks = body.checks.model_dump()
     device.last_seen_at = datetime.now(UTC)

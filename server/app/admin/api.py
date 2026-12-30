@@ -128,6 +128,7 @@ async def list_people(_admin: CurrentAdmin, db: Db) -> list[MemberOut]:
             admin=p.admin,
             has_email=p.id in addresses,
             phone_ready=any(people.phone_rings(d) for d in phones[p.id]),
+            phone_state=people.best_state(map(people.phone_state, phones[p.id])),
             available=status_of[p.id].available,
             muted=people.all_muted(phones[p.id]),
             invite_open_until=invited.get(p.id),
