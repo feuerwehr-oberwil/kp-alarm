@@ -66,7 +66,6 @@ async def add(
             "due_at": due or now,
             "until": until,
             "state": "waiting",
-            "changed_at": now,
         }
         for person_id in sorted(there)
     ]

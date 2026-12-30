@@ -46,7 +46,7 @@ logging.getLogger("uvicorn.access").addFilter(without_secrets)
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
     running = [asyncio.create_task(job) for job in (jobs.run(), heartbeat.run(), every_minute(backup.tick))]
     if settings.push_mode != "off":
-        running += [asyncio.create_task(job) for job in (ringing.sender().maintain(), quiet.run(ringing.sender()))]
+        running += [asyncio.create_task(job) for job in (ringing.sender().maintain(), quiet.run())]
     logging.getLogger(__name__).info("Sending is %s", settings.push_mode.upper())
     yield
     for task in running:

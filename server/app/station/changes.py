@@ -134,6 +134,8 @@ async def tell(db: AsyncSession, old: Snapshot | None, provider: str, doc: Event
 
     knew: dict[uuid.UUID, dict[str, Event]] = defaultdict(dict)
     waiting = select(Outbox).where(Outbox.key.startswith("changes:"), Outbox.state == "waiting")
+    # The older one last: what the person knew before it counts.
+    waiting = waiting.order_by(Outbox.id.desc())
     for row in await db.scalars(waiting.with_for_update().execution_options(populate_existing=True)):
         known = {uid: e for uid, e in row.before.items() if uid in new and not ended(uid, row.person_id)}
         knew[row.person_id].update(known)

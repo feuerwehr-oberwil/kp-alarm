@@ -9,6 +9,8 @@ import httpx
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app import quiet, ringing
+from app.db import sessions
+from app.sending.fcm import Fcm
 from app.sending.sender import Sender
 from app.settings import settings
 from tests.support import PAYLOAD_KEY
@@ -35,6 +37,7 @@ class Google:
         self.lost: set[str] = set()
         self.messages: list[dict[str, Any]] = []
         self.told: list[str] = []
+        self._quiet = Fcm(account, httpx.AsyncClient(transport=httpx.MockTransport(self._handle)))
 
     def process(self) -> Sender:
         """One more process of the server on the same database."""
@@ -79,7 +82,7 @@ class Google:
 
     async def quiet(self) -> None:
         """Send the quiet pushes that are due."""
-        await quiet.tick(ringing.sender(), ringing.sender()._client)
+        await quiet.tick(sessions, self._quiet if settings.push_mode == "live" else None)
 
     async def settled(self) -> None:
         for sender in self.processes:

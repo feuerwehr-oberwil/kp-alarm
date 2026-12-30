@@ -426,7 +426,6 @@ class Outbox(Base):
     until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     #: outbox.py · ``State``
     state: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
-    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 #: What signs a person in or reads their data without a session. It ends with a lost phone too.

@@ -15,7 +15,7 @@ import asyncio
 import heapq
 import logging
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Sequence
+from collections.abc import AsyncGenerator, Coroutine, Sequence
 from contextlib import asynccontextmanager, nullcontext, suppress
 from dataclasses import replace
 from typing import Any
@@ -66,8 +66,6 @@ STEP_LIMIT_S = 2
 SAVE_GATHER_S = 0.2
 # A push that Google did not take in SEND_LIMIT_S is tried again after this, until the alarm is TTL_S old.
 RETRY_S = 3
-# One try of a quiet push takes no longer than this.
-TRY_LIMIT_S = 10
 # How often an update looks whether another process still sends the alarm.
 OTHER_PROCESS_S = 0.5
 # How long the end of an alarm waits for the alarm on its way to the same phone. Then it goes all the same.
@@ -600,41 +598,6 @@ class Sender:
             return outcome
 
         return dict(zip((d.device_id for d in devices), await asyncio.gather(*map(one, devices)), strict=True))
-
-    async def send_quiet(
-        self,
-        client: httpx.AsyncClient,
-        ref: str,
-        at: float,
-        ends_at: float,
-        look: Callable[[], Awaitable[tuple[rules.Device, dict[str, Any]] | None]],
-    ) -> tuple[str, rules.Device | None]:
-        """One quiet push, made `at` and worth nothing after `ends_at`, and the phone it went to. It uses nothing that an
-        alarm waits for: `client` is the caller's, who also keeps what became of it. `look` says right before each try
-        which phone and which words, and None ends it: FAILED. UNSURE: the phone can have it, so never again. TIMEOUT:
-        Google does not have it. WOULD_RING when no phone rings in this mode."""
-        if self._fcm is None:
-            return rules.WOULD_RING if await look() else rules.FAILED, None
-        deadline = time.monotonic() + SEND_LIMIT_S
-        device: rules.Device | None = None
-
-        async def message() -> dict[str, Any] | None:
-            nonlocal device
-            if (found := await look()) is None:
-                return None
-            device, said = found
-            full = {"address": "", "lat": None, "lng": None, "group": "", **said}
-            data = rules.payload(device, rules.dispatch_id(ref), int(at), rules.MESSAGE, int(at), full)
-            return rules.fcm_message(device, data, ends_at, time.time())
-
-        try:
-            # The deadline ends the tries; what hangs longer than one try can take ends here.
-            async with asyncio.timeout_at(deadline + TRY_LIMIT_S):
-                outcome, _status = await self._fcm.send(message, deadline, quiet=client)
-        except Exception as e:  # noqa: BLE001 — one phone stops no other
-            logger.error("Quiet push failed: %s", type(e).__name__)
-            outcome = rules.UNSURE if device else rules.TIMEOUT
-        return outcome, device
 
     async def earlier(
         self, external_ref: str, kind: str, group_keys: Sequence[str], named: Sequence[str]

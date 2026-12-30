@@ -10,7 +10,7 @@ import base64
 import json
 import time
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from cryptography.hazmat.primitives import hashes, serialization
@@ -97,28 +97,21 @@ class Fcm:
         await asyncio.shield(self._fetching)
 
     async def send(
-        self,
-        message: Callable[[], Awaitable[dict[str, Any] | None]],
-        deadline: float,
-        *,
-        quiet: httpx.AsyncClient | None = None,
+        self, message: Callable[[], Awaitable[dict[str, Any] | None]], deadline: float
     ) -> tuple[str, int | None]:
         """(outcome, HTTP status): `sent`, `dead_token` (the app is gone from the phone),
         `failed` or `timeout`. Tries again after 429, 5xx and network errors, but starts no try
         after `deadline` (time.monotonic). The caller ends a try that hangs. `message` is asked
-        right before each try, and None ends it: the phone is not this person's any more.
-        `quiet`: over this client, and no try after one that Google can have taken; that is `unsure`."""
+        right before each try, and None ends it: the phone is not this person's any more."""
         delay = RETRY_FIRST_S
         while time.monotonic() < deadline:
-            asked = False
             try:
                 await self.warm(left_s=60)
                 if time.monotonic() >= deadline:
                     break
                 if (body := await message()) is None:
                     return "failed", None
-                asked = True
-                response = await (quiet or self._client).post(
+                response = await self._client.post(
                     self._url, json=body, headers={"Authorization": f"Bearer {self._token}"}
                 )
                 status = response.status_code
@@ -130,14 +123,27 @@ class Fcm:
                     self._expires = 0.0
                 elif status != 429 and status < 500:
                     return "failed", status
-                elif quiet and status >= 500:  # also from something between Google and us
-                    return "unsure", status
-            except httpx.HTTPError as e:
-                if quiet and asked and not isinstance(e, NOT_ASKED):
-                    return "unsure", None
+            except httpx.HTTPError:
+                pass
             await asyncio.sleep(delay)
             delay = min(delay * 2, RETRY_MAX_S)
         return "timeout", None
+
+    async def once(self, body: dict[str, Any]) -> Literal["sent", "failed", "waiting", "unsure"]:
+        """One try of a push that must not come twice; the caller has called `warm`. `waiting`: Google did not take it.
+        `unsure`: it can have it, also when something between Google and us says 5xx."""
+        try:
+            response = await self._client.post(self._url, json=body, headers={"Authorization": f"Bearer {self._token}"})
+        except NOT_ASKED:
+            return "waiting"
+        except httpx.HTTPError:
+            return "unsure"
+        status = response.status_code
+        if status == 401:
+            self._expires = 0.0
+        if status in (401, 429):
+            return "waiting"
+        return "sent" if status == 200 else "unsure" if status >= 500 else "failed"
 
 
 def _unregistered(response: httpx.Response) -> bool:

@@ -7,13 +7,20 @@ import anyio
 from fastapi import Depends
 from sqlalchemy import Delete, Insert, Update
 from sqlalchemy.engine import CursorResult
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from .sending.base import Base as Base
 from .settings import settings
 
-# hide_parameters: an error must never print a push token or a key
-engine = create_async_engine(settings.database_url, hide_parameters=True, pool_pre_ping=True, pool_recycle=1800)
+
+def connect(**pool: int) -> AsyncEngine:
+    """Connections that nothing else uses. ``hide_parameters``: an error must never print a push token or a key."""
+    return create_async_engine(
+        settings.database_url, hide_parameters=True, pool_pre_ping=True, pool_recycle=1800, **pool
+    )
+
+
+engine = connect()
 sessions = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
 
 
