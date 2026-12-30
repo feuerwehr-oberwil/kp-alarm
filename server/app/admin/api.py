@@ -285,7 +285,7 @@ async def _people_door(db: AsyncSession) -> PeopleDoor:
         last_error=door.last_error if door else None,
         index=ReadProblem.model_validate(detail.get(files.INDEX, {})),
         files={kind: FileState.model_validate(state) for kind, state in detail.items() if kind != files.INDEX},
-        roster=await files.compare_with_roster(db),
+        roster=await files.compare_with_roster(db, detail.get("roster")),
     )
 
 
@@ -315,8 +315,13 @@ async def overview(_admin: CurrentAdmin, db: Db) -> OverviewOut:
 
 @router.post("/sync", response_model=PeopleDoor)
 async def sync_now(body: SyncIn, _admin: CurrentAdmin, db: Db) -> PeopleDoor:
-    """Read the station's files now. ``release`` takes one file that was held back, and only that one."""
+    """Read the station's files now. ``release`` takes one file that was held back, and only that one. ``decision``
+    says who an entry of the roster is; 409 when nobody asks that any more."""
     if not index.configured():
         raise HTTPException(status.HTTP_409_CONFLICT, "Es ist keine Stationsablage eingerichtet")
-    await files.run(db, release=body.release)
+    if body.decision:
+        asked = (await _people_door(db)).files.get("roster")
+        if not asked or not any(map(body.decision.fits, asked.conflicts)):
+            raise HTTPException(status.HTTP_409_CONFLICT, "Dieser Eintrag ist nicht mehr offen")
+    await files.run(db, release=body.release, decision=body.decision)
     return await _people_door(db)

@@ -11,6 +11,7 @@ from ..crew.schemas import AnswersOut, StationAlarm
 from ..settings import PushMode
 from ..station.files import Match, Release
 from ..station.index import Problem
+from ..station.roster import Conflict, Decision
 
 
 class LinkIn(BaseModel):
@@ -54,8 +55,9 @@ class FileState(ReadProblem):
     at: datetime | None = None
     #: names a held file, for ``release``
     sha256: str | None = None
-    #: entries of the roster that fit nobody for sure
+    #: entries of the roster that fit nobody for sure: how many, and which
     unclear: int = 0
+    conflicts: list[Conflict] = []
 
 
 class PeopleDoor(BaseModel):
@@ -76,6 +78,8 @@ class PeopleDoor(BaseModel):
 
 class SyncIn(BaseModel):
     release: Release | None = None
+    #: about one of the ``conflicts`` of the roster
+    decision: Decision | None = None
 
 
 class SourceState(BaseModel):

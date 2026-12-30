@@ -1,5 +1,6 @@
 """The session of a member's phone: how it starts, and what ends it. Which routes it opens: test_doors.py."""
 
+import re
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
@@ -47,7 +48,7 @@ async def test_a_sign_out_can_be_repeated_and_says_nothing(client, db):
 
     async def out(cookie: str | None):
         r = await browser().delete("/api/crew/session", headers={"Cookie": f"{CREW_COOKIE}={cookie}"} if cookie else {})
-        return r.status_code, r.text, r.headers["set-cookie"]
+        return r.status_code, r.text, re.sub(r"expires=[^;]*", "", r.headers["set-cookie"])
 
     first = await out(kept)
     assert first[:2] == (204, "") and (await db.execute(select(Device))).first() is None

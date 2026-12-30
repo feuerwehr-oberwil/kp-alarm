@@ -2721,7 +2721,7 @@
           "admin"
         ],
         "summary": "Sync Now",
-        "description": "Read the station's files now. ``release`` takes one file that was held back, and only that one.",
+        "description": "Read the station's files now. ``release`` takes one file that was held back, and only that one. ``decision``\nsays who an entry of the roster is; 409 when nobody asks that any more.",
         "operationId": "sync_now_api_admin_sync_post",
         "parameters": [
           {
@@ -3753,6 +3753,84 @@
         "title": "ConfigOut",
         "description": "What the station says about itself to anybody. Never anything about people or doors."
       },
+      "Conflict": {
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "title": "External Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "ids",
+              "name"
+            ],
+            "title": "Reason"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/MayBe"
+            },
+            "type": "array",
+            "title": "People"
+          }
+        },
+        "type": "object",
+        "required": [
+          "external_id",
+          "name",
+          "active",
+          "reason",
+          "people"
+        ],
+        "title": "Conflict",
+        "description": "An entry that fits nobody for sure. It is not taken, and whom it can mean stays as they are until an admin\ndecides (`Decision`)."
+      },
+      "Decision": {
+        "properties": {
+          "external_id": {
+            "type": "string",
+            "maxLength": 255,
+            "title": "External Id"
+          },
+          "what": {
+            "type": "string",
+            "enum": [
+              "same",
+              "new",
+              "left"
+            ],
+            "title": "What"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "external_id",
+          "what"
+        ],
+        "title": "Decision",
+        "description": "What an admin says about an entry in conflict. ``same``: it is this person. ``new``: it is none of them; who\nis not in the file otherwise leaves like everybody else. ``left``: this person left; an active entry is somebody\nnew."
+      },
       "DeviceIn": {
         "properties": {
           "platform": {
@@ -4312,6 +4390,14 @@
             "type": "integer",
             "title": "Unclear",
             "default": 0
+          },
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/Conflict"
+            },
+            "type": "array",
+            "title": "Conflicts",
+            "default": []
           }
         },
         "type": "object",
@@ -4741,6 +4827,30 @@
         ],
         "title": "Match",
         "description": "A file in use beside the roster of now."
+      },
+      "MayBe": {
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Person Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "person_id",
+          "name",
+          "active"
+        ],
+        "title": "MayBe"
       },
       "MeOut": {
         "properties": {
@@ -6105,6 +6215,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Release"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Decision"
               },
               {
                 "type": "null"

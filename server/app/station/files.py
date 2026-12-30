@@ -279,26 +279,40 @@ async def on_roster(db: AsyncSession, resolved: dict[str, str]) -> Who:
     return {e: p for e, p in ((e, uuid.UUID(p)) for e, p in resolved.items()) if p in active}
 
 
+def _meant(roster_state: dict[str, Any]) -> dict[str, str]:
+    """Ids of entries in conflict that can only mean one person who is there. ⚠️ For the groups alone: until an admin
+    decides, that person stays in them and rings. A mail address or a Termin could be somebody else's."""
+    out = {}
+    for conflict in map(roster.Conflict.model_validate, roster_state.get("conflicts", ())):
+        there = [p.person_id for p in conflict.people if p.active]
+        if len(there) == 1:
+            out[conflict.external_id] = str(there[0])
+    return out
+
+
 async def _resolve(
-    db: AsyncSession, kind: str, old: Snapshot | None, provider: str, doc: dict[str, Any]
+    db: AsyncSession, kind: str, old: Snapshot | None, provider: str, doc: dict[str, Any], meant: dict[str, str]
 ) -> dict[str, str]:
     """Who is who in a new file. An id that the roster lacks right now, for example in the middle of an
     import, stays who it was in the file before."""
     before = old.people if old is not None and old.provider == provider else {}
-    known = before | await roster_ids(db, provider)
+    known = before | (meant if kind == "groups" else {}) | await roster_ids(db, provider)
     return {e: known[e] for e in KINDS[kind].ids(doc) if e in known}
 
 
-async def complete(db: AsyncSession) -> None:
+async def complete(
+    db: AsyncSession, meant: dict[str, str] | None = None, meant_before: dict[str, str] | None = None
+) -> None:
     """Fill in who came to the roster after the file that names them. Nobody is taken out or
-    exchanged. The caller commits."""
+    exchanged, but for an id whose conflict (`_meant`) is over. The caller commits."""
+    meant, over = meant or {}, (meant_before or {}).items() - (meant or {}).items()
     for kind in KINDS:
         row = await db.get(Snapshot, kind, with_for_update=True, populate_existing=True)
         if row is None:
             continue
         there = set((await db.execute(select(Person.id))).scalars())
-        kept = {e: p for e, p in row.people.items() if uuid.UUID(p) in there}
-        now = await roster_ids(db, row.provider)
+        kept = {e: p for e, p in row.people.items() if uuid.UUID(p) in there and (e, p) not in over}
+        now = (meant if kind == "groups" else {}) | await roster_ids(db, row.provider)
         row.people = {e: now[e] for e in KINDS[kind].ids(row.doc) if e in now} | kept
     await db.flush()
 
@@ -313,13 +327,14 @@ class Match(BaseModel):
     unknown: int
 
 
-async def compare_with_roster(db: AsyncSession) -> dict[str, Match]:
-    out = {}
+async def compare_with_roster(db: AsyncSession, roster_state: dict[str, Any] | None = None) -> dict[str, Match]:
+    """``roster_state``: what the last run said about the roster. Its conflicts are named there, not here."""
+    out, meant = {}, _meant(roster_state or {})
     for kind in KINDS:
         if (row := await stored(db, kind)) is None:
             continue
         now = await roster_ids(db, row.provider)
-        changed = {p for e, p in (await on_roster(db, row.people)).items() if now.get(e) != str(p)}
+        changed = {p for e, p in (await on_roster(db, row.people)).items() if now.get(e, meant.get(e)) != str(p)}
         out[kind] = Match(changed=len(changed), unknown=len(KINDS[kind].ids(row.doc) - row.people.keys()))
     return out
 
@@ -359,12 +374,16 @@ async def stored(db: AsyncSession, kind: str) -> Snapshot | None:
     return await db.get(Snapshot, kind)
 
 
-async def _take_roster(db: AsyncSession, raw: bytes, last: dict[str, Any], released: bool) -> dict[str, Any]:
+async def _take_roster(
+    db: AsyncSession, raw: bytes, last: dict[str, Any], released: bool, decision: roster.Decision | None
+) -> dict[str, Any]:
     file = _parse("roster", roster.RosterSnapshot, raw)
     if file.generated_at > datetime.now(UTC) + FUTURE:
         raise RefusedError("future", "roster file is from the future – check the publisher's clock")
     if not released and last.get("provider") == file.provider and str(last.get("generated_at")) > _stamp(file):
         raise RefusedError("older", "held: roster file is older than the one in use", held=True)
+    if decision:
+        await roster.decide(db, file, decision)
     todo = await roster.plan(db, file)
     if todo.active_before and todo.active_after <= 0:
         raise RefusedError("nobody_left", "roster file would leave nobody")
@@ -380,7 +399,8 @@ async def _take_roster(db: AsyncSession, raw: bytes, last: dict[str, Any], relea
     return {
         "state": "applied",
         "count": file.count,
-        "unclear": todo.unclear,
+        "unclear": len(todo.conflicts),
+        "conflicts": [c.model_dump(mode="json") for c in todo.conflicts],
         "provider": file.provider,
         "generated_at": _stamp(file),
     }
@@ -391,11 +411,11 @@ def _stamp(file: roster.RosterSnapshot) -> str:
     return file.generated_at.astimezone(UTC).isoformat()
 
 
-async def _take(db: AsyncSession, kind: str, raw: bytes, released: bool) -> dict[str, Any]:
+async def _take(db: AsyncSession, kind: str, raw: bytes, released: bool, meant: dict[str, str]) -> dict[str, Any]:
     old = await db.get(Snapshot, kind, populate_existing=True)
     new = _parse(kind, KINDS[kind].model, raw)
     doc = new.model_dump(mode="json", by_alias=True)
-    who = await _resolve(db, kind, old, new.provider, doc)
+    who = await _resolve(db, kind, old, new.provider, doc, meant)
     result: dict[str, Any] = {"state": "applied", "count": new.count, "generated_at": doc["generated_at"]}
     try:
         await check(db, kind, old, new, await on_roster(db, who), now=datetime.now(UTC))
@@ -430,7 +450,13 @@ async def _fetch(before: dict[str, Any]) -> tuple[index.Index, dict[str, Raw]]:
 
 
 async def _read(
-    db: AsyncSession, entry: index.IndexFile, raw: Raw | None, last: dict[str, Any], released: bool
+    db: AsyncSession,
+    entry: index.IndexFile,
+    raw: Raw | None,
+    last: dict[str, Any],
+    released: bool,
+    decision: roster.Decision | None,
+    meant: dict[str, str],
 ) -> dict[str, Any]:
     """One listed file. ``last`` = what the run before said about this kind."""
     schema = "roster-snapshot/1" if entry.kind == "roster" else KINDS[entry.kind].schema
@@ -438,16 +464,16 @@ async def _read(
         raise RefusedError(
             "other_version", f"index lists {entry.kind} as {entry.schema_!r}; this version reads {schema!r}"
         )
-    if last.get("used") == entry.sha256:
+    if last.get("used") == entry.sha256 and not (decision and entry.kind == "roster"):
         return {**last, "state": "unchanged", **NO_PROBLEM}
     if raw is None:  # another run took a newer one meanwhile
         return last
     if isinstance(raw, index.SourceError):
         raise raw
     if entry.kind == "roster":
-        result = await _take_roster(db, raw, last, released)
+        result = await _take_roster(db, raw, last, released, decision)
     else:
-        result = await _take(db, entry.kind, raw, released)
+        result = await _take(db, entry.kind, raw, released, meant)
     return {**result, "used": entry.sha256, "at": datetime.now(UTC).isoformat()}
 
 
@@ -467,9 +493,11 @@ def _problem(e: ValueError) -> dict[str, Any]:
     }
 
 
-async def run(db: AsyncSession, *, release: Release | None = None) -> dict[str, Any]:
+async def run(
+    db: AsyncSession, *, release: Release | None = None, decision: roster.Decision | None = None
+) -> dict[str, Any]:
     """Read every kind once and record the outcome (``door_states``). One bad file does not stop the others.
-    Commits. Returns ``{kind: {state, reason, code, numbers, group, count, generated_at, at, used, sha256}}``: ``used`` is the
+    ``decision``: read the roster once more, with an admin's word about one of its entries. Commits. Returns ``{kind: {state, reason, code, numbers, group, count, generated_at, at, used, sha256}}``: ``used`` is the
     checksum of the file in use and ``at`` when it came; ``sha256`` names a held one."""
     if not index.configured():
         raise ValueError("no station index configured")
@@ -477,7 +505,8 @@ async def run(db: AsyncSession, *, release: Release | None = None) -> dict[str, 
     await db.commit()  # no transaction waits for the downloads
     fetched: tuple[index.Index, dict[str, Raw]] | index.SourceError
     try:
-        fetched = await _fetch(door.detail if door else {})
+        seen = door.detail if door else {}
+        fetched = await _fetch({**seen, "roster": {}} if decision else seen)
     except index.SourceError as e:
         fetched = e
     await db.execute(text("select pg_advisory_xact_lock(:lock)"), {"lock": LOCK})
@@ -498,7 +527,9 @@ async def run(db: AsyncSession, *, release: Release | None = None) -> dict[str, 
             released = release is not None and (release.kind, release.sha256) == (kind, entry.sha256)
             try:
                 async with db.begin_nested():
-                    detail[kind] = await _read(db, entry, raws.get(kind), last, released)
+                    detail[kind] = await _read(
+                        db, entry, raws.get(kind), last, released, decision, _meant(detail.get("roster", {}))
+                    )
             except ValueError as e:
                 held = isinstance(e, RefusedError) and e.held
                 detail[kind] = {
@@ -508,11 +539,11 @@ async def run(db: AsyncSession, *, release: Release | None = None) -> dict[str, 
                     "sha256": entry.sha256 if held else None,
                 }
                 error = error or str(e)[:400]
-        await complete(db)
+        await complete(db, _meant(detail.get("roster", {})), _meant(before.get("roster", {})))
     except ValueError as e:
         error = str(e)[:400]
         detail[INDEX] = _problem(e)
-    for kind, match in (await compare_with_roster(db)).items():
+    for kind, match in (await compare_with_roster(db, detail.get("roster"))).items():
         if match.changed:
             error = error or f"{kind} file: the roster knows {match.changed} of its people by other ids now"
     await doors.came(db, doors.PEOPLE, error=error, detail=detail)

@@ -34,6 +34,13 @@ curl -X PUT https://alarm.example.org/api/intake/alarms/2041 -H "Authorization: 
   nobody stays silent.
 - After 100 minutes without a word the same number is a new alarm.
 
+### People
+
+The roster says who an entry is by its own id, else by another id it lists, else by the name. An entry that is not
+clear by that changes nothing, and nobody it can mean leaves by that file: they stay on the list and ring. Such an entry
+stands in `conflicts` of `GET /api/admin/overview`, and an admin decides with `POST /api/admin/sync` and `decision`:
+`same` (it is this person), `new` (none of them) or `left` (this person left).
+
 ## Settings
 
 All from the environment. A wrong value stops the start. Lists and objects are JSON.
