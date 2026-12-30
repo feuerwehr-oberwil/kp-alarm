@@ -889,8 +889,8 @@ class CrewTest {
         reply = { fine() }
         assertEquals(View.VISIBLE, page.findViewById<View>(R.id.crew_not_coming).visibility)
         page.findViewById<View>(R.id.crew_not_coming).performClick()
-        waitFor { word() }
-        assertEquals("Du kommst nicht", said())
+        waitFor { said() == "Du kommst nicht" }
+        assertTrue(word())
         assertEquals("not_coming", alarm()!!.given)
     }
 
