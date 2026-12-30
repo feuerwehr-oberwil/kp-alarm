@@ -23,6 +23,9 @@ import android.provider.Settings
 import androidx.activity.result.ActivityResult
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
+import androidx.core.content.PackageManagerCompat
+import androidx.core.content.UnusedAppRestrictionsConstants
 import androidx.core.location.LocationManagerCompat
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
@@ -71,8 +74,27 @@ object CrewChecks {
     fun background(context: Context) = Build.VERSION.SDK_INT < 29 || granted(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
     fun locationOn(context: Context) = LocationManagerCompat.isLocationEnabled(context.getSystemService(LocationManager::class.java))
 
+    /** Android does not put the app to sleep and take its permissions after months without a look at it. Null = not known. */
+    fun unused(context: Context): Boolean? {
+        fun read(status: Int) = when (status) {
+            UnusedAppRestrictionsConstants.ERROR -> null
+            UnusedAppRestrictionsConstants.DISABLED, UnusedAppRestrictionsConstants.FEATURE_NOT_AVAILABLE -> true
+            else -> false
+        }
+        val asked = PackageManagerCompat.getUnusedAppRestrictionsStatus(context)
+        if (asked.isDone) return runCatching { read(asked.get()) }.getOrNull()
+        // before Android 11 the Play Store has the switch, and answers later
+        asked.addListener({
+            val now = runCatching { read(asked.get()) }.getOrNull()
+            if (CrewStore.active(context) && CrewStore.unused(context) != now) { CrewStore.unused(context, now); CrewPhone.tell("state") }
+        }, ContextCompat.getMainExecutor(context))
+        return CrewStore.unused(context)
+    }
+
     fun all(context: Context): JSONObject = JSONObject().put("notifications", notifications(context)).put("loud", loud(context))
         .put("battery", battery(context)).put("location", location(context))
+        // absent while it is not known
+        .apply { unused(context)?.let { put("unused", it) } }
 
     private fun granted(context: Context, permission: String) = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
     /** Null where Android has no channels. */
@@ -132,7 +154,7 @@ class CrewPhone : Plugin() {
                 !CrewChecks.mayShow(context) -> dialog(call, "notifications", if (Build.VERSION.SDK_INT >= 33) "notifications" else null)
                 CrewChecks.off(context) != null -> channel(call, CrewChecks.off(context)!!)
                 !CrewChecks.fullScreen(context) -> page(call, "android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT")
-                !Xiaomi.overLock(context) -> open(call, listOf(Xiaomi.permissions(context), Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))))
+                !Xiaomi.overLock(context) -> open(call, listOf(Xiaomi.permissions(context), details()))
                 else -> answerState(call)
             }
             "loud" -> when {
@@ -144,6 +166,8 @@ class CrewPhone : Plugin() {
                 else -> answerState(call)
             }
             "battery" -> if (CrewChecks.battery(context)) answerState(call) else page(call, "android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            "unused" -> if (CrewChecks.unused(context) == true) answerState(call) else open(call,
+                listOfNotNull(runCatching { IntentCompat.createManageUnusedAppRestrictionsIntent(context, context.packageName) }.getOrNull(), details()))
             "location" -> when {
                 !CrewChecks.place(context) -> dialog(call, "location", "place")
                 // Android asks for this one only on its own, after the first
@@ -168,8 +192,8 @@ class CrewPhone : Plugin() {
         .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, id)))
     /** The app's own line of a settings page, or the page [list] where that is missing. */
     @SuppressLint("BatteryLife") private fun page(call: PluginCall, own: String?, list: String? = null) = open(call,
-        listOfNotNull(own?.let { Intent(it, Uri.parse("package:${context.packageName}")) }, list?.let(::Intent),
-            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))))
+        listOfNotNull(own?.let { Intent(it, Uri.parse("package:${context.packageName}")) }, list?.let(::Intent), details()))
+    private fun details() = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
     private fun open(call: PluginCall, pages: List<Intent>) {
         for (page in pages) if (runCatching { startActivityForResult(call, page, "returned") }.isSuccess) return
         answerState(call)

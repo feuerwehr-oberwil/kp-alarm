@@ -156,12 +156,20 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         // Apple or Google give none for the moment: the last one still rings
         if let token { box.setup.token = token }
         let now = await present(), plist = Bundle.main.infoDictionary ?? [:]
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "platform": "ios", "push_token": now.token ?? NSNull(), "payload_key": secret.key.base64EncodedString(), "checks": now.checks, "muted": now.muted,
             "app_version": "\(plist["CFBundleShortVersionString"] ?? "")+\(plist["CFBundleVersion"] ?? "")",
         ]
         box.tells()
-        let answer = await CrewSender.shared.call(secret.pass, "PUT", "/api/crew/devices/\(device)", (try? JSONSerialization.data(withJSONObject: body)) ?? Data())
+        func say() async -> (status: Int, body: Data)? {
+            await CrewSender.shared.call(secret.pass, "PUT", "/api/crew/devices/\(device)", (try? JSONSerialization.data(withJSONObject: body)) ?? Data())
+        }
+        var answer = await say()
+        if answer?.status == 422 {
+            // a server from before a check refuses all of it because of that one
+            body["checks"] = now.checks.filter { ["notifications", "loud", "battery", "location"].contains($0.key) }
+            answer = await say()
+        }
         guard box.active, box.setup.deviceId == device else { return }
         let done = CrewCall.outcome(answer?.status, answer?.body ?? Data()) == .done
         if done { box.told(now) }
@@ -216,6 +224,8 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
             // it needs both: Apple's permission in this build and the member's
             "loud": critical && now.criticalAlertSetting == .enabled,
             "battery": true,
+            // the switch «Zeitkritische Mitteilungen»: without it a focus or the night holds the alarm back
+            "time_sensitive": now.timeSensitiveSetting != .disabled,
             "location": await CrewFence.shared.allowed,
         ]
     }
@@ -298,6 +308,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
             case "notifications": await Self.askNotices()
             // without Apple's permission there is nothing to ask for, and the settings have no switch
             case "loud": if Self.critical { await Self.askNotices() }
+            case "time_sensitive": await Self.openSettings()
             case "location": await CrewFence.shared.ask()
             default: break
             }

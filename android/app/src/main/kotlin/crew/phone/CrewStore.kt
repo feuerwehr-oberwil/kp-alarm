@@ -208,6 +208,10 @@ object CrewStore {
     /** What is watched now, and for whom: an answer about anything older is dropped. */
     fun watch(context: Context) = "${device(context)} ${areas(context).hashCode()}"
 
+    /** The Play Store's last word about sleeping apps (CrewChecks · unused), null = none. */
+    fun unused(context: Context) = if (prefs(context).contains("unused")) prefs(context).getBoolean("unused", true) else null
+    fun unused(context: Context, fine: Boolean?) { prefs(context).edit().run { if (fine == null) remove("unused") else putBoolean("unused", fine) }.commit() }
+
     /** Whether Android took the last fences; true before the first ones. */
     fun fenced(context: Context) = prefs(context).getBoolean("fenced", true)
     fun fenced(context: Context, yes: Boolean) { prefs(context).edit().putBoolean("fenced", yes).commit() }

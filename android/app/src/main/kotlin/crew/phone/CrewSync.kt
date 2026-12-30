@@ -36,6 +36,8 @@ object CrewSync {
     /** The station's codes behind a 401: it ended this session, or it does not know it. */
     private const val SIGNED_OUT = "signed_out"
     private const val UNKNOWN = "session_unknown"
+    /** the checks that every server takes */
+    private val OLDEST = arrayOf("notifications", "loud", "battery", "location")
     private val line = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     /** The network; a test answers itself. */
@@ -228,8 +230,10 @@ object CrewSync {
             CrewStore.confirmed(context, null)
             CrewStore.identity(context).second to CrewChecks.all(context)
         }
-        val reply = ask("PUT", "devices/$phone", JSONObject().put("platform", "android").put("push_token", token!!.ifEmpty { JSONObject.NULL })
+        fun say(checks: JSONObject) = ask("PUT", "devices/$phone", JSONObject().put("platform", "android").put("push_token", token!!.ifEmpty { JSONObject.NULL })
             .put("payload_key", key).put("app_version", BuildConfig.VERSION_NAME).put("checks", checks).put("muted", muted).toString())
+        // a server from before a check refuses all of it because of that one
+        val reply = say(checks).let { if (it.status == 422) say(JSONObject(checks, OLDEST)) else it }
         synchronized(CrewAlarms) { if (reply.status in 200..299 && CrewStore.device(context) == phone) CrewStore.confirmed(context, "${token!!.isNotEmpty()} ${said(checks, muted)}") }
         return reply
     }

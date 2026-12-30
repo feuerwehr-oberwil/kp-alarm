@@ -362,6 +362,8 @@ class CrewReceiver : BroadcastReceiver() {
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 // A ring ended with the old app or before the restart. The first unlock comes here too, and may find one that goes on.
                 if (intent.action != Intent.ACTION_BOOT_COMPLETED || CrewStore.ringing(context) == null) CrewAlarms.quiet(context)
+                // an update before the first unlock: the rest comes with the unlock
+                if (!CrewStore.unlocked(context)) return
                 CrewAreas.arm(context)
                 CrewSync.daily(context)
                 val hold = goAsync()

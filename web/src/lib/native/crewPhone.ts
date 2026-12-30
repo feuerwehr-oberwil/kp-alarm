@@ -6,14 +6,18 @@ import type { MultiPolygon } from 'geojson'
 
 export type CrewAnswer = 'coming' | 'not_coming'
 export type CrewCheck = 'notifications' | 'loud' | 'battery' | 'location'
+/** Only on one platform. `time_sensitive` (iPhone): a focus lets the alarm through. `unused` (Android): the system does
+ *  not put the app to sleep when nobody opens it for months. */
+export type CrewExtraCheck = 'time_sensitive' | 'unused'
 
 /** What the phone knows about itself. */
 export interface CrewPhoneState {
   deviceId: string
   /** the station has this phone with its present push token */
   registered: boolean
-  /** `true` = in order, and for what this platform does not have */
-  checks: Record<CrewCheck, boolean>
+  /** `true` = in order, and for what this platform does not have. A `CrewExtraCheck` is absent where it does not exist, in an
+   *  older app, and while it is not known. */
+  checks: Record<CrewCheck, boolean> & Partial<Record<CrewExtraCheck, boolean>>
   /** a Xiaomi phone: it has switches of its own, and the set-up names them */
   xiaomi?: boolean
   /** id of the chosen sound (`sounds()`) */
@@ -54,7 +58,7 @@ export interface CrewPhonePlugin {
    *  Never asks the member anything. The phone also does it by itself when its push token changes. */
   register(): Promise<void>
   /** The system's question, or the settings page after a refusal. Resolves with the state after it. */
-  ask(o: { what: CrewCheck }): Promise<CrewPhoneState>
+  ask(o: { what: CrewCheck | CrewExtraCheck }): Promise<CrewPhoneState>
   /** Everything this phone received and still keeps, newest first. */
   alarms(): Promise<{ alarms: CrewPhoneAlarm[] }>
   /** Through the phone's queue, like the buttons on the lock screen, and it stops the ringing.

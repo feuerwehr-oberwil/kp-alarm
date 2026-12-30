@@ -163,6 +163,7 @@ final class NotifyTests: XCTestCase {
     func testLoudNeedsThePermission() async {
         let checks = await CrewPhone.checks()
         XCTAssertEqual(checks["loud"], false)
+        XCTAssertNotNil(checks["time_sensitive"])
         let notice = await shown("alarm", "l", rev: 1)
         XCTAssertEqual(notice.interruptionLevel, .timeSensitive)
     }

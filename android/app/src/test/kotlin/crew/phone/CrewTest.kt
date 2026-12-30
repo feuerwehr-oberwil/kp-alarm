@@ -974,13 +974,21 @@ class CrewTest {
         val body = asked.last().body()
         assertEquals("token", body.getString("push_token"))
         assertEquals(32, Base64.decode(body.getString("payload_key"), Base64.DEFAULT).size)
-        assertEquals(setOf("notifications", "loud", "battery", "location"), body.getJSONObject("checks").keys().asSequence().toSet())
+        assertEquals(setOf("notifications", "loud", "battery", "location", "unused"), body.getJSONObject("checks").keys().asSequence().toSet())
         assertTrue(CrewSync.registered(context))
         assertFalse(CrewSync.outdated(context))
         assertTrue(CrewChecks.loud(context))
         ShadowAlarmManager.setCanScheduleExactAlarms(false)
         assertTrue("a permission taken away", CrewSync.outdated(context))
         assertFalse(CrewChecks.loud(context))
+    }
+
+    @Test fun `a server that does not know a check gets the others`() {
+        CrewStore.say(context, "device:", JSONObject())
+        reply = { if (synchronized(asked) { asked.last() }.body().getJSONObject("checks").has("unused")) CrewReply(422, """{"detail":[{"type":"extra_forbidden"}]}""") else fine() }
+        assertTrue(CrewSync.round(context))
+        assertTrue(CrewSync.registered(context))
+        assertFalse("and it is not told again and again", CrewSync.outdated(context))
     }
 
     @Test fun `once a day, after a restart and after an update the phone tells its checks by itself`() {
