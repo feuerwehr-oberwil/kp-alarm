@@ -132,3 +132,6 @@ function answers({ overview: { last_alarm: last } }: AdminData): Step {
 
 export const wayOf = (data: AdminData): Step[] => [people(data, data.at), intake(data, data.at), phones(data), answers(data)]
 export type LastAlarm = Wire<'StationAlarm'>
+
+/** How many come, for one and for many. */
+export const comeText = (n: number) => (n === 1 ? adminText().overview.comeOne : fillTemplate(adminText().overview.come, { n }))

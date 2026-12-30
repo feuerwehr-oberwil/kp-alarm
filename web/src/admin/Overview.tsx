@@ -12,7 +12,7 @@ import { adminApi } from './api'
 import { phoneCount } from './RingSheet'
 import { useAdmin } from './state'
 import { adminText } from './text'
-import { ago, originName, wayOf, type LastAlarm, type Step, type StepId } from './way'
+import { ago, comeText, originName, wayOf, type LastAlarm, type Step, type StepId } from './way'
 import s from './Admin.module.css'
 
 const ICONS: Record<StepId, IconId> = { people: 'people', intake: 'radio', phones: 'device', answers: 'check' }
@@ -82,7 +82,7 @@ function Last({ alarm, now }: { alarm: LastAlarm; now: number }) {
       </div>
       <div>
         <div className={s.bar} aria-hidden>{([['bar-yes', coming], ['bar-no', no], ['bar-open', open]] as const).map(([kind, n]) => n > 0 && <i key={kind} className={s[kind]} style={{ flex: n }} />)}</div>
-        <small><b className={s.ok}>{fillTemplate(C.come, { n: coming })}</b> · {fillTemplate(C.rest, { no, open })}</small>
+        <small><b className={s.ok}>{comeText(coming)}</b> · {fillTemplate(C.rest, { no, open })}</small>
       </div>
       <Button onClick={() => show(alarm)}>{adminText().ring.who}</Button>
     </section>

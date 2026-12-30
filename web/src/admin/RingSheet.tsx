@@ -21,7 +21,7 @@ import { outcomeKey, reach, ringsAnew, sendOrder, type Mode, type Order, type Or
 import { Comparison, comparisonLine } from './Comparison'
 import { useAdmin } from './state'
 import { adminText } from './text'
-import { BY_HAND, originName } from './way'
+import { BY_HAND, comeText, originName } from './way'
 import s from './Admin.module.css'
 
 const HITS = 5
@@ -176,7 +176,7 @@ export function WhoComes({ alarm: asked, onAnother, onClose }: { alarm: Shown; o
   const count = (...signs: Answered['sign'][]) => people.filter((p) => signs.includes(p.sign)).length
   const summary = answers && (test
     ? fillTemplate(C.testCounts, { heard: count('answered'), rang: count('rang'), received: count('answered', 'rang', 'shown'), all: people.length })
-    : fillTemplate(C.counts, { coming: answers.counts.coming, no: answers.counts.not_coming, open: answers.counts.open }))
+    : fillTemplate(C.counts, { come: comeText(answers.counts.coming), no: answers.counts.not_coming, open: answers.counts.open }))
   const why = new Map(answers?.not_rung.map((p) => [p.person_id, p]))
   const lost = people.filter((p) => p.sign === 'nothing')
   const missed = answers?.mode !== 'live' ? [] : [...lost.map((p) => why.get(p.person_id) ?? { ...p, reason: 'rings' as const }), ...[...why.values()].filter((p) => !people.some((q) => q.person_id === p.person_id))]
