@@ -2,7 +2,7 @@
 .head { display: flex; align-items: center; justify-content: space-between; font: var(--fw-bold) var(--fs-3) var(--body); }
 .grid { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 2px; text-align: center; }
 .grid small { padding: 2px 0 6px; font: var(--fw-bold) var(--fs-micro) var(--body); color: var(--ink-dim); }
-.day { height: 42px; padding: 0; border: 0; background: none; color: var(--ink); font: var(--fw-medium) var(--fs-3) var(--body); font-variant-numeric: tabular-nums; }
+.day { height: var(--tap); padding: 0; border: 0; background: none; color: var(--ink); font: var(--fw-medium) var(--fs-3) var(--body); font-variant-numeric: tabular-nums; }
 .day:disabled { color: var(--ink-faint); opacity: var(--disabled); }
 .today { font-weight: var(--fw-heavy); text-decoration: underline; text-underline-offset: 4px; }
 .taken { background: var(--ink-8); color: var(--ink-dim); }
