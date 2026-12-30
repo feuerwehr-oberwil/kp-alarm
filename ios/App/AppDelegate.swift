@@ -62,7 +62,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
-        if let tap = options.notificationResponse { CrewNotices.shared.started(tap) }
+        if let tap = options.notificationResponse { CrewNotices.shared.tapped(tap) }
     }
 
     /// The page only comes once somebody looks at the app. ⚠️ iOS also starts it unseen, for a button on the lock screen or

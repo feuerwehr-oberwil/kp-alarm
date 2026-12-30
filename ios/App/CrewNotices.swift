@@ -28,31 +28,18 @@ final class CrewNotices: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
-        guard let rest = answer(response) else {
+        guard CrewBox.answers.contains(response.actionIdentifier), let push = CrewPush(response.notification.request.content.userInfo) else {
             tapped(response)
             return done()
         }
+        // ⚠️ on the disk at once, before anything that can wait: iOS slows an app that nobody sees down to almost nothing some
+        // tenths of a second after it hands this over, and may end it at any moment
+        let answer = response.actionIdentifier, member = response.notification.request.content.userInfo[CrewAlarm.member] as? String ?? ""
+        guard CrewPhone.keep(push.id, answer, at: Date(), member: member) else { return done() }
         Task {
-            await rest.value
+            await CrewPhone.kept(push.id, answer)
             done()
         }
-    }
-
-    /// The tap or the button that started the app, as soon as iOS hands it over (SceneDelegate).
-    func started(_ response: UNNotificationResponse) { if answer(response) == nil { tapped(response) } }
-
-    private var said: (press: String, rest: Task<Void, Never>)?
-    /// Keeps the answer of a button; what follows until the station has it, nil = no such button. ⚠️ On the disk at once, before anything
-    /// that can wait: iOS lets a start of the app that nobody sees run slowly, and may end it at any moment.
-    private func answer(_ response: UNNotificationResponse) -> Task<Void, Never>? {
-        let notice = response.notification.request, answer = response.actionIdentifier
-        guard CrewBox.answers.contains(answer), let push = CrewPush(notice.content.userInfo) else { return nil }
-        let press = "\(notice.identifier) \(response.notification.date) \(answer)"
-        if let said, said.press == press { return said.rest }
-        let good = CrewPhone.keep(push.id, answer, at: Date(), member: notice.content.userInfo[CrewAlarm.member] as? String ?? "")
-        let rest = Task { if good { await CrewPhone.kept(push.id, answer) } }
-        said = (press, rest)
-        return rest
     }
 
     /// The key of the sign-in that runs now opened it (Notify).

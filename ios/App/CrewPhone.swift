@@ -38,7 +38,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         StationProxy.shared.onCrew = { DispatchQueue.main.async { MainActor.assumeIsolated { signInChanged() } } }
         StationProxy.shared.onOwed = { answered in Task { @MainActor in await CrewSender.shared.handEndings(answered: answered) } }
         CrewNotices.shared.start()
-        // in a later turn: files, place and keychain would hold up the answer that may have started the app (SceneDelegate)
+        // in a later turn: files, place and keychain would hold up the answer that may have started the app (CrewNotices · didReceive)
         Task {
             box.tidy()
             if box.active { CrewFence.shared.start() }
