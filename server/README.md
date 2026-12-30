@@ -59,7 +59,7 @@ All from the environment. A wrong value stops the start. Lists and objects are J
 | `STATION_INDEX_URL`, `STATION_INDEX_TOKEN` | the station's `index.json` and its key | no files |
 | `STATION_INDEX_MINUTES` | how often it is read | 60 |
 | `STATION_MAX_LOST_PERCENT` | a file that takes away more waits for an admin | 20 |
-| `STATION_MAX_AGE_DAYS` | an `index.json`, a roster or a groups file whose `generated_at` is older is a fault; the publisher has to renew them also when nothing changed | 3 |
+| `STATION_MAX_AGE_DAYS` | an `index.json`, a roster or a groups file that is older is a fault. A file that did not change can keep its bytes when its entry in the index has a new `checked_at` (a time with a zone: the file was true then); without it its own `generated_at` counts | 3 |
 | `INTAKE_KEYS` | `{"centre": "<key>"}`, at least 24 characters each | nobody |
 | `CONSUMER_KEYS` | `{"wall": {"key": "<key>", "rights": ["read"]}}` | nobody |
 | `PUSH_MODE` | `off`, `shadow` (decides and records, rings nobody) or `live` | `off` |

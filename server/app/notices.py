@@ -32,7 +32,7 @@ async def claim(db: AsyncSession, key: str, again: timedelta) -> str | None:
     if last and (last.tried_at >= now - BUSY if last.sent_at is None else last.sent_at >= now - again):
         return None
     if last is None or last.sent_at:
-        last = Notice(ref=f"{key}:{uuid.uuid4().hex[:8]}", key=key)
+        last = Notice(ref=f"{key.partition(':')[0]}:{uuid.uuid4().hex}", key=key)
         db.add(last)
     last.tried_at = now
     await db.flush()

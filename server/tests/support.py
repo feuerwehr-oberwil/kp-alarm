@@ -149,10 +149,12 @@ def publish(
     at: datetime | None = None,
     renewed: datetime | None = None,
     schemas: dict[str, str] | None = None,
+    checked: Any = None,
     **kinds: Any,
 ) -> str:
     """Write a station folder: ``groups=[…]``, ``contacts=[…]``, ``agenda=[…]``, ``roster=[…]`` or raw bytes.
-    ``at``: when the files were made; ``renewed``: the index, unless with them. Returns the path of the index."""
+    ``at``: when the files were made; ``renewed``: the index, unless with them; ``checked``: the
+    ``checked_at`` of each entry. Returns the path of the index."""
     stamp = (at or datetime.now(UTC)).isoformat()
     listed = []
     for kind, content in kinds.items():
@@ -168,6 +170,7 @@ def publish(
                 "path": f"{kind}.json",
                 "schema": (schemas or {}).get(kind, f"{kind}-snapshot/1"),
                 "sha256": hashlib.sha256(raw).hexdigest(),
+                **({"checked_at": checked} if checked is not None else {}),
             }
         )
     made = renewed.isoformat() if renewed else stamp

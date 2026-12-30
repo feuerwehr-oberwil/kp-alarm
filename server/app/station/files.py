@@ -26,14 +26,12 @@ from .. import doors
 from ..models import DoorState, Identity, Person, Snapshot
 from ..settings import settings
 from . import index, roster
-from .index import Provider, RelativePath, Sha256
+from .index import FUTURE, Provider, RelativePath, Sha256
 
 logger = logging.getLogger(__name__)
 
 #: the time stamp of a calendar without a file
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-#: how far the clock of a publisher may run ahead
-FUTURE = timedelta(minutes=5)
 #: Names the lock of a run in Postgres: one at a time, by hand or by the clock.
 LOCK = 0x4B504649
 
@@ -564,7 +562,7 @@ def weak(detail: dict[str, Any]) -> Weak | None:
     new may be missing in an alarm, and who left may still get one."""
     states = [state for kind, state in detail.items() if kind != INDEX]
     in_use = [detail[kind] for kind in REQUIRED if detail.get(kind, {}).get("used")]
-    made = [s["generated_at"] for s in (detail.get(INDEX, {}), *in_use) if s.get("generated_at")]
+    ages = [s.get("checked_at") or s.get("generated_at") for s in (detail.get(INDEX, {}), *in_use)]
     oldest = datetime.now(UTC) - timedelta(days=settings.station_max_age_days)
     unreadable = {s.get("code") for s in detail.values()} & {"unreadable", "needs_https"}
     found: dict[Weak, bool] = {
@@ -572,7 +570,7 @@ def weak(detail: dict[str, Any]) -> Weak | None:
         "held": any(s.get("state") == "held" for s in states),
         "missing": any(s.get("state") == "not_listed" for s in in_use),
         "unreadable": bool(unreadable or detail.get(INDEX, {}).get("code")),
-        "too_old": any(datetime.fromisoformat(at) < oldest for at in made),
+        "too_old": any(datetime.fromisoformat(at) < oldest for at in ages if at),
         "conflicts": any(s.get("conflicts") for s in states),
     }
     return next((word for word, yes in found.items() if yes), None)
@@ -651,6 +649,8 @@ async def run(
                     detail[kind]["pending_numbers"] = e.numbers
                 error = error or str(e)[:400]
                 codes.append(f"{kind} {detail[kind]['code']}")
+            if detail[kind].get("used") == entry.sha256:
+                detail[kind]["checked_at"] = entry.checked_at.isoformat() if entry.checked_at else None
         state, taken = detail.get("roster", {}), []
         if state.get("state") == "applied" and (row := await stored(db, "roster")):
             taken = roster.Case.model_validate(row.doc).decisions

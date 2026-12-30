@@ -100,6 +100,24 @@ async def test_a_fresh_index_hides_no_old_or_missing_roster(read, told, monkeypa
     assert files.weak(door.detail) == "missing"
 
 
+@pytest.mark.parametrize(
+    ("checked", "word"),
+    [
+        (timedelta(0), None),
+        (timedelta(days=-4), "too_old"),
+        # no use: then the file's own time counts
+        (timedelta(days=1), "too_old"),
+        ("yesterday", "too_old"),
+        (datetime.now().isoformat(), "too_old"),
+        (1798600000, "too_old"),
+    ],
+)
+async def test_an_old_file_is_fine_while_the_index_says_that_it_is_true(read, checked, word):
+    now = datetime.now(UTC)
+    said = (now + checked).isoformat() if isinstance(checked, timedelta) else checked
+    assert await read(*CREW, at=now - timedelta(days=200), renewed=now, checked=said) == word
+
+
 async def test_a_notice_that_failed_goes_again_and_two_processes_send_one(db, read, told, monkeypatch):
     await read(*CREW)
     works = ringing.ThisStation.tell

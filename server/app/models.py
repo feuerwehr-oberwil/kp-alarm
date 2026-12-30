@@ -87,7 +87,7 @@ class Notice(Base):
 
     __tablename__ = "notices"
 
-    #: the same for every try
+    #: the same for every try. ⚠️ It goes into mails and logs, so it does not name the recipient.
     ref: Mapped[str] = mapped_column(String(120), primary_key=True)
     #: what it is about, and whom it goes to
     key: Mapped[str] = mapped_column(String(100), nullable=False, index=True)

@@ -184,6 +184,7 @@ async def test_a_member_hears_once_that_their_phone_is_silent(db, mails):
         await db.commit()
     (one,) = mails
     assert (one.purpose, one.to, one.name) == ("phone_silent", "p2@example.org", "Muster Beat")
+    assert str(beat.id) not in one.external_ref
     assert one.body().keys() == {"purpose", "external_ref", "to", "name", "link"}
     told = await db.scalar(select(Notice).where(Notice.key == f"phone_silent:{beat.id}"))
     first = mails[0].external_ref
