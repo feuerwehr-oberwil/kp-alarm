@@ -44,15 +44,13 @@ final class AlarmUITests: XCTestCase {
         // the station, and with a personal link the member
         try open()
         shot("1-door")
-        tap("Adresse eingeben")
+        tap("Link einfügen")
         let field = app.textFields.firstMatch
         XCTAssert(field.waitForExistence(timeout: 10))
         field.tap()
         field.typeText("https://station.invalid/crew#invented-invite-0123456789")
         tap("Weiter")
-        XCTAssert(app.staticTexts["Feuerwehr gefunden"].waitForExistence(timeout: 30))
-        shot("2-found")
-        tap("Verbinden")
+        // a personal link names its station: the next question is the sign-in
         tap("Anmelden")
         XCTAssert(app.staticTexts["Alarme anzeigen"].waitForExistence(timeout: 60))
         shot("3-setup")
@@ -103,7 +101,7 @@ final class AlarmUITests: XCTestCase {
 
         // the way out: nothing of the member stays, and the door is back
         _ = try ask("void Capacitor.Plugins.Station.leave(); return 'asked'")
-        XCTAssert(app.webViews.firstMatch.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Adresse eingeben'")).firstMatch.waitForExistence(timeout: 30))
+        XCTAssert(app.webViews.firstMatch.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Link einfügen'")).firstMatch.waitForExistence(timeout: 30))
         shot("7-door-again")
         let left = try ask("return JSON.stringify({ station: await Capacitor.Plugins.Station.current(), alarms: (await P.alarms()).alarms.length, device: (await P.state()).deviceId })")
         for part in [#""url":null"#, #""alarms":0"#, #""device":"""#] { XCTAssert(left.contains(part), "\(part): \(left)") }
