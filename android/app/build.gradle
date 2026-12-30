@@ -52,7 +52,11 @@ android {
     }
     testOptions {
         unitTests.includeAndroidResources = true
-        unitTests.all { maxParallelForks = 2 }
+        unitTests.all {
+            maxParallelForks = 2
+            // `gradlew -q` says only how many failed
+            testLogging { quiet { events 'failed'; exceptionFormat 'full' } }
+        }
     }
     lint { checkDependencies = false }
 }
