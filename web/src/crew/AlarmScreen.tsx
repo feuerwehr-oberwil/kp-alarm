@@ -72,7 +72,8 @@ export function AlarmScreen({ alarm, other, onOther, onSeen, onBack, onAnswer }:
         <time className={s.clock}>{when(alarm.at, now)}</time>
       </header>
       {other && (
-        <button type="button" className={s.other} onClick={() => onOther(other.id)}>
+        // a touch of this one says nothing about the alarm under it
+        <button type="button" className={s.other} onPointerDown={(e) => e.stopPropagation()} onClick={() => onOther(other.id)}>
           <Icon id="bell" /><span><strong>{C.another}</strong>{[other.title, other.address].filter(Boolean).join(', ')}</span><Icon id="chevron" />
         </button>
       )}

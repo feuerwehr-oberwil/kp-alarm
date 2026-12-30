@@ -35,9 +35,9 @@ async function refusal(res: Response): Promise<ApiError> {
   return new ApiError(res.status, statusText(res.status), code)
 }
 
-export interface GetOpts { signal?: AbortSignal; timeoutMs?: number }
+export interface AskOpts { signal?: AbortSignal; timeoutMs?: number }
 
-async function ask<T>(read: (res: Response) => Promise<T>, method: string, path: string, body?: unknown, { signal, timeoutMs = TIMEOUT_MS }: GetOpts = {}): Promise<T> {
+async function ask<T>(read: (res: Response) => Promise<T>, method: string, path: string, body?: unknown, { signal, timeoutMs = TIMEOUT_MS }: AskOpts = {}): Promise<T> {
   const sentAt = Date.now()
   const limit = AbortSignal.timeout(timeoutMs)
   try {
@@ -66,8 +66,8 @@ async function json<T>(res: Response): Promise<T> {
   }
 }
 
-export const apiGet = <T>(path: string, opts?: GetOpts) => ask<T>(json, 'GET', path, undefined, opts)
-export const apiPost = <T = unknown>(path: string, body?: unknown) => ask<T>(json, 'POST', path, body)
+export const apiGet = <T>(path: string, opts?: AskOpts) => ask<T>(json, 'GET', path, undefined, opts)
+export const apiPost = <T = unknown>(path: string, body?: unknown, opts?: AskOpts) => ask<T>(json, 'POST', path, body, opts)
 export const apiPut = <T = unknown>(path: string, body?: unknown) => ask<T>(json, 'PUT', path, body)
 export const apiDelete = <T = unknown>(path: string) => ask<T>(json, 'DELETE', path)
 export const apiBlob = (path: string) => ask((res) => res.blob(), 'GET', path)

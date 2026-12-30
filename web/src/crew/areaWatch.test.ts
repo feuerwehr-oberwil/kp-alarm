@@ -37,7 +37,7 @@ async function member() {
 
 beforeEach(async () => {
   vi.stubGlobal('navigator', Object.assign(Object.create(navigator) as object, { locks: fakeLocks() }))
-  await Promise.all(['crew.kept', 'crew.owed', 'crew.homeArea', 'crew.ownArea'].map(idbDel))
+  await Promise.all(['crew.kept', 'crew.owed', 'crew.homeArea', 'crew.ownArea', 'crew.areaGiven'].map(idbDel))
 })
 afterEach(() => { vi.unstubAllGlobals(); setSignInMark(null) })
 

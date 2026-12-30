@@ -66,7 +66,8 @@ export interface StationWord { alarms: readonly ServerAlarm[]; open: ReadonlySet
 export function mergeAlarms(station: StationWord, phone: readonly CrewPhoneAlarm[], pending: readonly PendingAnswer[], waiting: boolean, refused: readonly string[] = []): CrewAlarm[] {
   const one = (s: ServerAlarm | undefined, p: CrewPhoneAlarm | undefined): CrewAlarm | null => {
     // ⚠️ the texts and the end come from the higher `rev`: a push may be ahead of the station or behind it
-    const text = s && p ? (s.rev >= p.rev ? s : p) : s ?? p
+    const ahead = !!p && (!s || p.rev > s.rev)
+    const text = ahead ? p : s
     if (!text) return null
     const given = pending.find((a) => a.alarmId === text.id)?.answer
     const no = !given && (!!p?.refused || refused.includes(text.id))
@@ -74,7 +75,7 @@ export function mergeAlarms(station: StationWord, phone: readonly CrewPhoneAlarm
     const kept = given ?? (waiting && own !== s?.my_answer ? own : undefined)
     const test = s?.kind === 'test' || p?.kind === 'test'
     // the last word counts so long when the station is out of reach since
-    const from = s ? (station.open.has(s.id) ? station.at : null) : Date.parse(p?.received_at ?? '')
+    const from = s && station.open.has(s.id) ? station.at : ahead ? Date.parse(p.received_at) : null
     return {
       id: text.id,
       rev: s?.rev ?? null,
@@ -84,7 +85,7 @@ export function mergeAlarms(station: StationWord, phone: readonly CrewPhoneAlarm
       groups: s?.groups ?? (p?.group ? [p.group] : []),
       place: text.lat !== null && text.lng !== null ? [text.lng, text.lat] : null,
       at: s?.dispatched_at ?? p?.received_at ?? '',
-      closed: text.kind === 'ended' || !!s?.closed_at,
+      closed: ahead ? p.kind === 'ended' : !!s?.closed_at,
       answer: kept ?? s?.my_answer ?? own ?? null,
       unsent: !!kept,
       refused: no,

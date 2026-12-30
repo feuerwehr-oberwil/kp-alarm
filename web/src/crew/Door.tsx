@@ -24,8 +24,9 @@ const isAndroid = /android/i.test(navigator.userAgent)
 // an iPad calls itself a Mac
 const isApple = /iphone|ipad/i.test(navigator.userAgent) || (/macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
 
-/** `invite` = the one of the personal link somebody opened, '' = none. `onBack`: a member is there, and their page too. */
-export function Door({ invite, onInvite, onIn, onBack }: { invite: string; onInvite: (invite: string) => void; onIn: () => void; onBack?: () => void }) {
+/** `invite` = the one of the personal link somebody opened, '' = none. `onAlarm`: one still waits for an answer, and nobody
+ *  signs in before it. `onBack`: a member is there, and their page too. */
+export function Door({ invite, onInvite, onAlarm, onIn, onBack }: { invite: string; onInvite: (invite: string) => void; onAlarm?: () => void; onIn: () => void; onBack?: () => void }) {
   const { state, store, phone } = useCrew()
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
@@ -64,7 +65,7 @@ export function Door({ invite, onInvite, onIn, onBack }: { invite: string; onInv
     } catch (e) {
       setBusy(false)
       if (!(e instanceof ApiError)) return setProblem(C.failed)
-      if (!isRefusedStatus(e.status)) return setProblem(C.offline)
+      if (!isRefusedStatus(e.status)) return setProblem(phone && store.get().me ? C.door.unchanged : C.offline)
       setProblem(C.door.used)
       onInvite('')
       // whoever was signed in before still is, and sees their page again
@@ -77,7 +78,12 @@ export function Door({ invite, onInvite, onIn, onBack }: { invite: string; onInv
       <h1 className={s.pageTitle}>{phone ? C.door.title : C.door.appTitle}</h1>
       <p className={s.lead}>{station().name}</p>
       {problem && <p className="form-warn" role="alert">{problem}</p>}
-      {phone ? (
+      {onAlarm ? (
+        <>
+          <p className={s.lead}>{C.door.alarmFirst}</p>
+          <Button variant="primary" size="lg" block onClick={onAlarm}>{C.door.alarmShow}</Button>
+        </>
+      ) : phone ? (
         <>
           <p className={s.lead}>{C.door.text}</p>
           <Button variant="primary" size="lg" block disabled={busy} onClick={() => void signIn()}>{busy ? C.door.signingIn : C.door.signIn}</Button>

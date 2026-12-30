@@ -4,7 +4,7 @@ import type { CrewPhonePlugin } from '../lib/native/crewPhone'
 import { withTimeout } from '../lib/withTimeout'
 import type { CrewApi } from './api'
 import type { Area } from './area'
-import { forgetArea, giveArea, keepOwn, ownArea, readArea, type AreaState } from './myArea'
+import { forgetArea, giveArea, givenArea, keepGiven, keepOwn, ownArea, readArea, type AreaState } from './myArea'
 import type { CrewState } from './store'
 
 /** What the member wants and the phone does not have yet. Absent = as it is. */
@@ -29,17 +29,15 @@ export function createAreaWatch({ api, phone: whole, limitMs, get, askPhone, ref
     setAreas: (o) => withTimeout(whole.setAreas(o), limitMs),
   }
   const homeVersion = () => get().me?.home_area_version ?? null
-  /** what `giveArea` told the phone last, for a build that does not give the version back */
-  let given: string | null = null
   const give = async (known: AreaState) => {
     const done = await giveArea(phone, known)
-    if (done) given = known.own ? null : known.home?.version ?? null
+    if (done) await keepGiven(known.own ? null : known.home?.version ?? null)
     return done
   }
-  const end = async () => { await phone.setAreas({ areas: null }); given = null }
+  const end = async () => { await phone.setAreas({ areas: null }); await keepGiven(null) }
   /** The phone watches a boundary of the station, and another one than this version (null = the station has none). */
   const watchesOther = async (version: string | null) =>
-    (get().phone?.area.version ?? given) !== version && !await ownArea()
+    (get().phone?.area.version ?? await givenArea()) !== version && !await ownArea()
 
   /** moves with each tap and each sign-in or sign-out: whoever holds an older one writes nothing */
   let turn = 0

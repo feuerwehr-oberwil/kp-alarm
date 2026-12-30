@@ -20,7 +20,7 @@ vi.mock('../lib/native/crewPhone', async (original) => {
     ...await original<typeof import('../lib/native/crewPhone')>(),
     crewPhone: () => ({
       state, register: async () => undefined, stop: async () => undefined, ask: async ({ what }: { what: string }) => { phone.asked.push(what); phone.place = true; return state() },
-      opened: phone.opened, setAreas: async ({ areas, version }: { areas: unknown; version?: string | null }) => { phone.watched = !!areas; phone.version = version; phone.areas.push(areas) }, alarms: async () => ({ alarms: phone.alarms }),
+      opened: phone.opened, answer: async ({ alarmId, answer }: { alarmId: string; answer: string }) => { phone.alarms = (phone.alarms as { id: string }[]).map((a) => (a.id === alarmId ? { ...a, answer } : a)); return { sent: true } }, setAreas: async ({ areas, version }: { areas: unknown; version?: string | null }) => { phone.watched = !!areas; phone.version = version; phone.areas.push(areas) }, alarms: async () => ({ alarms: phone.alarms }),
       addListener: async (event: string, listener: (data: unknown) => void) => { phone.heard[event] = listener; return { remove: async () => undefined } },
     }),
   }
@@ -45,7 +45,7 @@ beforeEach(async () => {
   api.version = 'v'
   api.messages.mockResolvedValue([message('Kurs')])
   api.homeArea.mockResolvedValue(boundary('v', 8))
-  await Promise.all(['crew.kept', 'crew.homeArea', 'crew.ownArea'].map(idbDel))
+  await Promise.all(['crew.kept', 'crew.homeArea', 'crew.ownArea', 'crew.areaGiven'].map(idbDel))
 })
 afterEach(() => { cleanup(); setInvite(''); setSignInMark(null) })
 
@@ -85,15 +85,53 @@ it('shows an answer that still waits as given and not sent yet', async () => {
   expect(screen.queryByText(/nicht angenommen/)).toBeNull()
 })
 
-it('puts a personal link first, and a refused one gives the signed-in member their page back', async () => {
+const answers = async (title: string) => {
+  await screen.findByRole('heading', { name: title })
+  const button = await screen.findByRole('button', { name: /^Ich komme(?! nicht)/ })
+  await waitFor(() => expect(button).toHaveProperty('disabled', false))
+  fireEvent.click(button)
+}
+
+it('an unanswered alarm comes before a personal link, which waits until the answer', async () => {
   phone.alarms = [received('A')]
   setSignInMark('m')
   setInvite('einladung')
   api.signIn.mockRejectedValue(new ApiError(410, ''))
   render(<CrewApp />)
+  await answers('Alarm A')
   fireEvent.click(await screen.findByRole('button', { name: 'Anmelden' }))
-  await screen.findByRole('heading', { name: 'Alarm A' })
+  // refused: the signed-in member has their page again
+  await screen.findByText('Du kommst')
   expect(api.signIn).toHaveBeenCalledWith('einladung')
+})
+
+it('an alarm put aside still has to be answered before the link is used', async () => {
+  phone.alarms = [received('A')]
+  setInvite('einladung')
+  render(<CrewApp />)
+  await screen.findByRole('heading', { name: 'Alarm A' })
+  fireEvent.click(screen.getByRole('button', { name: 'Zurück' }))
+  await screen.findByText(/^Beantworte zuerst den offenen Alarm/)
+  expect(screen.queryByRole('button', { name: 'Anmelden' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Alarm ansehen' }))
+  await screen.findByRole('heading', { name: 'Alarm A' })
+})
+
+it('nothing lies over an unanswered alarm: a question closes, a sheet waits and comes back', async () => {
+  render(<CrewApp />)
+  await home()
+  fireEvent.click(screen.getByRole('button', { name: 'Einstellungen' }))
+  fireEvent.click(await screen.findByRole('button', { name: /^Datenschutz/ }))
+  const sheet = await screen.findByRole('dialog')
+  fireEvent.click(screen.getByRole('button', { name: 'Abmelden', hidden: true }))
+  await screen.findByRole('alertdialog')
+  phone.alarms = [received('A')]
+  act(() => phone.heard.alarm({ id: 'A' }))
+  await screen.findByRole('heading', { name: 'Alarm A' })
+  await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); expect(screen.queryByRole('dialog')).toBeNull() })
+  fireEvent.click(screen.getByRole('button', { name: 'Zurück' }))
+  expect(await screen.findByRole('dialog')).toBe(sheet)
+  expect(screen.queryByRole('alertdialog')).toBeNull()
 })
 
 it('asks before a new sign-in costs an answer that still waits, and uses no invite after a no', async () => {
@@ -365,6 +403,33 @@ it('tells the phone that somebody saw the alarm only after a touch, not because 
   expect(phone.opened).not.toHaveBeenCalled()
   fireEvent.pointerDown(title)
   expect(phone.opened).toHaveBeenCalledWith({ alarmId: 'A' })
+})
+
+it('a tap on «Weiterer Alarm» tells the phone nothing about the alarm under it', async () => {
+  phone.opened.mockClear()
+  phone.alarms = [received('B'), received('A')]
+  render(<CrewApp />)
+  await screen.findByRole('heading', { level: 1 })
+  const other = await screen.findByRole('button', { name: /Weiterer Alarm/ })
+  const id = /Alarm ([AB])$/.exec(other.textContent ?? '')?.[1]
+  fireEvent.pointerDown(other)
+  fireEvent.click(other)
+  expect(phone.opened.mock.calls).toEqual([[{ alarmId: id }]])
+})
+
+it('says also of an alarm that is over when its answer is not sent', async () => {
+  Object.assign(phone, { alarms: [received('A', { kind: 'ended', answer: 'coming' })], waiting: 1 })
+  render(<CrewApp />)
+  await home()
+  expect(screen.getByRole('button', { name: /Alarm A/ }).textContent).toMatch(/Du kommst – noch nicht gesendet/)
+})
+
+it('a phone that gives no version back still stops to watch a boundary that the station removed, after a restart too', async () => {
+  await idbSet('crew.areaGiven', 'v')
+  api.version = null
+  render(<CrewApp />)
+  await home()
+  await waitFor(() => expect(phone.areas).toEqual([null]))
 })
 
 it('a tapped notice about the Termine opens the Termine', async () => {

@@ -34,6 +34,12 @@ function dismissToast(id: number) {
   setTimeout(() => set({ toasts: state.toasts.filter((t) => t.id !== id) }), LEAVE_MS)
 }
 
+/** Something takes the whole screen: an open question is a no, and the short messages go. */
+export function clearOverlays(): void {
+  if (state.open) state.asked?.resolve(false)
+  if (state.toasts.length) set({ toasts: [] })
+}
+
 /** true = the confirming button. A tap beside it, back and a second question are a no. */
 export function confirmDialog(spec: Omit<ConfirmSpec, 'cancelLabel'>): Promise<boolean> {
   if (state.open) state.asked?.resolve(false)

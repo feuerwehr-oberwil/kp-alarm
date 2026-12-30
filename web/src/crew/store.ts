@@ -10,7 +10,7 @@ import { newId } from '../lib/ids'
 import type { CrewAnswer, CrewPhoneAlarm, CrewPhonePlugin, CrewPhoneState } from '../lib/native/crewPhone'
 import { serverNow, serverNowIso } from '../lib/serverClock'
 import { withTimeout } from '../lib/withTimeout'
-import { mergeAlarms, type CrewAlarm, type PendingAnswer } from './alarms'
+import { asking, mergeAlarms, type CrewAlarm, type PendingAnswer } from './alarms'
 import type { CrewApi } from './api'
 import type { CrewStatus, Me, ServerAlarm } from './types'
 import { createAreaWatch } from './areaWatch'
@@ -330,7 +330,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     /** `useResumingPoll` runs it. */
     refresh: async () => { await (started ??= start()); await refresh() },
     /** 0 = signed in. Else so many answers of before wait for the station: nothing happened yet, and `anyway` says
-     *  that the member accepts their loss. */
+     *  that the member accepts their loss. ⚠️ Never while an alarm waits for an answer: it is the one of the member before. */
     async signIn(invite: string, anyway = false): Promise<number> {
       await (started ??= start())
       const left = anyway ? 0 : await lastTry()
@@ -348,6 +348,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
               if (!unknown && !isSignedOut(e)) throw new ApiError(0, '')
             })
           }
+          if (asking(state.alarms, serverNow()).length) throw new ApiError(0, '')
           if (isMemberPhone()) before = { mark, phone: state.phone, person: state.me?.person.id }
           session++
           signing = true
@@ -368,9 +369,11 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
         sign(before?.mark ?? null)
         owed = before?.phone ? { person: before.person, phone: before.phone } : null
         if (!before && e instanceof ApiError && isRefusedStatus(e.status)) throw e
-        // the station may have taken it although its answer got lost: it says whose phone this is now
         set({ out: false })
-        await refresh()
+        // it rings again at once. How it was before (switched off, its area) comes once the station says who this is
+        if (before?.phone) await withTimeout(phone!.register(), PHONE_MS).catch(() => undefined)
+        // the station may have taken it although its answer got lost: it says whose phone this is now
+        await withTimeout(refresh(), PHONE_MS).catch(() => undefined)
         if (state.me && state.me.person.id !== before?.person) return 0
         throw e
       }
