@@ -69,25 +69,31 @@ enum Lab {
         return await withCheckedContinuation { go in service.didReceive(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { go.resume(returning: $0) } }
     }
 
-    // MARK: LAB_ASK – a question to the page in JavaScript; its answer is a text on the screen
+    // MARK: LAB_ASK – a question to the page in JavaScript, which knows the `notices` of this moment; its answer is a text on the screen
 
     static func ask(_ screen: CAPBridgeViewController) {
         guard let question = said("LAB_ASK") else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
             // a slow simulator still loads: the question would end with the empty page before
             guard let webView = screen.webView, !webView.isLoading, webView.url != nil else { return ask(screen) }
-            webView.callAsyncJavaScript(question, arguments: [:], in: nil, in: .page) { answer in
-                // the page loaded anew meanwhile
-                if case .failure(let error as WKError) = answer, error.code == .javaScriptResultTypeIsUnsupported { return ask(screen) }
-                let label = UILabel(frame: CGRect(x: 0, y: 60, width: 200, height: 20))
-                switch answer {
-                case .success(let value): label.text = value as? String
-                case .failure(let error): label.text = String(describing: error)
-                }
-                label.accessibilityIdentifier = "answer"
-                label.accessibilityLabel = label.text
-                screen.view.addSubview(label)
+            Task {
+                let notices = await UNUserNotificationCenter.current().deliveredNotifications().map(\.request.content.title)
+                put(question, notices, webView, screen)
             }
+        }
+    }
+    private static func put(_ question: String, _ notices: [String], _ webView: WKWebView, _ screen: CAPBridgeViewController) {
+        webView.callAsyncJavaScript(question, arguments: ["notices": notices], in: nil, in: .page) { answer in
+            // the page loaded anew meanwhile
+            if case .failure(let error as WKError) = answer, error.code == .javaScriptResultTypeIsUnsupported { return ask(screen) }
+            let label = UILabel(frame: CGRect(x: 0, y: 60, width: 200, height: 20))
+            switch answer {
+            case .success(let value): label.text = value as? String
+            case .failure(let error): label.text = String(describing: error)
+            }
+            label.accessibilityIdentifier = "answer"
+            label.accessibilityLabel = label.text
+            screen.view.addSubview(label)
         }
     }
 }

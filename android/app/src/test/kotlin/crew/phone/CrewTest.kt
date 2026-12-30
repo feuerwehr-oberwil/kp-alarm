@@ -399,7 +399,7 @@ class CrewTest {
         assertEquals("the press was for the one on the page", "coming", alarm("a")!!.answer)
         assertNull(alarm("b")!!.answer)
         assertEquals("the other one rings on", "b", ringing())
-        assertEquals("Du kommst", line(page, R.id.crew_said))
+        assertTrue(line(page, R.id.crew_said).startsWith("Du kommst"))
         pass(6_100)
         assertEquals("Ölspur", line(page, R.id.crew_title))
         assertEquals("", line(page, R.id.crew_said) + line(page, R.id.crew_more))
@@ -887,6 +887,24 @@ class CrewTest {
         reply = { fine() }
         assertTrue(CrewSync.round(context))
         assertEquals(CrewSync.Said.SENT, CrewSync.outcome("a", at))
+    }
+
+    @Test fun `an answer looks sent only once the station has it`() {
+        fun notice() = notice("a")!!.extras.getString(Notification.EXTRA_SUB_TEXT)
+        reply = { CrewReply(0) }
+        receive(push())
+        val page = Robolectric.buildActivity(CrewScreen::class.java).setup().get()
+        fun page() = page.findViewById<TextView>(R.id.crew_said).run { "$text" to currentTextColor }
+        CrewAlarms.answer(context, "a", CrewStore.COMING)
+        assertFalse(CrewSync.round(context))
+        shadowOf(context.mainLooper).idle()
+        assertEquals("Du kommst – noch nicht gesendet", notice())
+        assertEquals("Du kommst – noch nicht gesendet" to context.getColor(R.color.crew_waits), page())
+        reply = { fine() }
+        assertTrue(CrewSync.round(context))
+        shadowOf(context.mainLooper).idle()
+        assertEquals("Du kommst", notice())
+        assertEquals("Du kommst" to context.getColor(R.color.crew_text), page())
     }
 
     @Test fun `the phone shows the answer the station holds, not the one it sent`() {

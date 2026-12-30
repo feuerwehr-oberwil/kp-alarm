@@ -61,13 +61,15 @@ class CrewScreen : Activity() {
         say(R.id.crew_address, now.address)
         say(R.id.crew_text, if (now.test) getString(R.string.crew_test_text) else if (locked) "" else now.text)
         val done = (now.given != null || now.ended) && !rings
+        val waits = done && !now.test && !now.ended && CrewStore.waits(this, now.id)
         say(R.id.crew_said, when {
             now.test -> if (done) getString(R.string.crew_heard) else ""
             now.ended -> getString(R.string.crew_ended)
             now.refused -> getString(R.string.crew_refused)
-            done -> getString(if (now.answer == CrewStore.COMING) R.string.crew_you_come else R.string.crew_you_do_not)
+            done -> getString(CrewAlarms.said(now, waits))
             else -> ""
         })
+        findViewById<TextView>(R.id.crew_said).setTextColor(getColor(if (waits) R.color.crew_waits else R.color.crew_text))
         val open = !done && now.id.isNotEmpty()
         findViewById<TextView>(R.id.crew_coming).run {
             text = if (now.test) getString(R.string.crew_heard) else getText(R.string.crew_coming_long)

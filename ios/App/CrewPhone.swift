@@ -119,11 +119,13 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         arrived(push.id, push.rev, keep: true)
     }
 
-    /// The member's word, from the page and from the lock screen; `member` = the sign-in a notice was shown for. Only files, so it
-    /// waits for nothing. False when it could not be kept; else `kept` follows.
+    /// The member's word, from the page and from the lock screen; `member` = the sign-in a notice was shown for. It waits for nothing.
+    /// False when it could not be kept; else `kept` follows.
     static func keep(_ alarm: String, _ answer: String, at: Date, member: String) -> Bool {
         let box = CrewBox(Self.box.folder, member: member)
-        return box.active && box.answer(alarm, answer, at: at, clock: box.clock)
+        guard box.active, box.answer(alarm, answer, at: at, clock: box.clock) else { return false }
+        CrewNotices.say(alarm, box)
+        return true
     }
     /// The rest of it, up to the station.
     @MainActor static func kept(_ alarm: String, _ answer: String) async {

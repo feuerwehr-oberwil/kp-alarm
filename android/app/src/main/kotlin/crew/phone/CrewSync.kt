@@ -245,12 +245,14 @@ object CrewSync {
         // an answer may wait behind this; what Google gives later is there at the next try
         if (!answered.await(5, TimeUnit.SECONDS) || token == null) return CrewReply(0)
         val muted = CrewStore.muted(context)
+        // ⚠️ before the lock: the Keystore can take its time, and an answer must not wait for it
+        val known = CrewStore.key(context)
         // not while the member signs out: this would make a key and channels again
         val (key, checks) = synchronized(CrewAlarms) {
             if (CrewStore.device(context) != phone) return CrewReply(NOT_OURS)
             // from here on nothing is confirmed until the station says so
             CrewStore.confirmed(context, null)
-            CrewStore.identity(context).second to CrewChecks.all(context)
+            (known?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: CrewStore.identity(context).second) to CrewChecks.all(context)
         }
         fun say(checks: JSONObject) = ask("PUT", "devices/$phone", JSONObject().put("platform", "android").put("push_token", token!!.ifEmpty { JSONObject.NULL })
             .put("payload_key", key).put("app_version", BuildConfig.VERSION_NAME).put("build", BuildConfig.VERSION_CODE).put("proto", PROTO).put("model", model())

@@ -111,7 +111,8 @@ struct CrewPush {
     func words(_ text: Text, _ now: Kind) -> (title: String, body: String) {
         switch now {
         case .ended: ("Beendet: \(text.title)", text.address)
-        case .test: ("Test – niemand muss kommen", [text.title, text.address].filter { !$0.isEmpty }.joined(separator: "\n"))
+        // iOS shows the button only then
+        case .test: ("Test – niemand muss kommen", [text.title, text.address, "Halte ihn gedrückt und tippe auf «Gehört»."].filter { !$0.isEmpty }.joined(separator: "\n"))
         case .message: (text.title, text.text)
         case .alarm, .update, .check: (kind == .update ? "Neue Angaben: \(text.title)" : text.title, text.address)
         }
@@ -150,6 +151,14 @@ struct CrewAlarm: Codable, Equatable {
         if push.newer(known) { (alarm.rev, alarm.text) = (push.rev, text) }
         if push.names(known) { (alarm.kind, alarm.call) = (kind, call ?? known.call) }
         return alarm
+    }
+
+    /// What stands in place of its notice after an answer; nil = nothing, because a test asks for no more and one that ended says so itself.
+    /// The page's words (web: crew.ts).
+    func said(_ answer: CrewBox.Answer?) -> String? {
+        guard let answer, kind != .test, kind != .ended else { return nil }
+        if answer.refused { return "Die Feuerwehr hat deine Antwort nicht angenommen" }
+        return (answer.answer == "coming" ? "Du kommst" : "Du kommst nicht") + (answer.sent ? "" : " – noch nicht gesendet")
     }
 
     /// iOS has the notice of this push.

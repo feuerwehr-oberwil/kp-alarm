@@ -244,9 +244,12 @@ object CrewAlarms {
 
     /** What the station holds now: [answer], or it [refused] it for good and the alarm is open again. Both are shown. */
     @Synchronized fun settled(context: Context, id: String, answer: String, refused: Boolean) {
-        val alarm = CrewStore.alarm(context, id)?.takeIf { it.answer != answer || it.refused != refused }?.copy(answer = answer, refused = refused) ?: return
-        CrewStore.keep(context, alarm)
-        if (CrewStore.ringing(context)?.id != id) show(context, alarm)
+        val before = CrewStore.alarm(context, id) ?: return
+        val alarm = before.copy(answer = answer, refused = refused)
+        if (alarm != before) CrewStore.keep(context, alarm)
+        // a notice that somebody swiped away comes back only with news
+        val shown = context.getSystemService(NotificationManager::class.java).activeNotifications.any { it.tag == id && it.id == OPEN_ID }
+        if (CrewStore.ringing(context)?.id != id && (shown || alarm != before)) show(context, alarm)
         CrewScreen.renew()
     }
 
@@ -300,17 +303,23 @@ object CrewAlarms {
             .build().apply { if (ring.loud) flags = flags or Notification.FLAG_INSISTENT }
     }
 
+    /** The member's answer in words; [waits]: the station does not have it yet. */
+    fun said(alarm: CrewAlarm, waits: Boolean) = when (alarm.answer) {
+        CrewStore.COMING -> if (waits) R.string.crew_you_come_unsent else R.string.crew_you_come
+        CrewStore.NOT_COMING -> if (waits) R.string.crew_you_do_not_unsent else R.string.crew_you_do_not
+        else -> R.string.crew_open
+    }
+
     /** The alarm without its ring, silent. */
     @SuppressLint("MissingPermission") private fun show(context: Context, alarm: CrewAlarm) {
         if (!CrewChecks.mayShow(context) || CrewStore.muted(context)) return
         if (alarm.test && alarm.given != null) return NotificationManagerCompat.from(context).cancel(alarm.id, OPEN_ID)
         channels(context)
         val note = note(context, NOTICES, alarm).setAutoCancel(true).setSilent(true).setCategory(NotificationCompat.CATEGORY_EVENT)
-        note.answers(context, alarm).setSubText(context.getString(if (alarm.test) R.string.crew_test_text else if (alarm.ended) R.string.crew_ended else if (alarm.refused) R.string.crew_refused else when (alarm.answer) {
-            CrewStore.COMING -> R.string.crew_you_come
-            CrewStore.NOT_COMING -> R.string.crew_you_do_not
-            else -> R.string.crew_open
-        }).takeIf { alarm.id.isNotEmpty() })
+        val waits = alarm.given != null && !alarm.test && !alarm.ended && CrewStore.waits(context, alarm.id)
+        if (waits) note.setColor(ContextCompat.getColor(context, R.color.crew_waits))
+        note.answers(context, alarm).setSubText(context.getString(if (alarm.test) R.string.crew_test_text else if (alarm.ended) R.string.crew_ended else if (alarm.refused) R.string.crew_refused else said(alarm, waits))
+            .takeIf { alarm.id.isNotEmpty() })
         NotificationManagerCompat.from(context).notify(alarm.id, OPEN_ID, note.build())
     }
 

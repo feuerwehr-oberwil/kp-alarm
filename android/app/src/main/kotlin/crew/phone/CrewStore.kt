@@ -182,6 +182,8 @@ object CrewStore {
     @Synchronized fun words(context: Context): List<CrewWord> = list(prefs(context).getString("words", null)).mapNotNull { runCatching { CrewWord(it.getString("key"), it.getJSONObject("body"), it.getLong("since")) }.getOrNull() }
     @Synchronized fun say(context: Context, key: String, body: JSONObject, now: Long = System.currentTimeMillis()) =
         words(context, words(context).filter { it.key != key } + CrewWord(key, body, now))
+    /** The station does not have the answer to this alarm yet. */
+    fun waits(context: Context, id: String) = words(context).any { it.key == "answer:$id" }
     /** [word] is done, unless a newer one took its place meanwhile. Whether it was still this one. */
     @Synchronized fun done(context: Context, word: CrewWord): Boolean {
         val before = words(context)

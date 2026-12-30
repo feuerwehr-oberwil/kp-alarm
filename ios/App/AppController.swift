@@ -10,11 +10,24 @@ class AppController: CAPBridgeViewController {
         swipe.edges = .left
         webView?.addGestureRecognizer(swipe)
         webView?.scrollView.panGestureRecognizer.require(toFail: swipe)
+        largeText()
+        NotificationCenter.default.addObserver(forName: UIContentSizeCategory.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.largeText() }
+        }
         // the start screen's ground, until the page paints its own
         let ground = UIColor(named: "Boot")
         view.backgroundColor = ground
         webView?.backgroundColor = ground
         webView?.scrollView.backgroundColor = ground
+    }
+
+    /// The page's text goes with the system's text size, up to 130 %: the layout holds that, and the web view does nothing by itself for
+    /// sizes in px. For the page that is there and for each new one, where the last script wins.
+    private func largeText() {
+        let size = min(max(UIFontMetrics.default.scaledValue(for: 100), 100), 130)
+        let script = "document.documentElement.style.webkitTextSizeAdjust = '\(Int(size))%'"
+        webView?.configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        webView?.evaluateJavaScript(script)
     }
 
     /// The swipe from the left edge does what Android's back button does: the open layer or screen goes (web: useScreenBack).

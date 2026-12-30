@@ -97,6 +97,7 @@ final class CrewSender: NSObject {
         box.settle(name, count: count, refused: outcome == .never, holds: CrewCall.holds(body))
         guard name.hasPrefix("answers/"), box.unsent().count < before else { return }
         if let alarm = box.alarms().first(where: { "answers/\(CrewBox.name($0.id)).json" == name }), let answer = box.answer(alarm.id) {
+            CrewNotices.sayAgain(alarm.id, box)
             CrewPhone.tell("answer", ["alarmId": alarm.id, "answer": answer.answer, "sent": answer.sent, "refused": answer.refused])
         }
         CrewPhone.tell("state")

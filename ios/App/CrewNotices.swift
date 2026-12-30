@@ -22,6 +22,8 @@ final class CrewNotices: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
         guard let push = CrewPush(notification.request.content.userInfo) else { return done([]) }
+        // the page says it itself
+        if notification.request.identifier == Self.said(push.id) { return done([.list]) }
         if Self.ours(notification), push.kind != .message { CrewPhone.arrived(push.id, push.rev) }
         // in the open app too: it can lie on the table with another page in front
         done([.banner, .list, .sound])
@@ -58,11 +60,29 @@ final class CrewNotices: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// Takes the notices of an alarm away, and the tone with them.
+    private static func said(_ alarm: String) -> String { "crew.said.\(alarm)" }
+    /// The member's answer as a silent notice with the same buttons, in place of the alarm's own. The end of the alarm and a new ring take it
+    /// away like those (Notify). Only files and one word to iOS, so it can follow the answer at once.
+    static func say(_ alarm: String, _ box: CrewBox) {
+        guard let kept = box.alarm(alarm), let title = kept.said(box.answer(alarm)) else { return }
+        let notice = UNMutableNotificationContent()
+        (notice.title, notice.body) = (title, [kept.text.title, kept.text.address].filter { !$0.isEmpty }.joined(separator: "\n"))
+        (notice.categoryIdentifier, notice.threadIdentifier, notice.interruptionLevel) = (CrewAlarm.category, alarm, .passive)
+        notice.userInfo = ["v": "1", "id": alarm, "rev": "\(kept.rev)", "k": CrewPush.Kind.alarm.rawValue, CrewAlarm.member: box.member]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: said(alarm), content: notice, trigger: nil))
+    }
+    /// The station has decided on the answer. One that somebody swiped away stays away.
+    static func sayAgain(_ alarm: String, _ box: CrewBox) {
+        UNUserNotificationCenter.current().getDeliveredNotifications { shown in
+            if shown.contains(where: { $0.request.identifier == said(alarm) }) { say(alarm, box) }
+        }
+    }
+
+    /// Takes the notices of an alarm away, and the tone with them. What the member said stays.
     static func remove(_ alarm: String) {
         let center = UNUserNotificationCenter.current()
         center.getDeliveredNotifications { shown in
-            center.removeDeliveredNotifications(withIdentifiers: shown.filter { CrewPush($0.request.content.userInfo)?.id == alarm }.map(\.request.identifier))
+            center.removeDeliveredNotifications(withIdentifiers: shown.filter { CrewPush($0.request.content.userInfo)?.id == alarm && $0.request.identifier != said(alarm) }.map(\.request.identifier))
         }
     }
     /// The station ended the sign-in while nobody looked at the app: one silent notice, until the app is open.

@@ -61,13 +61,16 @@ final class AlarmUITests: XCTestCase {
 
         // the area: the phone finds out by itself
         XCUIDevice.shared.location = XCUILocation(location: CLLocation(latitude: 47.5, longitude: 7.5))
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]
         let first = try ask("""
         const square = [[[[7.49, 47.49], [7.51, 47.49], [7.51, 47.51], [7.49, 47.51], [7.49, 47.49]]]]
         await P.setAreas({ areas: { type: 'MultiPolygon', coordinates: square } })
         await new Promise((r) => setTimeout(r, 6000))
         const muted = (await P.setMuted({ muted: true })).muted && !(await P.setMuted({ muted: false })).muted
-        return JSON.stringify({ muted, state: await P.state(), sounds: (await P.sounds()).sounds.length })
+        return JSON.stringify({ muted, state: await P.state(), sounds: (await P.sounds()).sounds.length, text: getComputedStyle(document.body).webkitTextSizeAdjust })
         """)
+        app.launchArguments = []
+        XCTAssert(first.contains(#""text":"130%""#), "the system's text size: \(first)")
         // no push token without Firebase: the phone never says that it is ready
         for part in [#""muted":true"#, #""notifications":true"#, #""loud":false"#, #""registered":false"#, #""sounds":5"#] { XCTAssert(first.contains(part), "\(part): \(first)") }
         if ProcessInfo.processInfo.environment["LAB_LOCATION"] != nil { XCTAssert(first.contains(#""inside":true"#), first) }
@@ -91,9 +94,9 @@ final class AlarmUITests: XCTestCase {
         sleep(20)
         let after = try ask("""
         for (let i = 0; i < 20 && (await P.state()).waiting; i++) await new Promise((r) => setTimeout(r, 1000))
-        return JSON.stringify({ waiting: (await P.state()).waiting, alarms: (await P.alarms()).alarms })
+        return JSON.stringify({ waiting: (await P.state()).waiting, alarms: (await P.alarms()).alarms, notices })
         """)
-        for part in [#""answer":"coming""#, #""rang":true"#, #""waiting":0"#] { XCTAssert(after.contains(part), "\(part): \(after)") }
+        for part in [#""notices":["Du kommst"#, #""answer":"coming""#, #""rang":true"#, #""waiting":0"#] { XCTAssert(after.contains(part), "\(part): \(after)") }
         shot("6-page")
 
         // the officer's way to the Einsatz: no other app here, so the page in the browser

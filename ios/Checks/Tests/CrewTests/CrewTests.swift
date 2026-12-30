@@ -153,6 +153,16 @@ final class CrewPushTests: XCTestCase {
         XCTAssertTrue(CrewAlarm.tells(push("alarm", r: "2"), rang: false, known: quiet))
     }
 
+    func testAnAnswerLooksSentOnlyOnceTheStationHasIt() {
+        var answer = CrewBox.Answer(alarmId: "a", answer: "coming", at: now, after: nil)
+        XCTAssertNil(held().said(nil))
+        XCTAssertEqual(held().said(answer), "Du kommst – noch nicht gesendet")
+        answer.sent = true
+        XCTAssertEqual(held().said(answer), "Du kommst")
+        XCTAssertNil(held(.ended).said(answer))
+        XCTAssertNil(held(.test).said(answer))
+    }
+
     func testLockScreenHasOnlyTypeAndAddress() {
         let text = CrewPush.Text(title: "Brand", address: "Teststrasse 1", text: "Schlüssel beim Nachbarn", group: "Gruppe 1")
         for kind in ["alarm", "test", "update", "ended"] {
@@ -169,7 +179,7 @@ final class CrewPushTests: XCTestCase {
         let real = CrewAlarm.after(push("alarm"), text, known: nil, now: now)
         func title(_ push: CrewPush, _ known: CrewAlarm?) -> String { push.words(text, CrewAlarm.after(push, text, known: known, now: now).kind).title }
         for push in [push("test"), push("update", rev: 11)] { XCTAssertEqual(title(push, known), "Test – niemand muss kommen") }
-        XCTAssertEqual(push("test").words(text, .test).body, "Probe\nTeststrasse 1")
+        XCTAssertEqual(push("test").words(text, .test).body, "Probe\nTeststrasse 1\nHalte ihn gedrückt und tippe auf «Gehört».")
         XCTAssertEqual(title(push("alarm", rev: 11), known), "Probe")
         XCTAssertEqual(title(push("alarm", rev: 9, r: "11"), known), "Probe", "its words are older, its ring is not")
         XCTAssertEqual(title(push("update", rev: 11), real), "Neue Angaben: Probe")
