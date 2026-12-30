@@ -21,6 +21,7 @@ from pydantic import (
 
 from ..settings import PushMode
 from ..station.area import HomeArea
+from ..texts import CleanModel
 from .people import PhoneState
 
 Platform = Literal["android", "ios", "web"]
@@ -277,7 +278,10 @@ class ReceiptIn(BaseModel):
     rev: int = Field(ge=0, lt=2**63)
     device_id: DeviceId
     received_at: AwareDatetime
+    #: an iPhone says it when iOS has the notice
     rang: bool
+    #: ``r`` of the push
+    r: int = Field(default=1, ge=1, lt=2**31)
 
 
 class ReceiptsOut(BaseModel):
@@ -309,7 +313,8 @@ class AnsweredPerson(BaseModel):
     rev: int | None
     #: the first receipt
     received_at: datetime | None
-    #: one of them made its tone, at any ``rev``
+    #: One of them made its tone, at any ``rev``. ⚠️ An iPhone that may not ring on silent says it when iOS has the
+    #: notice.
     rang: bool
     #: the newest ``rev`` for which one of them made its tone
     rang_rev: int | None
@@ -365,7 +370,7 @@ class StationAlarm(BaseModel):
     first_answer_at: datetime | None
 
 
-class ExpectedMode(BaseModel):
+class ExpectedMode(CleanModel):
     """What the page showed when the person tapped. It rings only when the server still runs like that."""
 
     expected_mode: PushMode
@@ -505,7 +510,7 @@ class CalendarOut(BaseModel):
 Choice = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 
 
-class MessageIn(BaseModel):
+class MessageIn(CleanModel):
     """An officer gives ``group_keys``; a program also ``external_ref`` and may name people."""
 
     external_ref: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._:-]{1,200}$")

@@ -99,10 +99,10 @@ async def alarm_answers(number: Annotated[str, Path(max_length=120)], reader: Re
 
 
 @router.post("/dispatch", response_model=DispatchOut)
-async def dispatch(body: DispatchIn, _ringer: Ringer) -> DispatchOut:
+async def dispatch(body: DispatchIn, ringer: Ringer) -> DispatchOut:
     """Ring groups or people by hand. Safe to repeat with the same ``external_ref``; other groups or people
     need a new one."""
-    return await ringing.by_hand(body)
+    return await ringing.by_hand(body, ringing.of_key(ringer.name))
 
 
 @router.post("/messages", response_model=MessageSentOut, status_code=status.HTTP_201_CREATED)

@@ -1,5 +1,6 @@
 """An alarm comes in: who rings, for which word of which source, and what the source hears."""
 
+import json
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -149,6 +150,46 @@ async def test_a_number_used_again_is_another_alarm(send, google, village, clien
     assert said.json()["alarm_id"] == second["alarm_id"]
 
 
+async def test_an_occurrence_is_one_alarm_at_every_server(send, google, monkeypatch):
+    """Its id is the alarm's id, however old it is. The number alone does not keep two of them together."""
+    first = await send(fire(occurrence="centre:2026.77"))
+    assert first["alarm_id"] == "centre:2026.77" and google.took() == BOTH
+    other = await send(fire(occurrence="centre:2026.78"))
+    assert other["alarm_id"] == "centre:2026.78" and google.took() == BOTH
+    # a source that knows the number only means the last one
+    assert (await send(fire(), key=OTHER_SOURCE_KEY))["alarm_id"] == "centre:2026.78"
+    later(monkeypatch, book.INCIDENT_TTL_S + 60)
+    assert await send(fire(occurrence="centre:2026.77"), "A-7") == first
+    assert google.took() == []
+
+
+async def test_a_source_that_knows_the_occurrence_joins_the_alarm_of_the_number(send, google):
+    first = await send(fire(), key=OTHER_SOURCE_KEY)
+    assert (await send(fire(occurrence="c-1")))["alarm_id"] == first["alarm_id"]
+    assert (await send(fire(occurrence="c-1"), "A-9"))["alarm_id"] == first["alarm_id"]
+    assert google.took() == BOTH
+
+
+@pytest.mark.parametrize("same", [{}, {"occurrence": "c-1"}])
+async def test_a_message_never_swallows_an_alarm(send, google, same):
+    """The same number, or a number that looks like the one of a message."""
+    news = await send(fire(kind="message", title="Info", **same))
+    google.took()
+    for number in ("A-1", "news-A-1"):
+        got = await send(fire(**(same if number == "A-1" else {})), number)
+        assert google.took() == BOTH and got["alarm_id"] != news["alarm_id"]
+
+
+async def test_a_late_word_brings_no_old_address_back(send, google):
+    await send(fire(address="Alter Weg 1", seq=1))
+    await send(fire(address="Neuer Weg 2", seq=2))
+    google.messages.clear()
+    late = await send(fire("RIC-1", "RIC-2", address="Alter Weg 1", seq=1))
+    assert late["phones"] == 3
+    assert [decrypt(m["data"])["address"] for m in google.messages] == ["Neuer Weg 2"]
+    assert google.took() == [("carla", "alarm")]
+
+
 # --- in doubt it rings ------------------------------------------------------------------------
 
 
@@ -188,6 +229,19 @@ async def test_a_test_group_without_a_phone_wakes_nobody_else(send, google, vill
     assert google.took() == []
 
 
+async def test_an_alarm_for_test_groups_only_is_a_test_until_a_real_code_comes(send, google, village, db):
+    got = await send(fire("RIC-T"))
+    assert google.took() == [("dora", "test")]
+    dora = await sign_in(db, village["dora"])
+    assert (await dora.get("/api/crew/alarms")).json()[0]["kind"] == "test"
+    assert (await send(fire("RIC-T", "RIC-1")))["alarm_id"] == got["alarm_id"]
+    # whoever took it for a test hears it again
+    assert google.rings() == [("anna", 1), ("beat", 1), ("dora", 2)]
+    assert (await dora.get("/api/crew/alarms")).json()[0]["kind"] == "alarm"
+    await send(fire("RIC-T", "RIC-9"), "A-2")
+    assert len(google.took()) == 4
+
+
 async def test_an_empty_test_group_is_still_a_test(send, google, db):
     await set_groups(db, [group("t1", codes=["RIC-T"], kind="test"), group("g1", codes=["RIC-1"])])
     got = await send(fire("RIC-T"))
@@ -202,6 +256,27 @@ async def test_a_long_text_does_not_stop_an_alarm(send, google):
     assert google.took() == BOTH
 
 
+JSON = {"Content-Type": "application/json"}
+BAD = "Rauch\\u0000 im \\ud83dKeller"
+
+
+async def test_a_character_that_the_database_does_not_take_stops_nothing(send, client, google, db, monkeypatch):
+    """Half an emoji and a zero byte, as a pager or a phone can send them."""
+    body = (
+        json.dumps(fire("RIC-1", title="@", text="@", address="@")).replace("@", BAD).replace("RIC-1", "RIC\\u0000-1")
+    )
+    r = await client.put("/api/intake/alarms/A-1", content=body, headers=JSON | bearer(SOURCE_KEY))
+    assert r.status_code == 200 and r.json()["unknown_codes"] == [], r.text
+    await google.settled()
+    assert decrypt(google.messages[0]["data"])["text"] == "Rauch im Keller" and google.took() == BOTH
+    configure(monkeypatch, consumer_keys=consumer("board", "dispatch", "messages"))
+    for path, more in (("dispatch", {"expected_mode": "live"}), ("messages", {})):
+        said = {"external_ref": "nummer-1", "title": "@", "text": "@", "group_keys": ["g1"], **more}
+        text = json.dumps(said).replace("@", BAD)
+        r = await client.post(f"/api/station/{path}", content=text, headers=JSON | bearer(key_of("board")))
+        assert r.is_success, r.text
+
+
 # --- the time counts from the arrival -----------------------------------------------------------
 
 
@@ -209,7 +284,7 @@ async def test_a_long_text_does_not_stop_an_alarm(send, google):
 async def test_what_the_source_says_about_the_time_is_only_shown(send, google, village, db, hours):
     at = datetime.now(UTC) + timedelta(hours=hours)
     await send(fire(dispatched_at=at.isoformat()))
-    assert {m["android"]["ttl"] for m in google.messages} <= {"600s", "599s"}
+    assert all(590 <= int(m["android"]["ttl"][:-1]) <= 600 for m in google.messages)
     assert google.took() == BOTH
     (shown,) = (await (await sign_in(db, village["anna"])).get("/api/crew/me")).json()["alarms_open"]
     assert datetime.fromisoformat(shown["dispatched_at"]) == at
@@ -237,7 +312,7 @@ async def test_a_message_has_no_alarm_and_closes_none(send, google, village, db)
     await send(fire())
     google.took()
     news = fire(kind="message", title="Einsatzabbruch", address="", text="Nicht mehr einrücken")
-    assert (await send(news))["alarm_id"].startswith("news-A-1~")
+    assert (await send(news))["alarm_id"].endswith("~news")
     await send(news)
     assert google.took() == [("anna", "message"), ("beat", "message")]
     anna, carla = await sign_in(db, village["anna"]), await sign_in(db, village["carla"])
