@@ -497,6 +497,31 @@ async def test_an_id_for_somebody_new_brings_no_old_address_and_ends_the_links(r
     assert (await people.emails(db))[new.id] == "neu@example.org"
 
 
+async def test_an_address_stays_with_who_got_a_new_id(roster, db):
+    """The contacts file did not change, and nobody else has the old id."""
+    at = datetime.now(UTC)
+    await roster(*BOTH, at=at, contacts=MAILS)
+    ten = await _named(db, "Muster 10")
+    for more in ([], [MORE]):
+        await roster(*BOTH[:9], two("99", "Muster 10", "o-10"), *more, at=at, contacts=MAILS)
+        assert (await people.emails(db))[ten.id] == "p10@example.org"
+
+
+async def test_an_old_groups_file_takes_no_member_out_when_their_id_goes_to_somebody_else(roster, db):
+    """An admin takes it, or the publisher sends the new one."""
+    at, moved = datetime.now(UTC), [*BOTH[:9], two("99", "Muster 10", "o-10"), two("10", "Muster Neu", "o-77")]
+    await roster(*BOTH, at=at, **g("1", "10"))
+    page, ten = await admin_browser(db), (await _named(db, "Muster 10")).id
+    await roster(*moved, at=at, **g("1", "10"))
+    assert (await _decide(page, "same", "99", ten)).status_code == 200
+    r = await _decide(page, "new", "10")
+    assert r.json()["files"]["roster"]["state"] == "applied"
+    assert (r.json()["files"]["groups"]["state"], r.json()["files"]["groups"]["code"]) == ("held", "shrinks")
+    assert ten in (await people.groups(db))[0].members
+    await roster(*moved, at=at, **g("1", "99", "10"))
+    assert {ten, (await _named(db, "Muster Neu")).id} < set((await people.groups(db))[0].members)
+
+
 async def test_the_agenda_goes_on_and_an_open_entry_names_nobody_in_it(roster, db):
     day = datetime.now(UTC) + timedelta(days=3)
     event = {

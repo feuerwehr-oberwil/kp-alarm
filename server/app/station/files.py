@@ -333,8 +333,11 @@ def allowed(before: int) -> int:
     return max(1, before * share // 100) if share else 0
 
 
-async def check(db: AsyncSession, kind: str, old: Snapshot | None, new: _File, who: Who, *, now: datetime) -> None:
-    """Raise when ``new`` must not replace ``old``. ``who`` is who is on the roster by its ids."""
+async def check(
+    db: AsyncSession, kind: str, old: Snapshot | None, new: _File, who: Who, *, now: datetime, again: bool = False
+) -> None:
+    """Raise when ``new`` must not replace ``old``. ``who`` is who is on the roster by its ids. ``again``: they are the
+    same file. Then a group loses a member only because their id is somebody else's now, and that waits."""
     if new.generated_at > now + FUTURE:
         raise RefusedError("future", f"{kind} file is from the future – check the publisher's clock")
     if old is None:
@@ -347,7 +350,8 @@ async def check(db: AsyncSession, kind: str, old: Snapshot | None, new: _File, w
     before = KINDS[kind].items(old.doc, old_who, now)
     gone = before - KINDS[kind].items(doc, who, now)
     lost = len(gone)
-    if lost and (lost == len(before) or lost > allowed(len(before))) and not KINDS[kind].may_go(gone, doc):
+    many = lost == len(before) or lost > allowed(len(before)) or (again and kind == "groups")
+    if lost and many and not KINDS[kind].may_go(gone, doc):
         raise RefusedError(
             "shrinks",
             f"held: {kind} file would remove {lost} of {len(before)} entries",
@@ -428,12 +432,13 @@ async def _take(
         # an id that the roster lacks right now stays who it was
         known = {**before, **known}
     elif again:
-        # ⚠️ an address in a file that did not change is of who had the id then, and never of who has it now
-        known = {e: p if before.get(e, p) == p else None for e, p in known.items()}
+        # ⚠️ an address in a file that did not change is of who had the id then, also when they have another one by
+        # now, and never of who has it now
+        known = {**before, **{e: p if before.get(e, p) == p else None for e, p in known.items()}}
     who: Known = {e: known[e] for e in KINDS[kind].ids(doc) if e in known}
     result: dict[str, Any] = {"state": "applied", "count": new.count, "generated_at": doc["generated_at"]}
     try:
-        await check(db, kind, old, new, await on_roster(db, who), now=now)
+        await check(db, kind, old, new, await on_roster(db, who), now=now, again=again)
     except RefusedError as e:
         if not (e.held and released):
             raise
