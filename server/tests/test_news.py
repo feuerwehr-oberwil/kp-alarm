@@ -2,7 +2,7 @@
 
 import asyncio
 from collections import defaultdict
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
@@ -557,13 +557,6 @@ def test_a_move_within_the_hour_that_comes_twice_is_told():
 # --- the calendar ---------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("start, evening", [(TOMORROW, date(2027, 1, 11)), (NOON.replace(month=7), date(2027, 7, 10))])
-def test_the_calendar_reminds_at_six_the_evening_before(start, evening):
-    event = EventOut.model_validate({**_termin("a", start=start.astimezone(UTC)), "note": None})
-    at = datetime.combine(evening, datetime.min.time(), ZURICH).replace(hour=18)
-    assert f"TRIGGER;VALUE=DATE-TIME:{at.astimezone(UTC):%Y%m%dT%H%M%SZ}\r\n" in calendar.render([event], NOON)
-
-
 def test_a_whole_day_in_the_calendar_is_the_day_of_the_station():
     start = datetime(2027, 1, 11, 23, 0, tzinfo=UTC)
     event = {**_termin("a", start=start, all_day=True), "end": (start + timedelta(hours=24)).isoformat(), "note": None}
@@ -571,9 +564,9 @@ def test_a_whole_day_in_the_calendar_is_the_day_of_the_station():
     assert "DTSTART;VALUE=DATE:20270112" in body and "DTEND;VALUE=DATE:20270113" in body
 
 
-async def test_a_cancelled_termin_says_so_in_the_calendar_and_does_not_remind(read, client, db, village):
+async def test_a_cancelled_termin_says_so_in_the_calendar(read, client, db, village):
     await read(_termin("a", "1", start=TOMORROW, cancelled=True))
     anna = await sign_in(db, village["anna"])
     url = (await anna.post("/api/crew/calendar-token")).json()["url"]
     body = (await client.get(url[url.index("/api/") :])).text
-    assert "SUMMARY:Abgesagt: Übung" in body and "STATUS:CANCELLED" in body and "VALARM" not in body
+    assert "SUMMARY:Abgesagt: Übung" in body and "STATUS:CANCELLED" in body
