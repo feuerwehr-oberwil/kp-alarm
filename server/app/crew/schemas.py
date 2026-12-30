@@ -21,6 +21,7 @@ from pydantic import (
 
 from ..settings import PushMode
 from ..station.area import HomeArea
+from ..texts import CleanModel, titled
 from .people import PhoneState
 
 Platform = Literal["android", "ios", "web"]
@@ -266,6 +267,11 @@ class AlarmOut(BaseModel):
     next_group: str | None
 
 
+class EndIn(BaseModel):
+    #: ``rev`` of the alarm that the person saw. A further group that opened it again after that keeps it open.
+    rev: int = Field(ge=0, lt=2**63)
+
+
 class AnswerIn(BaseModel):
     answer: Answer
     #: when it was pressed; the newest wins
@@ -277,7 +283,10 @@ class ReceiptIn(BaseModel):
     rev: int = Field(ge=0, lt=2**63)
     device_id: DeviceId
     received_at: AwareDatetime
+    #: an iPhone says it when iOS has the notice
     rang: bool
+    #: ``r`` of the push
+    r: int = Field(default=1, ge=1, lt=2**31)
 
 
 class ReceiptsOut(BaseModel):
@@ -309,7 +318,8 @@ class AnsweredPerson(BaseModel):
     rev: int | None
     #: the first receipt
     received_at: datetime | None
-    #: one of them made its tone, at any ``rev``
+    #: One of them made its tone, at any ``rev``. ⚠️ An iPhone that may not ring on silent says it when iOS has the
+    #: notice.
     rang: bool
     #: the newest ``rev`` for which one of them made its tone
     rang_rev: int | None
@@ -365,7 +375,7 @@ class StationAlarm(BaseModel):
     first_answer_at: datetime | None
 
 
-class ExpectedMode(BaseModel):
+class ExpectedMode(CleanModel):
     """What the page showed when the person tapped. It rings only when the server still runs like that."""
 
     expected_mode: PushMode
@@ -377,7 +387,7 @@ class DispatchIn(ExpectedMode):
     external_ref: str = Field(min_length=8, max_length=200)
     #: a ``test`` rings the same, and phones show it as a test that asks for no answer
     kind: AlarmKind = "alarm"
-    title: str = Field(min_length=1, max_length=200)
+    title: Annotated[str, titled("Alarm")] = Field(max_length=200)
     address: str = Field(default="", max_length=200)
     text: str = Field(default="", max_length=4000)
     lat: FiniteFloat | None = None
@@ -505,11 +515,11 @@ class CalendarOut(BaseModel):
 Choice = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 
 
-class MessageIn(BaseModel):
+class MessageIn(CleanModel):
     """An officer gives ``group_keys``; a program also ``external_ref`` and may name people."""
 
     external_ref: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._:-]{1,200}$")
-    title: str = Field(min_length=1, max_length=200)
+    title: Annotated[str, titled("Mitteilung")] = Field(max_length=200)
     text: str = Field(default="", max_length=4000)
     group_keys: list[str] = Field(default_factory=list, max_length=500)
     person_external_ids: list[str] = Field(default_factory=list, max_length=5000)

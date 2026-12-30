@@ -3,11 +3,11 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import BigInteger, DateTime, Float, Identity, Integer, String
+from sqlalchemy import BigInteger, Boolean, DateTime, Float, Identity, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ..db import Base
+from .base import Base
 
 
 class SendAlarm(Base):
@@ -45,6 +45,12 @@ class SendPush(Base):
     outcome: Mapped[str] = mapped_column(String(16), nullable=False)
     http_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: which ring of the phone for this alarm it is
+    r: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    #: the phone can have it whatever ``outcome`` says
+    unsure: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    #: the platform and the checks of the phone at that moment
+    phone: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'"))
     #: the event that made it, the process that sends it, and until when that process may
     event: Mapped[str] = mapped_column(String(32), nullable=False)
     owner: Mapped[str] = mapped_column(String(32), nullable=False)

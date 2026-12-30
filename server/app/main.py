@@ -13,6 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
 from . import brand, jobs, limits, ringing, web
+from .admin import alarms as admin_alarms
 from .admin import api as admin_api
 from .crew import agenda_api, alarm_api
 from .crew import api as crew_api
@@ -56,7 +57,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
 app = FastAPI(title=brand.NAME, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 limits.guard(app)
 web.guard(app)
-for part in (crew_api, alarm_api, agenda_api, intake, consumers, admin_api):
+for part in (crew_api, alarm_api, agenda_api, intake, consumers, admin_api, admin_alarms):
     app.include_router(part.router)
 
 
@@ -83,6 +84,13 @@ async def health() -> HealthOut:
     raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Not ready")
 
 
+class MinAppOut(BaseModel):
+    """Build numbers. An older app says «Bitte aktualisieren», and rings."""
+
+    android: int
+    ios: int
+
+
 class ConfigOut(BaseModel):
     """What the station says about itself to anybody. Never anything about people or doors."""
 
@@ -96,11 +104,13 @@ class ConfigOut(BaseModel):
     center: Center | None
     play_store_url: str | None = None
     app_store_url: str | None = None
+    min_app: MinAppOut | None = None
 
 
 @app.get("/api/config", response_model=ConfigOut)
 async def config() -> ConfigOut:
     """Before anybody signs in, and without the database."""
+    oldest = settings.min_app_android, settings.min_app_ios
     return ConfigOut(
         name=settings.station_name,
         locale=settings.locale,
@@ -109,6 +119,7 @@ async def config() -> ConfigOut:
         center=settings.center,
         play_store_url=settings.play_store_url or None,
         app_store_url=settings.app_store_url or None,
+        min_app=None if oldest == (None, None) else MinAppOut(android=oldest[0] or 0, ios=oldest[1] or 0),
     )
 
 

@@ -1,10 +1,10 @@
 """``PUT /api/intake/alarms/{number}`` – an alarm comes in, from any source with a key (``INTAKE_KEYS``)."""
 
+import asyncio
 import logging
-from contextlib import suppress
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Path, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Path, status
 from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, FiniteFloat, model_validator
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -14,8 +14,11 @@ from ..db import Db, sessions
 from ..keys import bearer, matches
 from ..ringing import Sending
 from ..settings import settings
+from ..texts import CleanModel
 
 logger = logging.getLogger(__name__)
+
+BOOK_LIMIT_S = 10
 
 router = APIRouter(prefix="/api/intake", tags=["intake"])
 
@@ -39,7 +42,7 @@ def get_source(authorization: Annotated[str | None, Header()] = None) -> str:
 Source = Annotated[str, Depends(get_source)]
 
 
-class IntakeIn(BaseModel):
+class IntakeIn(CleanModel):
     title: Annotated[str, _cut(200)]
     address: Annotated[str, _cut(300)] = ""
     text: Annotated[str, _cut(10_000)] = ""
@@ -50,6 +53,12 @@ class IntakeIn(BaseModel):
     #: ``message``: a normal tone, no answers; it closes no alarm
     kind: Literal["alarm", "message"] = "alarm"
     dispatched_at: AwareDatetime
+    #: The source's own id of the incident that never comes again. It becomes the ``alarm_id``, so every server that
+    #: hears it rings for the same alarm.
+    occurrence: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._:-]{1,90}$")
+    #: Grows with each change that this source makes to the incident. Content with a lower one than before is late and
+    #: changes nothing; its codes still ring.
+    seq: int | None = Field(default=None, ge=0, lt=2**63)
 
     @model_validator(mode="after")
     def _whole_pin(self) -> "IntakeIn":
@@ -59,7 +68,7 @@ class IntakeIn(BaseModel):
 
 
 class IntakeOut(BaseModel):
-    #: Of this one alarm only. A number that is used again is another alarm with another id.
+    #: Of this one alarm only: the ``occurrence``, or made here. A number that is used again is another alarm with another id.
     alarm_id: str
     #: grows with each change
     rev: int
@@ -85,7 +94,9 @@ _no_database = HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The database 
 
 
 @router.put("/alarms/{number}", response_model=IntakeOut)
-async def put_alarm(number: Number, body: IntakeIn, source: Source, sending: Sending) -> IntakeOut:
+async def put_alarm(
+    number: Number, body: IntakeIn, source: Source, sending: Sending, later: BackgroundTasks
+) -> IntakeOut:
     """``number`` is the source's own number of the incident. The same one again is the same alarm, from
     another source too: further codes ring only people who did not ring yet, a better address or a pin is an
     update without a tone, and a repeat changes nothing – but tries phones again that Google did not take.
@@ -95,19 +106,32 @@ async def put_alarm(number: Number, body: IntakeIn, source: Source, sending: Sen
     if sending.mode == "off":
         raise _off
     content = body.model_dump(include={"title", "address", "text", "lat", "lng"})
-    named = number if body.kind == "alarm" else f"news-{number}"
-    reply = await sending.intake(source, named, body.kind, body.codes, content, body.dispatched_at.timestamp())
+    reply = await sending.intake(
+        source,
+        number,
+        body.kind,
+        body.codes,
+        content,
+        body.dispatched_at.timestamp(),
+        occurrence=body.occurrence,
+        seq=body.seq,
+    )
     if reply.refused:
         raise _no_database
-    with suppress(SQLAlchemyError, OSError, TimeoutError):  # it is for the admin page only
-        async with sessions.begin() as db:
-            await doors.came(
-                db, doors.of_source(source), detail={"alarm_id": reply.result["alarm_id"], "kind": body.kind}
-            )
+    later.add_task(_came, source, reply.result["alarm_id"], body.kind)
     return IntakeOut(**reply.result)
 
 
-class CompareIn(BaseModel):
+async def _came(source: str, alarm_id: str, kind: str) -> None:
+    """For the admin page only. After the answer: the source must not wait for a connection that pages hold."""
+    try:
+        async with asyncio.timeout(BOOK_LIMIT_S), sessions.begin() as db:
+            await doors.came(db, doors.of_source(source), detail={"alarm_id": alarm_id, "kind": kind})
+    except (SQLAlchemyError, OSError, TimeoutError) as e:
+        logger.error("The door of %s was not written down: %s", source, type(e).__name__)
+
+
+class CompareIn(CleanModel):
     #: the other system, as the station's roster names it beside a person's id there
     provider: str = Field(pattern=r"^[a-z0-9_-]{1,32}$")
     #: whom it addressed

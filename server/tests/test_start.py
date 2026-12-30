@@ -1,8 +1,14 @@
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
 from app.settings import Settings
 from tests.support import SOURCE_KEY, configure
+
+SERVER = Path(__file__).parents[1]
 
 
 async def test_the_server_answers_with_its_database(client):
@@ -19,14 +25,29 @@ async def test_anybody_reads_which_station_this_is(client, monkeypatch):
         "center": None,
         "play_store_url": None,
         "app_store_url": None,
+        "min_app": None,
     }
     store = "https://play.example.org/app"
     configure(
-        monkeypatch, station_name="Feuerwehr Musterdorf", accent="#aa0000", center=[7.5, 47.5], play_store_url=store
+        monkeypatch,
+        station_name="Feuerwehr Musterdorf",
+        accent="#aa0000",
+        center=[7.5, 47.5],
+        play_store_url=store,
+        min_app_ios=7,
     )
     got = (await client.get("/api/config")).json()
     assert (got["name"], got["accent"], got["center"]) == ("Feuerwehr Musterdorf", "#aa0000", [7.5, 47.5])
     assert got["play_store_url"] == store
+    configure(monkeypatch, min_app_ios=7)
+    assert (await client.get("/api/config")).json()["min_app"] == {"android": 0, "ios": 7}
+
+
+def test_sending_needs_nothing_of_the_server():
+    """Another program runs it: no setting, no other module."""
+    code = "import app.sending.sender, sys; print(*sorted(m for m in sys.modules if m.startswith('app')))"
+    run = subprocess.run([sys.executable, "-c", code], env={}, cwd=SERVER, capture_output=True, text=True, check=True)  # noqa: S603
+    assert [m for m in run.stdout.split() if m != "app" and not m.startswith("app.sending")] == []
 
 
 @pytest.mark.parametrize(

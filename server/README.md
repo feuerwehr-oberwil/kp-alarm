@@ -14,7 +14,7 @@ database are fine, no phone rings twice for that.
 | Admin page | a person with the mark `admin`, by a link that works once | `/api/admin/*` |
 | Push out | Google FCM, also for iPhones | `PUSH_MODE` |
 | Mail out | the station's own mail service | `MAIL_URL` |
-| Notices out | one POST with a line of text when an alarm did not reach everybody, or the station's files need a person | `NOTICE_URL` |
+| Notices out | one POST with some text when IT must look: see «Notices» | `NOTICE_URL` |
 
 `openapi.json` has every body. `tests/test_doors.py` says who may call which route.
 
@@ -29,10 +29,51 @@ curl -X PUT https://alarm.example.org/api/intake/alarms/2041 -H "Authorization: 
 - `number` is the source's own number of the incident. The same number again is the same alarm, also from another
   source: further codes ring only people who did not ring yet, a better address or a pin is silent.
 - 200 means stored. Send it again after anything else, with the same number. Without its database the server still
-  rings from memory and answers 503.
+  rings from memory and answers 503. Corrections, the end and further rings wait for the database.
 - A code that no group has, no code, or a group without a phone rings everybody. A group in which the station rings
   nobody stays silent.
 - After 100 minutes without a word the same number is a new alarm.
+- `occurrence` (optional): the source's own id of the incident that never comes again. It is the `alarm_id`, whatever the
+  number is, so two servers that hear the same source ring for one alarm. ⚠️ A source that begins to send it for an alarm
+  that is open by its number rings for it again.
+- `seq` (optional): a number that grows with each change the source makes. Words with a lower one than before are late:
+  they change no address and no text, and their codes still ring.
+- Codes of test groups only make a `test`: it rings, and the pages say that it is no real one. Any other code makes the
+  same alarm a real one, and the testers ring again.
+- Characters that Postgres does not take are removed.
+
+An officer ends an alarm that they got with `POST /api/crew/alarms/{alarm_id}/end`, an admin any alarm with
+`POST /api/admin/alarms/{alarm_id}/end`. The body `{"rev"}` names the alarm as the person saw it, so a call that is sent
+again never ends one that opened since. Phones that have it say so without a tone. The source's repeats and corrections do
+not open it again; a further code does. An answer that comes later still counts.
+
+### What a phone gets
+
+The data of a push: `v`, `id`, `rev`, `k`, `ts`, `r`, and the text in `c` with its nonce `n`. AES-256-GCM with the key of
+the phone; `id|rev|k|ts|r` is signed with it. `push/push_vector.json` is one, to check a decoder.
+
+- `id` is opaque. `rev` grows with the words, and the higher one has the words to show. A ring that goes out without the
+  database has a lower one than all that is stored later, so stored words and an end win. `r` is the number of the ring: a phone sounds only for a higher one than it
+  knows. Calls count in tens: the first ring of a call has 1, 11, 21 … (a test that becomes real is the next call), its
+  repeats +1 and +2. So `r % 10 == 1` is a new call, also for who opened the test; a repeat stays silent on a phone that
+  answered or opened the alarm. A second try keeps its `r`, whatever became of the words.
+- `k`: `alarm`, `test`, `message`; without a tone `update` (new words), `ended` and `check` (the phone answers with its
+  checks; it has no text).
+- With `IPHONE_RINGS` 2 or 3 an iPhone gets the alarm again after 35 and 70 seconds. Not when its owner answered,
+  is switched off or muted, when the alarm is over, or for a test. This counts from the call that rang the phone, for ten
+  minutes.
+- `update` and `ended` can come to a phone that never got the alarm, when nobody knows whether it did.
+- An app that did not say `proto` 2 or higher gets a push without `r`, signed as `id|rev|k|ts`, never rings again and
+  hears nothing of the end.
+
+### Notices
+
+At once: codes that no group has (how many; the admin page has the words), a group without a phone that rings, nobody rung
+or reached, a phone that Google refuses, an alarm that the database refuses, more
+than 5 new alarms in 10 minutes from one source, key or admin (once an hour; nothing is refused), and Google not taking
+our sign-in for 5 minutes. After 3 minutes: fewer than `NOTICE_BELOW_PERCENT` of the people whom the alarm should ring
+confirmed it, by a phone that rang or an answer. Who has no phone counts as not confirmed. A notice about an alarm has the
+address of its page for admins, and never a name. The station's files have a notice of their own.
 
 ### People
 
@@ -69,6 +110,9 @@ All from the environment. A wrong value stops the start. Lists and objects are J
 | `PUSH_MODE` | `off`, `shadow` (decides and records, rings nobody) or `live` | `off` |
 | `FCM_SERVICE_ACCOUNT` | the JSON of a Google service account | needed for `live` |
 | `NOTICE_URL` | gets the notices for IT | the log only |
+| `NOTICE_BELOW_PERCENT` | with fewer confirmed people IT gets a notice | 70 |
+| `IPHONE_RINGS` | how often an iPhone rings while nobody answers, 1 to 3 | 1 |
+| `MIN_APP_ANDROID`, `MIN_APP_IOS` | the oldest build that still works; `GET /api/config` says it as `min_app` | none |
 | `TRIAL` | `true`: a new person rings only once an admin switches them on. `false`: they ring by themselves | `true` |
 | `MAIL_URL`, `MAIL_KEY` | gets one `POST` per mail (below) | links are shown only, and nobody hears of a silent phone |
 | `PLAY_STORE_URL`, `APP_STORE_URL` | where members get the apps | no button |
@@ -101,7 +145,8 @@ anybody off a list. People whom the station does not ring get no mail about thei
 ## Alarm numbers
 
 A source gives each alarm its own number, and can use it again for another alarm: after 100 minutes without a word on
-it, it is a new one. So each alarm also has an `alarm_id`, which phones, answers and receipts name. Programs can ask
+it, it is a new one. So each alarm also has an `alarm_id`, which phones, answers and receipts name: the
+`occurrence`, or one made here. Programs can ask
 for the answers by the number and get those of its last alarm. An alarm keeps the mode it began with: one of a trial
 never rings after the switch to `live`.
 
@@ -126,6 +171,7 @@ Phones, `/api/crew/`:
 | --- | --- | --- |
 | `absence_over` | 422 | the absence is over already |
 | `absence_unknown` | 404 | no absence of this member |
+| `alarm_reopened` | 409 | a further group opened the alarm again after the `rev` that this end names; it goes on |
 | `answer_closed` | 409 | the time to answer a question is over |
 | `attachment_unknown` | 404 | attachment unknown |
 | `bad_invite` | 401 | the link is used or too old |
@@ -172,9 +218,36 @@ process run until the new one is healthy.
 
 ## Known limits
 
+- During the first deploy of this version the old process still runs for up to 30 seconds and drops the new fields of open
+  alarms. Deploy it while no alarm is open.
 - A server that starts while the database is down rings nobody until it is back. The source has to repeat its alarm.
-- A phone can ring twice when the server dies while it sends. In doubt it rings.
-- While the database is down, two servers at once (during a deploy) can show one alarm twice.
+- An app from before `r` can ring twice when the server dies while it sends. In doubt it rings.
+- When a process is killed, another one takes up what it had to send within about 15 seconds.
+- Without the database only first rings go out. The alarm is decided again when that is back, by what other processes
+  stored since. A ring that does not fit that call does not count for it, so the phone can ring twice.
+- While one of two servers (during a deploy) has no database, an alarm that is known only by its `number` can become two,
+  and both stay. Let the source send an `occurrence`.
+
+## `app/sending` in another program
+
+The folder runs without the rest of the server: it imports nothing else of it and reads no setting. Give `Sender` a
+`Station` (`store.py`). What changed for such a program:
+
+- **`Copy`:** new `revs` (each revision that phones can have, for receipts) and `failed` (it rang and the database refused
+  it: `keep` gets it with no words, and must not write over what it has).
+- **Tables:** `send_pushes` has three more columns, `r`, `phone` and `unsure`; migration `0004` has them. The tables stand on
+  `app.sending.base.Base`.
+- **`Station`:** `rang` returns person to the newest `r` they confirmed, no longer a set; who answered counts too.
+  `tell(text, alarm_id="")` gets the alarm. `directory` can say in `answered` who has answered, else an iPhone rings
+  again for them too.
+- **`Device`:** `checks` (only kept) and `proto`. ⚠️ Pass the `proto` of the phone: below 2 it gets a push without `r`, no
+  `ended`, and never rings again.
+- **`Sender`:** `iphone_rings=1`, `notice_below=70`; `intake(…, occurrence, seq)`, `dispatch(…, by)`, and new `end` (with
+  the `rev` that the person saw) and `send_check`.
+- **Ids:** opaque. The one of a message ends in `~news`, no longer begins with `news-`. Give `occurrence` to ring for the
+  same alarm as another server.
+- **State:** a process keeps the fields of an open alarm that it does not know, so a newer one can run beside it. ⚠️ A
+  version from before this one drops them.
 
 ## The first admin
 

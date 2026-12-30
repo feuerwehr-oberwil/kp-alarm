@@ -18,6 +18,7 @@ from fastapi import HTTPException
 Code = Literal[
     "absence_over",
     "absence_unknown",
+    "alarm_reopened",
     "answer_closed",
     "attachment_unknown",
     "bad_invite",

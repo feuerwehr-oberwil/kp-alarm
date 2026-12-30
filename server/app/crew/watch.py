@@ -6,7 +6,6 @@ hears nothing from their phone for some days gets a mail; admins get one a week 
 
 import logging
 from collections import defaultdict
-from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -16,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .. import mail, notices
 from ..db import execute_dml
 from ..models import Device, Person
+from ..ringing import send_check
 from ..settings import settings
 from . import people
 
@@ -31,13 +31,6 @@ ADMINS_AFTER = people.SILENT_AFTER + timedelta(days=7)
 ADMINS_AGAIN = timedelta(days=6, hours=20)
 #: hours of the station in which mails go out; the job runs about once an hour
 MAIL_HOURS = (9, 10)
-
-
-async def send_check(phones: Sequence[Device]) -> dict[str, str]:
-    """Phone → what became of the question, ``sent`` when Google took it. The place of sending's own function with
-    this name: until it is here, nothing goes out, and so no phone counts as asked."""
-    del phones
-    return {}
 
 
 async def ask(db: AsyncSession) -> None:
