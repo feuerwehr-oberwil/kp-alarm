@@ -19,5 +19,5 @@ COPY --chown=app:app server/ ./
 COPY --chown=app:app brand.json /srv/brand.json
 COPY --from=web --chown=app:app /src/web/dist /srv/web
 ENV WEB_DIR=/srv/web PATH=/srv/server/.venv/bin:$PATH
-# Alembic runs in one transaction: a failed migration changes nothing and the start stops.
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --no-proxy-headers"]
+# A failed migration changes nothing and stops the start; a newer database does not (app/migrate.py).
+CMD ["sh", "-c", "python -m app.migrate && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --no-proxy-headers"]

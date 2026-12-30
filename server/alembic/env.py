@@ -1,4 +1,4 @@
-"""Alembic: the server's own engine and models. Online only."""
+"""Alembic: the server's own engine and models. Online only. app/migrate.py gives its own connection."""
 
 import asyncio
 
@@ -25,4 +25,7 @@ async def main() -> None:
     await engine.dispose()
 
 
-asyncio.run(main())
+if (given := context.config.attributes.get("connection")) is not None:
+    run(given)
+else:
+    asyncio.run(main())

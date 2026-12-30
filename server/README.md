@@ -1,6 +1,6 @@
 # The server
 
-FastAPI and Postgres. It starts with `alembic upgrade head` and one `uvicorn` process; more processes on the same
+FastAPI and Postgres. It starts with `python -m app.migrate` and one `uvicorn` process; more processes on the same
 database are fine, no phone rings twice for that.
 
 ## Doors
@@ -129,6 +129,10 @@ runs the migrations and then the server. `GET /api/health` answers 200 only when
 `PUSH_MODE=live` Google must have taken the account. It stays 200 (`"memory"`) when the database goes away later, so
 that a host does not restart the one process that can still ring. `railway.json` sets that check and lets the old
 process run until the new one is healthy.
+
+A version starts also on tables that a newer one made, without migrating, and says so in the log. So a release can be
+taken back, and the old process can restart during a deploy. Any other fault of a migration stops the start. Servers
+that start at the same time migrate one after the other.
 
 ## Known limits
 
