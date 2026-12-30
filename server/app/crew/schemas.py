@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+import unicodedata
 import uuid
 from datetime import datetime
 from typing import Annotated, Literal
@@ -20,6 +21,7 @@ from pydantic import (
 
 from ..settings import PushMode
 from ..station.area import HomeArea
+from .people import PhoneState
 
 Platform = Literal["android", "ios", "web"]
 DeviceId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{8,64}$")]
@@ -29,14 +31,22 @@ class SessionIn(BaseModel):
     invite: str = Field(min_length=20, max_length=200)
 
 
+class LinkByMailIn(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+
+
 class Checks(BaseModel):
-    """What the phone found out about itself. None = not known."""
+    """What the phone found out about itself. None = not known. crew/people.py · ``phone_rings`` says which count."""
 
     model_config = ConfigDict(extra="forbid")
     notifications: bool | None = None
     loud: bool | None = None
     battery: bool | None = None
     location: bool | None = None
+    #: iPhone: alarms may come through a focus
+    time_sensitive: bool | None = None
+    #: Android: the system does not pause the app when nobody opens it
+    unused: bool | None = None
 
 
 class DeviceIn(BaseModel):
@@ -47,10 +57,21 @@ class DeviceIn(BaseModel):
     #: 32 random bytes made on the phone, base64
     payload_key: str
     app_version: str = Field(max_length=32)
+    #: maker and model; never a serial number, or the name that the owner gave the phone
+    model: str | None = Field(default=None, max_length=1000)
+    #: the build number of the app, and the format of the pushes that it reads
+    build: int | None = Field(default=None, ge=0, lt=2**31)
+    proto: int | None = Field(default=None, ge=0, lt=2**31)
     checks: Checks
     #: The member switched the alarms off on this phone. None = it does not say: a new phone is not
     #: muted, a known one stays as it is.
     muted: bool | None = None
+
+    @field_validator("model")
+    @classmethod
+    def _model(cls, v: str | None) -> str | None:
+        """Cut, not refused: a phone must not stay silent for its name."""
+        return "".join(c for c in v or "" if unicodedata.category(c)[0] != "C").strip()[:60] or None
 
     @field_validator("payload_key")
     @classmethod
@@ -68,14 +89,25 @@ class DeviceOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
     platform: Platform
+    model: str | None = None
     app_version: str
+    build: int | None = None
+    proto: int | None = None
     checks: Checks
+    #: what a page says about this phone
+    state: PhoneState = "unknown"
+    #: an alarm makes a tone on it, by its ``checks``
     rings: bool
     #: it has a push token, so an alarm can be sent to it at all
     registered: bool
     #: switched off by the member; then ``rings`` is false
     muted: bool
+    #: signed in on it since
+    created_at: datetime | None = None
+    #: its last word of any kind
     last_seen_at: datetime
+    #: when it last said that it rang; on an iPhone that is not ``ready``, that it showed the alarm
+    last_rang_at: datetime | None = None
 
 
 class PersonOut(BaseModel):
@@ -123,17 +155,34 @@ class InviteOut(BaseModel):
     expires_at: datetime | None
 
 
+class BrowserOut(BaseModel):
+    """A sign-in without a phone: a browser, or an app that never registered. It shows a member's page and rings
+    nowhere."""
+
+    session_id: uuid.UUID
+    signed_in_at: datetime
+    last_seen_at: datetime
+
+
 class MemberOut(BaseModel):
     person_id: uuid.UUID
     name: str
     groups: list[str]
     rings: bool
+    #: Name of the admin who last decided ``rings``. None = nobody did, or that person is gone.
+    rings_set_by: str | None = None
+    #: An admin decided that this person does not ring. «Switch everybody on» leaves them out.
+    off_on_purpose: bool = False
+    #: ⚠️ They have a phone that an alarm could reach, and the station does not ring them.
+    phone_but_off: bool = False
     has_email: bool
     rank: str | None
     #: may open the admin page
     admin: bool
-    #: at least one phone that receives an alarm and is loud
+    #: at least one phone that an alarm makes ring, by its checks
     phone_ready: bool
+    #: the best of the phones, None = no phone
+    phone_state: PhoneState | None = None
     #: by their own word, an absence or the phone's fence; decides nothing about the alarm
     available: bool
     #: The member switched the alarms off on every phone that could receive them. No alarm names
@@ -143,6 +192,18 @@ class MemberOut(BaseModel):
     invite_open_until: datetime | None
     last_contact_at: datetime | None
     devices: list[DeviceOut]
+    #: signed in without a phone
+    browsers: list[BrowserOut] = []
+
+
+class RingAllOut(BaseModel):
+    """``GET``: what the switch would do. ``POST``: what it did."""
+
+    switched_on: int
+    #: ⚠️ Who they are, by name. Nobody knows of them whether an admin once switched them off.
+    undecided: list[str] = []
+    #: people whom an admin switched off, by name: they stay off
+    left_off: list[str]
 
 
 class MemberIn(BaseModel):

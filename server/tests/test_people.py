@@ -7,20 +7,27 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app import mail, ringing
-from app.crew import devices, people
+from app import person as person_command
+from app.crew import availability, devices, people
+from app.crew.auth import Member
+from app.crew.schemas import AbsenceIn, StatusIn
 from app.db import sessions
 from app.keys import hash_secret
-from app.models import DoorState, Identity, Invite, PhoneSession, Snapshot
+from app.models import Absence, Device, DoorState, Identity, Invite, Person, PhoneSession, Snapshot, Status
+from app.person import forget, show
+from app.refusals import Refusal
 from app.station import files
 from tests.support import (
     FIXTURES,
     GOOD_CHECKS,
     PAYLOAD_KEY,
     PROVIDER,
+    SOURCE_KEY,
     admin_browser,
+    bearer,
     browser,
     configure,
     device,
@@ -31,6 +38,7 @@ from tests.support import (
     read_files,
     sign_in,
 )
+from tests.test_intake import fire
 
 MAIL_KEY = "mail-key-0123456789-abcdefghijk"  # gitleaks:allow
 
@@ -109,7 +117,10 @@ async def test_a_person_joins_the_groups_with_the_roster(station, db):
             },
             "group_empty",
         ),
-        ({"groups": [group("ag1", "1"), group("ag2", "2", "3", "99"), group("officers")]}, "group_empty"),
+        (
+            {"groups": [group("ag1", "1"), group("ag2", "2", "3", "99"), group("officers", kind="function")]},
+            "group_empty",
+        ),
         ({"at": datetime(2020, 1, 1, tzinfo=UTC), "groups": [group("ag1", "1", "2")]}, "older"),
         ({"at": datetime.now(UTC) + timedelta(days=2), "groups": [group("ag1", "1", "2")]}, "future"),
         ({"groups": [group("ag1", "1")], "schemas": {"groups": "groups-snapshot/2"}}, "other_version"),
@@ -341,6 +352,18 @@ async def test_a_new_install_replaces_the_old_entry_of_the_same_token(station, d
     assert [d["id"] for d in (await member.get("/api/crew/me")).json()["devices"]] == ["phone-0002"]
 
 
+async def test_a_lost_phone_can_be_told_from_the_new_one(station, db):
+    client, member = await admin_browser(db), await sign_in(db, station["anna"])
+    # characters that a database or a page cannot show, and too much of it, do not keep the phone from ringing
+    for name, model in (("phone-0001", "Muster\u0000 Phone 5\n"), ("phone-0002", "x" * 200), ("phone-0003", None)):
+        r = await member.put(f"/api/crew/devices/{name}", json=device(model=model))
+        assert r.status_code == 200
+    row = next(m for m in (await client.get("/api/admin/people")).json() if m["name"] == "Muster Anna")
+    for phones in (row["devices"], (await member.get("/api/crew/me")).json()["devices"]):
+        assert [d["model"] for d in phones] == ["Muster Phone 5", "x" * 60, None]
+        assert all(d["created_at"] and d["state"] == "ready" for d in phones)
+
+
 async def test_a_phone_handed_on_does_not_stay_muted(station, db):
     anna, beat = await sign_in(db, station["anna"]), await sign_in(db, station["beat"])
     mine = device()
@@ -348,17 +371,41 @@ async def test_a_phone_handed_on_does_not_stay_muted(station, db):
     assert (await beat.put("/api/crew/devices/phone-0001", json=mine)).json()["muted"] is False
 
 
-async def test_a_phone_says_whether_it_is_registered(station, db):
-    """An iPhone that is not loud is registered and does not «ring»."""
+async def test_one_rule_says_which_phone_rings(station, db):
+    """An iPhone needs no critical alerts for it, an Android phone also its battery. Both pages get the same word."""
     client = await admin_browser(db)
     member = await sign_in(db, station["anna"])
-    quiet = device(platform="ios", checks={**GOOD_CHECKS, "loud": False})
-    await member.put("/api/crew/devices/phone-0001", json=quiet)
-    await member.put("/api/crew/devices/phone-0002", json=device(push_token=None))
-    want = {"phone-0001": (True, False), "phone-0002": (False, False)}
+    old = datetime.now(UTC) - timedelta(days=31)
+    phones = {
+        "phone-0001": (device(platform="ios", checks={**GOOD_CHECKS, "loud": False}), True, "shown_only"),
+        "phone-0002": (device(platform="ios"), True, "ready"),
+        "phone-0003": (device(platform="ios", checks={**GOOD_CHECKS, "notifications": False}), False, "silent"),
+        "phone-0004": (device(build=7, proto=2), True, "ready"),
+        "phone-0005": (device(checks={**GOOD_CHECKS, "battery": False}), False, "silent"),
+        "phone-0006": (device(checks={**GOOD_CHECKS, "loud": None}), False, "unknown"),
+        "phone-0007": (device(push_token=None), False, "silent"),
+        "phone-0008": (device(), True, "unknown"),
+    }
+    for name, (body, _rings, _state) in phones.items():
+        assert (await member.put(f"/api/crew/devices/{name}", json=body)).status_code == 200
+    quiet = await db.get_one(Device, "phone-0008")
+    quiet.last_seen_at = quiet.watched_since = old
+    await db.commit()
     row = next(m for m in (await client.get("/api/admin/people")).json() if m["name"] == "Muster Anna")
-    for phones in (row["devices"], (await member.get("/api/crew/me")).json()["devices"]):
-        assert {d["id"]: (d["registered"], d["rings"]) for d in phones} == want
+    assert row["phone_state"] == "ready"
+    for seen in (row["devices"], (await member.get("/api/crew/me")).json()["devices"]):
+        assert {d["id"]: (d["rings"], d["state"]) for d in seen} == {n: p[1:] for n, p in phones.items()}
+        assert next((d["build"], d["proto"]) for d in seen if d["id"] == "phone-0004") == (7, 2)
+
+
+async def test_a_group_of_iphones_alone_does_not_ring_everybody(google, village, client, db):
+    for name in ("anna", "beat"):
+        phone = await db.get_one(Device, f"phone-{name}")
+        phone.platform, phone.checks = "ios", {**GOOD_CHECKS, "loud": False}
+    await db.commit()
+    await client.put("/api/intake/alarms/A-1", json=fire(), headers=bearer(SOURCE_KEY))
+    await google.settled()
+    assert {name for name, _kind in google.took()} == {"anna", "beat"}
 
 
 # --- the admin page -----------------------------------------------------------------------------
@@ -554,6 +601,80 @@ async def test_the_same_invitation_is_the_same_mail(db, station, mail_service):
     assert len(refs) == 3 and len(set(refs)) == 1
 
 
+async def _in_background() -> None:
+    for task in list(mail._later):
+        await task
+
+
+async def test_a_member_with_a_new_phone_gets_a_link_by_mail(client, db, station, mail_service, caplog):
+    old = await sign_in(db, station["anna"])
+    (await db.scalar(select(Invite))).created_at = datetime.now(UTC) - timedelta(minutes=11)
+    await db.commit()
+    wishes = ("P1@example.org ", "nobody@example.org")
+    answers = [await client.post("/api/crew/invites/mail", json={"email": e}) for e in wishes]
+    # the same answer, and nothing of the work is done before it
+    assert [(r.status_code, r.text) for r in answers] == [(202, "null")] * 2 and mail_service.got == []
+    await _in_background()
+    (sent,) = [json.loads(r.content) for r in mail_service.got]
+    # to the address of the file, not as it was typed
+    assert (sent["purpose"], sent["to"], sent["name"]) == ("invitation", "p1@example.org", "Muster Anna")
+    assert await _opens(browser(), {"url": sent["link"]}) == 204
+    # used already, and the old phone goes on
+    assert await _opens(browser(), {"url": sent["link"]}) == 401
+    assert (await old.get("/api/crew/me")).status_code == 200
+    assert "example.org" not in caplog.text
+
+
+async def test_asking_for_a_link_again_sends_few_mails_and_ends_no_link(client, db, station, mail_service):
+    given = await _click(await admin_browser(db), invitation(station["anna"]))
+
+    async def ask(times: int = 1) -> list[str]:
+        mail_service.got.clear()
+        for _ in range(times):
+            assert (await client.post("/api/crew/invites/mail", json={"email": "p1@example.org"})).status_code == 202
+        await _in_background()
+        return [json.loads(r.content)["link"] for r in mail_service.got]
+
+    async def later(**time: float) -> None:
+        await db.execute(update(Invite).values(created_at=Invite.created_at - timedelta(**time)))
+        await db.commit()
+
+    assert await ask(3) == []  # the mail of the admin is on its way
+    links = []
+    for _ in range(4):
+        await later(minutes=11)
+        links += await ask(2)
+    await later(minutes=11)
+    assert len(set(links)) == len(links) == 4 and await ask() == []  # five in a day
+    await later(days=1)
+    assert len(await ask()) == 1
+    # the first one still works, and ends the others
+    assert await _opens(browser(), given) == 204
+    assert [await _opens(browser(), {"url": u}) for u in links] == [401] * 4
+
+
+async def test_who_left_gets_no_link_by_mail(client, db, station, mail_service):
+    station["anna"].is_active = False
+    await db.commit()
+    await client.post("/api/crew/invites/mail", json={"email": "p1@example.org"})
+    await _in_background()
+    assert mail_service.got == []
+
+
+async def test_inviting_again_is_a_new_link_and_a_new_mail(db, station, mail_service):
+    client = await admin_browser(db)
+    first = await _click(client, invitation(station["anna"]))
+    (await db.scalar(select(Invite))).created_at = datetime.now(UTC) - timedelta(minutes=2)
+    await db.commit()
+    again = await _click(client, invitation(station["anna"]))
+    assert (again["state"], again["mail"]) == ("new", "sent") and again["url"] != first["url"]
+    assert len({json.loads(r.content)["external_ref"] for r in mail_service.got}) == 2
+    assert await _opens(browser(), first) == 401
+    # everybody without a phone: not who has an open link
+    made = (await client.post("/api/admin/invites", json=invitation())).json()
+    assert [m["name"] for m in made] == ["Muster Beat", "Muster Cleo"]
+
+
 async def test_a_refused_mail_names_no_address_and_no_link(db, station, mail_service, caplog):
     client = await admin_browser(db)
     evil = httpx.Response(302, headers={"location": "https://evil.example.org"})
@@ -604,6 +725,59 @@ async def test_an_admin_ends_a_lost_phone_or_all_of_them(station, db):
     assert [(await who.get("/api/crew/me")).status_code for who in (kept, page, beat)] == [401, 401, 200]
 
 
+async def test_a_member_ends_one_of_their_own_phones(station, db):
+    lost, kept, beat = [await sign_in(db, station[n]) for n in ("anna", "anna", "beat")]
+    for n, who in enumerate((lost, kept, beat)):
+        await who.put(f"/api/crew/devices/phone-000{n}", json=device())
+    assert (await kept.delete("/api/crew/devices/phone-0002")).status_code == 404
+    assert (await kept.delete("/api/crew/devices/phone-0000")).status_code == 204
+    assert (await lost.get("/api/crew/me")).json()["detail"]["code"] == "signed_out"
+    assert [d["id"] for d in (await kept.get("/api/crew/me")).json()["devices"]] == ["phone-0001"]
+    assert (await beat.get("/api/crew/me")).status_code == 200
+
+
+async def test_ending_one_phone_leaves_another_of_the_same_sign_in(station, db):
+    member = await sign_in(db, station["anna"])
+    for n in (1, 2):
+        await member.put(f"/api/crew/devices/phone-000{n}", json=device())
+    assert (await member.delete("/api/crew/devices/phone-0001")).status_code == 204
+    assert [d["id"] for d in (await member.get("/api/crew/me")).json()["devices"]] == ["phone-0002"]
+    assert (await member.delete("/api/crew/devices/phone-0002")).status_code == 204
+    assert (await member.get("/api/crew/me")).json()["detail"]["code"] == "signed_out"
+
+
+async def test_a_word_that_was_under_way_does_not_outlive_who_leaves(station, db):
+    anna = station["anna"]
+    await sign_in(db, anna)
+    member = Member(person=anna, session=await db.scalar(select(PhoneSession)))
+    anna.is_active = False
+    await db.commit()
+    now = datetime.now(UTC)
+    say = StatusIn(available=False, source="manual", at=now)
+    away = AbsenceIn.model_validate({"from": now, "to": now + timedelta(days=1)})
+    for word in (availability.put(db, member, say), availability.add_absence(db, member, away)):
+        with pytest.raises(Refusal):
+            await word
+    assert not await db.scalar(select(Absence)) and not await db.scalar(select(Status))
+
+
+async def test_an_admin_sees_and_ends_a_browser(station, db):
+    client = await admin_browser(db)
+    phone, page = await sign_in(db, station["anna"]), await sign_in(db, station["anna"])
+    await phone.put("/api/crew/devices/phone-0001", json=device())
+
+    async def seen() -> tuple[int, list]:
+        row = next(m for m in (await client.get("/api/admin/people")).json() if m["name"] == "Muster Anna")
+        return len(row["devices"]), row["browsers"]
+
+    phones, (one,) = await seen()
+    path = f"sessions/{one['session_id']}"
+    assert phones == 1 and (await client.delete(f"/api/admin/people/{station['beat'].id}/{path}")).status_code == 404
+    assert (await client.delete(f"/api/admin/people/{station['anna'].id}/{path}")).status_code == 204
+    assert (await page.get("/api/crew/me")).json()["detail"]["code"] == "signed_out"
+    assert (await phone.get("/api/crew/me")).status_code == 200 and await seen() == (1, [])
+
+
 async def test_a_call_without_a_token_keeps_the_one_that_works(station, db):
     member = await sign_in(db, station["anna"])
     mine = device()
@@ -642,6 +816,60 @@ async def test_a_member_mutes_a_phone(station, db):
     # an app that says nothing about it changes nothing
     assert await seen("phone-0001", first) == ([], False, True, False, True)
     assert await seen("phone-0001", first, muted=False) == (["phone-0001"], True, True, True, False)
+
+
+async def test_who_leaves_keeps_nothing_for_a_return_and_goes_after_a_while(station, db):
+    anna = station["anna"]
+    page, member = await admin_browser(db, anna), await sign_in(db, anna)
+    until = datetime.now(UTC) + timedelta(days=9)
+    away = {"from": datetime.now(UTC).isoformat(), "to": until.isoformat()}
+    assert (await member.post("/api/crew/absences", json=away)).status_code == 201
+    anna.is_active = False
+    await db.commit()
+    assert anna.left_at and anna.admin is False and (await db.scalars(select(Absence))).all() == []
+    assert "Muster Anna" in await show("1")
+    anna.is_active = True
+    await db.commit()
+    assert (anna.left_at, anna.admin) == (None, False)
+    assert (await page.get("/api/admin/me")).status_code == 401
+
+    for days, there in ((399, 3), (401, 2)):
+        anna.is_active = False
+        await db.commit()
+        anna.left_at = datetime.now(UTC) - timedelta(days=days)
+        await db.commit()
+        await people.clean_up(db)
+        await db.commit()
+        assert len((await db.scalars(select(Person.id))).all()) == there
+
+
+async def test_only_who_left_can_be_forgotten(station, db, monkeypatch):
+    member = await sign_in(db, station["anna"])
+    await member.put("/api/crew/devices/phone-0001", json=device(push_token="secret-token"))
+    told = await show("Muster Anna")
+    assert "p1@example.org" in told and "phone-0001" in told
+    assert "secret-token" not in told and PAYLOAD_KEY not in told
+    with pytest.raises(SystemExit):
+        await forget("Muster Anna")
+    station["anna"].is_active = False
+    await db.commit()
+    # back at the very moment
+    looked_up = person_command._find
+
+    async def comes_back(*args, **how):
+        found = await looked_up(*args, **how)
+        station["anna"].is_active = True
+        await db.commit()
+        return found
+
+    monkeypatch.setattr(person_command, "_find", comes_back)
+    with pytest.raises(SystemExit):
+        await forget("Muster Anna")
+    monkeypatch.setattr(person_command, "_find", looked_up)
+    station["anna"].is_active = False
+    await db.commit()
+    await forget("Muster Anna")
+    assert "Muster Anna" not in (await db.scalars(select(Person.display_name))).all()
 
 
 async def test_a_phone_whose_session_is_over_does_not_ring(station, db):

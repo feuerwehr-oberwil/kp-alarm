@@ -99,6 +99,46 @@
         }
       }
     },
+    "/api/crew/invites/mail": {
+      "post": {
+        "tags": [
+          "crew"
+        ],
+        "summary": "Mail Me A Link",
+        "description": "A new personal link for a member who got a new phone. ⚠️ The answer is the same for every address, and as\nfast: it tells nobody who is a member.",
+        "operationId": "mail_me_a_link_api_crew_invites_mail_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkByMailIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/crew/me": {
       "get": {
         "tags": [
@@ -203,6 +243,57 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "crew"
+        ],
+        "summary": "End Device",
+        "description": "One of the member's own phones: it is signed out and stops ringing. The others stay.",
+        "operationId": "end_device_api_crew_devices__device_id__delete",
+        "parameters": [
+          {
+            "name": "device_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{8,64}$",
+              "title": "Device Id"
+            }
+          },
+          {
+            "name": "crew_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Crew Session"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -1971,7 +2062,7 @@
           "admin"
         ],
         "summary": "Ask For Link",
-        "description": "Mail a sign-in link. The answer is the same for every address, so that it tells nobody who is an admin.",
+        "description": "Mail a sign-in link. The answer is the same for every address, and as fast: it tells nobody who is an admin.",
         "operationId": "ask_for_link_api_admin_link_post",
         "requestBody": {
           "content": {
@@ -2246,13 +2337,111 @@
         }
       }
     },
+    "/api/admin/people/ring-all": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Whom Ring All Means",
+        "description": "What «switch everybody on» would do now, for the question before it.",
+        "operationId": "whom_ring_all_means_api_admin_people_ring_all_get",
+        "parameters": [
+          {
+            "name": "admin_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Admin Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RingAllOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Ring All",
+        "description": "After the trial: switch on everybody but whom an admin switched off. 409 while ``TRIAL`` is on.",
+        "operationId": "ring_all_api_admin_people_ring_all_post",
+        "parameters": [
+          {
+            "name": "admin_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Admin Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RingAllOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/people/{person_id}/phones": {
       "delete": {
         "tags": [
           "admin"
         ],
         "summary": "End All Phones",
-        "description": "Sign this member out everywhere. They need a new invitation.",
+        "description": "Sign this member out everywhere, also in browsers and on the admin page. They need a new invitation.",
         "operationId": "end_all_phones_api_admin_people__person_id__phones_delete",
         "parameters": [
           {
@@ -2362,13 +2551,76 @@
         }
       }
     },
+    "/api/admin/people/{person_id}/sessions/{session_id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "End One Browser",
+        "description": "One of ``browsers``.",
+        "operationId": "end_one_browser_api_admin_people__person_id__sessions__session_id__delete",
+        "parameters": [
+          {
+            "name": "person_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Person Id"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "admin_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Admin Session"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/invites": {
       "post": {
         "tags": [
           "admin"
         ],
         "summary": "Invite",
-        "description": "Make personal links, and mail them where the station has a mail service (mail.py). The\nadmin gets each link too, for the QR code. Who has an open link keeps it. The same\n``operation_id`` again answers for the same people and makes no new link.",
+        "description": "Make personal links, and mail them where the station has a mail service (mail.py). The\nadmin gets each link too, for the QR code. For one person it is a new link, and ends an open one; everybody\nwithout a phone leaves out who has an open link. The same ``operation_id`` again answers for the same people and\nmakes no new link.",
         "operationId": "invite_api_admin_invites_post",
         "parameters": [
           {
@@ -2721,7 +2973,7 @@
           "admin"
         ],
         "summary": "Sync Now",
-        "description": "Read the station's files now. ``release`` takes one file that was held back, and only that one.",
+        "description": "Read the station's files now. ``release`` takes one file that was held back, and only that one. ``decision``\nsays who an open entry of the held roster is; the file is taken with the last one. 409, with the reason, when it\ncannot be taken.",
         "operationId": "sync_now_api_admin_sync_post",
         "parameters": [
           {
@@ -2884,6 +3136,11 @@
               "live"
             ],
             "title": "Mode"
+          },
+          "trial": {
+            "type": "boolean",
+            "title": "Trial",
+            "default": true
           }
         },
         "type": "object",
@@ -3405,6 +3662,33 @@
         "title": "AvailabilityOut",
         "description": "Who is there: numbers per alarm group for everybody, names for officers."
       },
+      "BrowserOut": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Session Id"
+          },
+          "signed_in_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Signed In At"
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Seen At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "signed_in_at",
+          "last_seen_at"
+        ],
+        "title": "BrowserOut",
+        "description": "A sign-in without a phone: a browser, or an app that never registered. It shows a member's page and rings\nnowhere."
+      },
       "CalendarOut": {
         "properties": {
           "url": {
@@ -3463,12 +3747,34 @@
               }
             ],
             "title": "Location"
+          },
+          "time_sensitive": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Sensitive"
+          },
+          "unused": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unused"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "title": "Checks",
-        "description": "What the phone found out about itself. None = not known."
+        "description": "What the phone found out about itself. None = not known. crew/people.py · ``phone_rings`` says which count."
       },
       "ChoiceIn": {
         "properties": {
@@ -3731,6 +4037,102 @@
         "title": "ConfigOut",
         "description": "What the station says about itself to anybody. Never anything about people or doors."
       },
+      "Conflict": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{1,31}$",
+            "title": "Provider"
+          },
+          "external_id": {
+            "type": "string",
+            "title": "External Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "ids",
+              "name"
+            ],
+            "title": "Reason"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/MayBe"
+            },
+            "type": "array",
+            "title": "People"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "external_id",
+          "name",
+          "active",
+          "reason",
+          "people"
+        ],
+        "title": "Conflict",
+        "description": "An entry that fits nobody for sure. An admin decides (`Decision`)."
+      },
+      "Decision": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{1,31}$",
+            "title": "Provider"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256"
+          },
+          "external_id": {
+            "type": "string",
+            "maxLength": 255,
+            "title": "External Id"
+          },
+          "what": {
+            "type": "string",
+            "enum": [
+              "same",
+              "new",
+              "left"
+            ],
+            "title": "What"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "sha256",
+          "external_id",
+          "what"
+        ],
+        "title": "Decision",
+        "description": "What an admin says about an entry in conflict. ``same``: it is this person. ``new``: it is none of them.\n``left``: this person left; an active entry is somebody new. Whoever loses an id by it is judged like everybody\nwho is missing from the file."
+      },
       "DeviceIn": {
         "properties": {
           "platform": {
@@ -3763,6 +4165,44 @@
             "type": "string",
             "maxLength": 32,
             "title": "App Version"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "build": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMaximum": 2147483648.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build"
+          },
+          "proto": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMaximum": 2147483648.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proto"
           },
           "checks": {
             "$ref": "#/components/schemas/Checks"
@@ -3803,12 +4243,56 @@
             ],
             "title": "Platform"
           },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
           "app_version": {
             "type": "string",
             "title": "App Version"
           },
+          "build": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build"
+          },
+          "proto": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proto"
+          },
           "checks": {
             "$ref": "#/components/schemas/Checks"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "shown_only",
+              "unknown",
+              "silent"
+            ],
+            "title": "State",
+            "default": "unknown"
           },
           "rings": {
             "type": "boolean",
@@ -3822,10 +4306,34 @@
             "type": "boolean",
             "title": "Muted"
           },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
           "last_seen_at": {
             "type": "string",
             "format": "date-time",
             "title": "Last Seen At"
+          },
+          "last_rang_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Rang At"
           }
         },
         "type": "object",
@@ -4131,7 +4639,9 @@
                   "shrinks",
                   "group_gone",
                   "group_empty",
-                  "nobody_left"
+                  "group_kind",
+                  "nobody_left",
+                  "unclear"
                 ]
               },
               {
@@ -4231,6 +4741,22 @@
             "type": "integer",
             "title": "Unclear",
             "default": 0
+          },
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/Conflict"
+            },
+            "type": "array",
+            "title": "Conflicts",
+            "default": []
+          },
+          "pending": {
+            "items": {
+              "$ref": "#/components/schemas/Decision"
+            },
+            "type": "array",
+            "title": "Pending",
+            "default": []
           }
         },
         "type": "object",
@@ -4627,6 +5153,21 @@
         ],
         "title": "InviteOut"
       },
+      "LinkByMailIn": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "Email"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "LinkByMailIn"
+      },
       "LinkIn": {
         "properties": {
           "email": {
@@ -4660,6 +5201,30 @@
         ],
         "title": "Match",
         "description": "A file in use beside the roster of now."
+      },
+      "MayBe": {
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Person Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "person_id",
+          "name",
+          "active"
+        ],
+        "title": "MayBe"
       },
       "MeOut": {
         "properties": {
@@ -4808,6 +5373,27 @@
             "type": "boolean",
             "title": "Rings"
           },
+          "rings_set_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rings Set By"
+          },
+          "off_on_purpose": {
+            "type": "boolean",
+            "title": "Off On Purpose",
+            "default": false
+          },
+          "phone_but_off": {
+            "type": "boolean",
+            "title": "Phone But Off",
+            "default": false
+          },
           "has_email": {
             "type": "boolean",
             "title": "Has Email"
@@ -4830,6 +5416,23 @@
           "phone_ready": {
             "type": "boolean",
             "title": "Phone Ready"
+          },
+          "phone_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ready",
+                  "shown_only",
+                  "unknown",
+                  "silent"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone State"
           },
           "available": {
             "type": "boolean",
@@ -4869,6 +5472,14 @@
             },
             "type": "array",
             "title": "Devices"
+          },
+          "browsers": {
+            "items": {
+              "$ref": "#/components/schemas/BrowserOut"
+            },
+            "type": "array",
+            "title": "Browsers",
+            "default": []
           }
         },
         "type": "object",
@@ -5307,6 +5918,36 @@
             ],
             "title": "Last Error"
           },
+          "weak": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "refused",
+                  "held",
+                  "missing",
+                  "unreadable",
+                  "too_old"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weak"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
           "index": {
             "$ref": "#/components/schemas/ReadProblem"
           },
@@ -5483,7 +6124,9 @@
                   "shrinks",
                   "group_gone",
                   "group_empty",
-                  "nobody_left"
+                  "group_kind",
+                  "nobody_left",
+                  "unclear"
                 ]
               },
               {
@@ -5614,6 +6257,36 @@
         ],
         "title": "Release",
         "description": "The held file an admin looked at. A newer one of the same kind is held again."
+      },
+      "RingAllOut": {
+        "properties": {
+          "switched_on": {
+            "type": "integer",
+            "title": "Switched On"
+          },
+          "undecided": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Undecided",
+            "default": []
+          },
+          "left_off": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Left Off"
+          }
+        },
+        "type": "object",
+        "required": [
+          "switched_on",
+          "left_off"
+        ],
+        "title": "RingAllOut",
+        "description": "``GET``: what the switch would do. ``POST``: what it did."
       },
       "SessionIn": {
         "properties": {
@@ -6007,6 +6680,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Release"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Decision"
               },
               {
                 "type": "null"

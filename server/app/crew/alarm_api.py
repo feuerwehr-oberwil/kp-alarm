@@ -58,7 +58,10 @@ async def put_answer(alarm_id: AlarmId, body: AnswerIn, member: CurrentMember, d
 async def post_receipts(
     body: Annotated[list[ReceiptIn], Field(max_length=200)], member: CurrentMember, db: Db
 ) -> ReceiptsOut:
-    return await alarms.receive(db, member, body)
+    out = await alarms.receive(db, member, body)
+    good = [r for r in body if r.device_id not in out.refused and r.alarm_id not in out.unknown]
+    await devices.heard(db, member, good)
+    return out
 
 
 @router.post("/devices/{device_id}/test", response_model=PhoneTestOut, status_code=status.HTTP_202_ACCEPTED)

@@ -63,6 +63,8 @@ class Settings(BaseSettings):
     station_index_minutes: int = Field(default=60, ge=1)
     #: a file that takes away more than this share waits for an admin
     station_max_lost_percent: int = Field(default=20, ge=0, le=100)
+    #: an index that the publisher made longer ago than this is a fault, also when it can be read
+    station_max_age_days: int = Field(default=3, ge=1)
 
     # --- alarm in, consumers ---
     #: name of a source → its key
@@ -76,6 +78,9 @@ class Settings(BaseSettings):
     fcm_service_account: SecretStr = SecretStr("")
     #: gets a POST with one line of German text when an alarm did not reach everybody; no names
     notice_url: SecretStr = SecretStr("")
+
+    #: True: who is new rings only once an admin switches them on. False, after the trial: they ring by themselves
+    trial: bool = True
 
     # --- mail out ---
     mail_url: str = ""

@@ -1,16 +1,18 @@
 """Every table but the ones of sending (sending/tables.py). Imported by Alembic."""
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    ColumnElement,
     Connection,
     DateTime,
     Float,
     ForeignKey,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -22,7 +24,7 @@ from sqlalchemy import (
     or_,
     select,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID, Insert, insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -35,7 +37,7 @@ def _person_fk() -> ForeignKey:
 
 class Person(Base):
     """Somebody on the station's roster (station/roster.py). Never deleted by a file: who left is
-    ``is_active = False`` and signed out."""
+    ``is_active = False`` and signed out, and goes some time later (crew/people.py · ``clean_up``)."""
 
     __tablename__ = "persons"
 
@@ -46,9 +48,13 @@ class Person(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     #: alarms go to this person's phones; the station decides it
     rings: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    #: ``persons.id`` of the admin who last decided ``rings``; None = nobody did, it is as the file brought it
+    rings_by: Mapped[str | None] = mapped_column(String(36), nullable=True)
     #: may open the admin page
     admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    #: when they left the roster
+    left_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class Identity(Base):
@@ -74,6 +80,22 @@ class DoorState(Base):
     last_success: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     detail: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
+
+
+class Notice(Base):
+    """One telling of something that lasts, to one recipient (notices.py). No name, no address."""
+
+    __tablename__ = "notices"
+
+    #: the same for every try. ⚠️ It goes into mails and logs, so it does not name the recipient.
+    ref: Mapped[str] = mapped_column(String(120), primary_key=True)
+    #: what it is about, and whom it goes to
+    key: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    tried_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    #: None = not yet taken
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: when what it is about was over; None = it lasts
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AdminLink(Base):
@@ -112,7 +134,8 @@ class Snapshot(Base):
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
     generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     doc: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
-    #: ``external_id`` → ``persons.id``
+    #: ``external_id`` → ``persons.id``. None = nobody: an address of who had the id before, or a Termin of
+    #: an id that is not clear.
     people: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
 
 
@@ -157,6 +180,16 @@ class PhoneSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
+class EndedSession(Base):
+    """The cookie of a session that somebody ended or that ran out, as a hash. Only for these a phone hears
+    «signed out» and deletes what it has; one the server never saw can be a database that was restored."""
+
+    __tablename__ = "ended_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    ended_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class Device(Base):
     """A phone that can receive alarms. It goes with the session that registered it.
 
@@ -178,12 +211,26 @@ class Device(Base):
     push_token: Mapped[str | None] = mapped_column(Text, nullable=True, unique=True)
     payload_key: Mapped[str] = mapped_column(String(64), nullable=False)
     app_version: Mapped[str] = mapped_column(String(32), nullable=False)
-    #: what the phone says about itself: {notifications, loud, battery, location}
+    #: maker and model, so that a lost phone can be told from the new one
+    model: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    #: the build number of the app, and the format of the pushes it reads; None = it did not say
+    build: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    proto: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    #: what the phone says about itself (crew/schemas.py · ``Checks``)
     checks: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     #: the member switched the alarms off on this phone
     muted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    #: since when this person is signed in on it
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    #: its last word of any kind
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    #: when it last said that it rang
+    last_rang_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: the last silent question of the server, and the first one since the phone's last word (crew/watch.py)
+    last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    asked_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: since when the server looks whether this person's phone goes silent
+    watched_since: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
 class Alarm(Base):
@@ -350,14 +397,34 @@ class MessagePerson(Base):
 PERSONAL_SECRETS = (Invite, Calendar)
 
 
+#: What a person said or did as a member. It goes when they leave the roster.
+OF_MEMBERS = (*PERSONAL_SECRETS, Status, Absence)
+
+
+def end_sessions(*which: ColumnElement[bool]) -> Insert:
+    """The one way a phone's session ends, but for a new sign-in on the same phone: its cookie is known as ended from
+    then on. The phones of the session go with it (foreign key). ``rowcount`` = how many."""
+    gone = delete(PhoneSession).where(*which).returning(PhoneSession.token_hash).cte("gone")
+    return insert(EndedSession).from_select(["token_hash"], select(gone.c.token_hash)).on_conflict_do_nothing()
+
+
+@event.listens_for(Person, "before_update")
+def _leaves_or_comes_back(_mapper: Any, _connection: Connection, person: Person) -> None:
+    """⚠️ The mark ``admin`` does not wait for somebody who comes back years later."""
+    if inspect(person).attrs.is_active.history.has_changes():
+        person.left_at = None if person.is_active else datetime.now(UTC)
+        person.admin = person.admin and person.is_active
+
+
 @event.listens_for(Person, "after_update")
 def _sign_out_who_left(_mapper: Any, connection: Connection, person: Person) -> None:
     """End a person's sessions, phones and links in the same transaction that takes them off the roster,
     whoever writes it. So somebody who comes back needs a new invitation. The UPDATE of the row is the
-    lock of crew/people.py · ``lock``. The mark ``admin`` ends the same way."""
+    lock of crew/people.py · ``lock``. Without the mark ``admin`` the admin page ends the same way."""
     changed = inspect(person).attrs
     if not person.is_active and changed.is_active.history.has_changes():
-        tables: tuple[type[Base], ...] = (PhoneSession, *PERSONAL_SECRETS, AdminLink, AdminSession)
+        connection.execute(end_sessions(PhoneSession.person_id == person.id))
+        tables: tuple[type[Base], ...] = (*OF_MEMBERS, AdminLink, AdminSession)
     elif not person.admin and changed.admin.history.has_changes():
         tables = (AdminLink, AdminSession)
     else:

@@ -1,6 +1,7 @@
 """The admin page: who gets in and how, what an admin may change, and the state of the doors."""
 
 import json
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -18,6 +19,7 @@ from tests.support import (
     bearer,
     browser,
     configure,
+    give_phone,
     person,
     publish,
     read_files,
@@ -32,7 +34,7 @@ async def mails(db, monkeypatch, tmp_path):
     got: list[dict] = []
 
     async def take(letters: list[mail.Mail]) -> set[str]:
-        got.extend(m._asdict() for m in letters)
+        got.extend(asdict(m) for m in letters)
         return {m.external_ref for m in letters}
 
     anna = await person(db, "Muster Anna", "1")
@@ -128,6 +130,57 @@ async def test_the_command_on_the_server_makes_the_first_admin(client, db):
         with pytest.raises(SystemExit):
             await grant(who)
     assert list(await db.scalars(select(Person.display_name).where(Person.admin.is_(True)))) == ["Muster Anna"]
+
+
+async def test_the_command_ends_the_older_sign_ins(db):
+    """The way out for an only admin who lost a phone."""
+    anna = await person(db, "Muster Anna", "1")
+    lost = await admin_browser(db, anna)
+    link = await grant("Muster Anna")
+    assert (await lost.get("/api/admin/me")).status_code == 401
+    r = await browser().post("/api/admin/session", json={"secret": link.partition("#")[2]})
+    assert r.status_code == 204
+
+
+async def test_signed_out_everywhere_is_also_out_of_the_admin_page(db):
+    anna, beat = await person(db, "Muster Anna", "1"), await person(db, "Muster Beat", "2")
+    page = await admin_browser(db, beat)
+    unused = (await grant("Muster Anna")).partition("#")[2]
+    lost = await admin_browser(db, anna)
+    assert (await page.delete(f"/api/admin/people/{anna.id}/phones")).status_code == 204
+    assert (await lost.get("/api/admin/me")).status_code == 401
+    assert (await browser().post("/api/admin/session", json={"secret": unused})).status_code == 401
+
+
+async def test_after_the_trial_everybody_rings_but_who_was_switched_off(db, monkeypatch, tmp_path):
+    anna, beat = await person(db, "Muster Anna", "1"), await person(db, "Muster Beat", "2")
+    await person(db, "Muster Carla", "3")
+    await give_phone(db, beat, "beat")
+    page = await admin_browser(db, anna)
+    # also somebody who was off already: from now on it is a decision
+    assert (await page.put(f"/api/admin/people/{beat.id}", json={"rings": False})).status_code == 204
+    assert (await page.post("/api/admin/people/ring-all")).status_code == 409
+
+    configure(monkeypatch, trial=False)
+    assert (await page.get("/api/admin/me")).json()["trial"] is False
+    means = {"switched_on": 2, "undecided": ["Muster Anna", "Muster Carla"], "left_off": ["Muster Beat"]}
+    assert (await page.get("/api/admin/people/ring-all")).json() == means
+    assert (await page.post("/api/admin/people/ring-all")).json() == means
+    assert (await page.get("/api/admin/people/ring-all")).json()["undecided"] == []
+    crew = [{"external_id": str(n), "display_name": f"Muster {n}"} for n in ("Anna", "Beat", "Carla", "Dora")]
+    crew = [{**c, "external_id": str(n)} for n, c in enumerate(crew, 1)]
+    configure(monkeypatch, station_index_url=publish(tmp_path, roster=crew))
+    await read_files(db)
+    rows = {m["name"]: m for m in (await page.get("/api/admin/people")).json()}
+    assert {name: m["rings"] for name, m in rows.items()} == {
+        "Muster Anna": True,
+        "Muster Beat": False,
+        "Muster Carla": True,
+        "Muster Dora": True,  # new since
+    }
+    off = rows["Muster Beat"]
+    assert (off["rings_set_by"], off["off_on_purpose"], off["phone_but_off"]) == ("Muster Anna", True, True)
+    assert not any(m["phone_but_off"] for name, m in rows.items() if name != "Muster Beat")
 
 
 async def test_there_is_always_an_admin(db):
