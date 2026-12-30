@@ -9,7 +9,7 @@ import { fromGeo, toGeo, type Area } from './area'
 
 const HOME = 'crew.homeArea'
 const OWN = 'crew.ownArea'
-/** version of the station's boundary that the phone watches; none = the member's own area, or nothing */
+/** The version of the station's boundary that the phone got last, for a build that does not give it back itself. */
 const GIVEN = 'crew.areaGiven'
 
 export interface AreaState {
@@ -47,23 +47,15 @@ export async function keepOwn(own: Area | null) {
 export async function giveArea(phone: Pick<CrewPhonePlugin, 'setAreas'>, known: AreaState): Promise<boolean> {
   const areas = watched(known)
   if (!areas) return false
-  await phone.setAreas({ areas })
-  await (known.own || !known.home ? idbDel(GIVEN) : idbSet(GIVEN, known.home.version))
+  await phone.setAreas({ areas, version: known.own ? null : known.home?.version ?? null })
   return true
 }
 
 export const ownArea = () => idbGet<Area>(OWN)
 
-/** The phone watches a boundary of the station, and another one than this version (null = the station has none). */
-export async function watchesOther(version: string | null): Promise<boolean> {
-  const [given, own] = await Promise.all([idbGet<string>(GIVEN), ownArea()])
-  return !!given && !own && given !== version
-}
-
-/** The phone watches nothing any more: the boundary that it had is gone. */
-export async function endArea(phone: Pick<CrewPhonePlugin, 'setAreas'>) {
-  await phone.setAreas({ areas: null })
-  await idbDel(GIVEN)
+export const givenArea = () => idbGet<string>(GIVEN)
+export async function keepGiven(version: string | null) {
+  await (version ? idbSet(GIVEN, version) : idbDel(GIVEN))
 }
 
 export const forgetArea = () => Promise.all([HOME, OWN, GIVEN].map(idbDel))

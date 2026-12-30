@@ -7,13 +7,18 @@ const CREW = '/api/crew'
 const id = encodeURIComponent
 
 export const crewApi = {
-  signIn: (invite: string) => apiPost(`${CREW}/session`, { invite }),
+  /** ⚠️ Short: the phone does not ring while it waits (./store). */
+  signIn: (invite: string) => apiPost(`${CREW}/session`, { invite }, { timeoutMs: 10_000 }),
+  /** The answer is the same for every address: it tells nobody who is a member. */
+  mailLink: (email: string) => apiPost(`${CREW}/invites/mail`, { email }),
   signOut: () => apiDelete(`${CREW}/session`),
   me: () => apiGet<Me>(`${CREW}/me`),
   alarms: () => apiGet<ServerAlarm[]>(`${CREW}/alarms`),
+  endAlarm: (alarm: string, rev: number) => apiPost<ServerAlarm>(`${CREW}/alarms/${id(alarm)}/end`, { rev }),
   answer: (alarm: string, body: AnswerIn) => apiPut<ServerAlarm>(`${CREW}/alarms/${id(alarm)}/answer`, body),
   /** ⚠️ Only a sender that is live rings; in another mode it refuses, and nothing goes out. */
   testAlarm: (device: string) => apiPost(`${CREW}/devices/${id(device)}/test`, { expected_mode: 'live' }),
+  endPhone: (device: string) => apiDelete(`${CREW}/devices/${id(device)}`),
   status: (body: StatusIn) => apiPut<CrewStatus>(`${CREW}/status`, body),
   addAbsence: (body: AbsenceIn) => apiPost<CrewStatus>(`${CREW}/absences`, body),
   dropAbsence: (absence: string) => apiDelete<CrewStatus>(`${CREW}/absences/${id(absence)}`),

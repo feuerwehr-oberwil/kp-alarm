@@ -4,7 +4,7 @@ import { crewText } from '../config/copy'
 import { fillTemplate } from '../lib/format'
 import { useCrew } from './context'
 import { CrewPage } from './CrewPage'
-import { when } from './words'
+import { untilWord } from './words'
 import { useFetched } from './useFetched'
 import s from './Crew.module.css'
 
@@ -28,7 +28,7 @@ export function PeopleScreen({ onBack }: { onBack: () => void }) {
         <ListGroup label={C.names} count={data.people.length}>
           {data.people.map((p) => (
             <ListRow key={p.person_id} title={p.name}
-              end={p.available === null ? C.noWord : p.available ? <span className={s.good}>{C.here}</span> : p.until ? fillTemplate(C.awayUntil, { when: when(p.until, state.now) }) : C.away} />
+              end={p.available === null ? C.noWord : p.available ? <span className={s.good}>{C.here}</span> : p.until ? fillTemplate(C.awayUntil, { when: untilWord(p.until, state.now) }) : C.away} />
           ))}
         </ListGroup>
       )}

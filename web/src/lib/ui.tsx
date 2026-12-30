@@ -3,7 +3,7 @@
 import { useSyncExternalStore } from 'react'
 import { words } from '../config/copy'
 import { cx } from './cx'
-import { Icon } from './icons'
+import { Icon, type IconId } from './icons'
 import { ConfirmCard, type ConfirmSpec } from './overlays/ConfirmCard'
 
 export type Tone = 'default' | 'success' | 'warn' | 'fail'
@@ -14,7 +14,7 @@ interface Question extends ConfirmSpec { id: number; resolve: (yes: boolean) => 
 const LEAVE_MS = 160
 /** Longer texts stay longer. */
 const readingTime = (text: string) => Math.min(10_000, Math.max(2_800, 1_800 + text.length * 45))
-const ICON: Partial<Record<Tone, string>> = { success: 'check', warn: 'warn', fail: 'warn' }
+const ICON: Partial<Record<Tone, IconId>> = { success: 'check', warn: 'warn', fail: 'warn' }
 
 let state: { toasts: readonly Toast[]; asked: Question | null; open: boolean } = { toasts: [], asked: null, open: false }
 let next = 1
@@ -34,6 +34,12 @@ function dismissToast(id: number) {
   setTimeout(() => set({ toasts: state.toasts.filter((t) => t.id !== id) }), LEAVE_MS)
 }
 
+/** Something takes the whole screen: an open question is a no, and the short messages go. */
+export function clearOverlays(): void {
+  if (state.open) state.asked?.resolve(false)
+  if (state.toasts.length) set({ toasts: [] })
+}
+
 /** true = the confirming button. A tap beside it, back and a second question are a no. */
 export function confirmDialog(spec: Omit<ConfirmSpec, 'cancelLabel'>): Promise<boolean> {
   if (state.open) state.asked?.resolve(false)
@@ -50,12 +56,13 @@ export function Overlays() {
   return (
     <>
       <div className="toaster" aria-live="polite" role="status">
-        {toasts.map((t) => (
-          <div key={t.id} className={cx('toast', t.tone !== 'default' && t.tone, t.leaving && 'out')} onClick={() => dismissToast(t.id)}>
-            {ICON[t.tone] && <Icon id={ICON[t.tone] ?? ''} />}
+        {toasts.map((t) => {
+          const icon = ICON[t.tone]
+          return <div key={t.id} className={cx('toast', t.tone !== 'default' && t.tone, t.leaving && 'out')} onClick={() => dismissToast(t.id)}>
+            {icon && <Icon id={icon} />}
             <span className="toast-text">{t.text}</span>
           </div>
-        ))}
+        })}
       </div>
       {asked && <ConfirmCard key={asked.id} {...asked} open={open} onResolve={asked.resolve} />}
     </>

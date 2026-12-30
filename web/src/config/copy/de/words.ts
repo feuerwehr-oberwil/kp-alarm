@@ -1,4 +1,4 @@
-// The few words of the shared parts: buttons, dialogs, the time wheel, errors.
+// The few words of the shared parts: buttons, dialogs, errors.
 export const words = {
   ok: 'OK',
   cancel: 'Abbrechen',
@@ -16,15 +16,6 @@ export const words = {
     title: 'Start dauert länger als gewöhnlich',
     hint: 'Prüfe das Netz und versuche es noch einmal.',
     reload: 'Neu starten',
-  },
-  wheel: {
-    invalidTime: 'Zeit als HH:MM, z. B. 23:53',
-    skippedTime: 'Diese Uhrzeit gibt es wegen der Zeitumstellung nicht – bitte 03:00 oder später wählen.',
-    day: 'Tag',
-    hour: 'Stunde',
-    minute: 'Minute',
-    now: 'Jetzt',
-    ok: 'OK',
   },
   map: {
     title: 'Karte',

@@ -7,7 +7,7 @@ import { brand } from '../config/brand'
 import { words } from '../config/copy'
 import { cx } from '../lib/cx'
 import { fillTemplate, formatTime } from '../lib/format'
-import { Icon, IconSprite } from '../lib/icons'
+import { Icon, IconSprite, type IconId } from '../lib/icons'
 import { station } from '../lib/station'
 import { useTheme } from '../lib/theme'
 import { Overlays } from '../lib/ui'
@@ -22,7 +22,7 @@ import { AdminContext, PAGES, useAdminState, type Admin, type AdminData, type In
 import { adminText } from './text'
 import s from './Admin.module.css'
 
-const ICONS: Record<Page, string> = { overview: 'gauge', people: 'people', alarms: 'bell', connections: 'link' }
+const ICONS: Record<Page, IconId> = { overview: 'gauge', people: 'people', alarms: 'bell', connections: 'link' }
 const PATH = '/admin'
 const pageOf = (path: string): Page => PAGES.find((p) => path === `${PATH}/${p}`) ?? 'overview'
 
