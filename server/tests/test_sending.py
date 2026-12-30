@@ -3,20 +3,25 @@ database does not answer. And the alarms by hand, which only the database decide
 
 import asyncio
 import contextlib
+import json
 import time
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
+import asyncpg
+import httpx
 import pytest
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import DBAPIError
 
 from app import main, ringing
 from app.admin import auth as admin_auth
 from app.models import Alarm, Device, Receipt
 from app.sending import book
 from app.sending import sender as sending
-from app.sending.store import Store
-from app.sending.tables import SendPush
+from app.sending.store import Store, away
+from app.sending.tables import SendAlarm, SendPush
 from tests.google import GONE
 from tests.support import (
     PROVIDER,
@@ -64,6 +69,15 @@ async def check(google) -> None:
             await process._check(book.Check(one.alarm_id, one.check_at))
 
 
+JSON = {"Content-Type": "application/json"}
+
+
+async def notices() -> None:
+    """Until what IT must hear at once has gone out."""
+    while tasks := [t for t in ringing.sender()._tasks if "notice" in t.get_name()]:
+        await asyncio.wait(tasks)
+
+
 async def confirm(db, village, *names: str, rev: int) -> None:
     alarm_id = await db.scalar(select(Alarm.id).where(Alarm.number == "A-1"))
     for name in names:
@@ -92,22 +106,108 @@ async def test_who_was_not_reached_is_told_once_without_a_name(client, google, v
     await put(client)
     await google.settled()
     await check(google)
-    assert google.told == ["Alarm A-1: 1 von 2 Personen nicht erreicht"]
+    told = "Alarm A-1: Google lehnt Pushes ab (HTTP 400)"
+    assert google.told == [told, f"{told} · nur 1 von 2 Personen bestätigt"]
 
 
 async def test_a_phone_that_google_took_but_that_did_not_ring_is_told(client, google, village, db):
     rev = (await put(client)).json()["rev"]
     await google.settled()
     await confirm(db, village, "anna", rev=rev)
-    await confirm(db, village, "beat", rev=rev - 1)  # not for this alarm
     await check(google)
-    assert google.told == ["Alarm A-1: gesendet, keine Bestätigung von 1 Personen"]
+    assert google.told == ["Alarm A-1: nur 1 von 2 Personen bestätigt"]
+
+
+async def test_enough_confirmations_are_no_notice(client, google, village, db):
+    """Who answered counts as well."""
+    rev = (await put(client, "RIC-1", "RIC-2")).json()["rev"]
+    await google.settled()
+    await confirm(db, village, "anna", rev=rev)
+    said = {"answer": "coming", "at": datetime.now(UTC).isoformat()}
+    alarm_id = await db.scalar(select(Alarm.id))
+    beat, carla = await sign_in(db, village["beat"]), await sign_in(db, village["carla"])
+    await beat.put(f"/api/crew/alarms/{alarm_id}/answer", json=said)
+    process = ringing.sender()
+    await check(google)
+    assert google.told == ["Alarm A-1: nur 2 von 3 Personen bestätigt"]
+    process._notice_below = 60
+    google.told.clear()
+    await put(client, "RIC-1", "RIC-2", "RIC-T")
+    await google.settled()
+    await carla.put(f"/api/crew/alarms/{alarm_id}/answer", json=said)
+    await check(google)
+    assert google.told == []
+
+
+async def test_who_is_switched_on_without_a_phone_is_not_confirmed(client, google, village, db):
+    await db.execute(update(Device).where(Device.id == "phone-beat").values(push_token=None))
+    await db.commit()
+    for number in ("A-1", "A-2"):  # each time, not only while the phone is newly gone
+        r = await client.put(f"/api/intake/alarms/{number}", json=fire(), headers=bearer(SOURCE_KEY))
+        await google.settled()
+        alarm = r.json()
+        phone = await sign_in(db, village["anna"])
+        said = {"answer": "coming", "at": datetime.now(UTC).isoformat()}
+        await phone.put(f"/api/crew/alarms/{alarm['alarm_id']}/answer", json=said)
+        await check(google)
+    assert google.told == [f"Alarm {n}: nur 1 von 2 Personen bestätigt" for n in ("A-1", "A-2")]
+
+
+async def test_an_alarm_that_rings_nobody_is_told_at_once(client, google, village, db):
+    for one in village.values():
+        one.rings = False
+    await db.commit()
+    await put(client)
+    await notices()
+    assert google.told == ["Alarm A-1: niemand wurde alarmiert"]
+
+
+async def test_many_alarms_of_one_source_are_told_once_and_never_refused(client, google):
+    for n in range(9):
+        r = await client.put(f"/api/intake/alarms/B-{n}", json=fire(), headers=bearer(SOURCE_KEY))
+        assert r.status_code == 200
+    await google.settled()
+    await notices()
+    assert google.told == ["Alarm B-5: 6 neue Alarme in 10 Minuten von «centre»"]
+    assert len(google.took()) == 18
+
+
+async def test_a_notice_leads_to_the_alarm_on_the_admin_page(monkeypatch):
+    sent = []
+
+    class Client(httpx.AsyncClient):
+        async def post(self, url, content):
+            sent.append(content.decode())
+            return httpx.Response(200)
+
+    configure(monkeypatch, notice_url="https://notice.example.org", public_url="https://alarm.example.org")
+    monkeypatch.setattr(ringing.httpx, "AsyncClient", Client)
+    assert await ringing.tell("Alarm A-1: x", "A-1~6b")
+    assert sent == ["Alarm A-1: x\nhttps://alarm.example.org/admin?alarm=A-1~6b"]
+
+
+async def test_google_that_refuses_our_sign_in_is_told_before_an_alarm(google, monkeypatch):
+    monkeypatch.setattr(sending, "SIGN_IN_S", 0)
+    process = ringing.sender()
+
+    async def refused() -> None:
+        raise httpx.ConnectError("no")
+
+    with monkeypatch.context() as m:
+        m.setattr(process._fcm, "warm", refused)
+        for _ in range(3):
+            await process._run("sign-in", process._sign_in(process._fcm))
+    assert google.told == ["Google nimmt die Anmeldung nicht an: kein Handy würde klingeln"]
+    await process._sign_in(process._fcm)
+    assert google.told[1:] == ["Google nimmt die Anmeldung wieder an"]
 
 
 async def test_an_unknown_code_is_told(client, google, village, db):
     rev = (await put(client, "RIC-9")).json()["rev"]
     await google.settled()
     await confirm(db, village, *village, rev=rev)
+    await notices()
+    assert len(google.told) == 1  # at once, and not again with the check
     await check(google)
     assert google.told == ["Alarm A-1: Gruppe «ric-9» unbekannt – alle alarmiert (4 Handys)"]
 
@@ -237,7 +337,7 @@ async def test_a_push_that_waits_for_google_does_not_put_the_notice_off(client, 
     await google.settled()
     while tasks := [t for t in process._tasks if "check" in t.get_name()]:
         await asyncio.wait(tasks)
-    assert google.told and "1 von 2 Personen nicht erreicht" in google.told[0]
+    assert google.told and "nur 0 von 2 Personen bestätigt" in google.told[0]
     monkeypatch.setattr("time.time", lambda: now + 601)
     google.hangs = set()
     google.took()
@@ -333,7 +433,7 @@ async def test_a_check_that_a_crash_ended_is_done_by_the_next_process(client, go
     await process.take()
     while process._tasks:
         await asyncio.wait(set(process._tasks))
-    assert google.told == ["Alarm A-1: gesendet, keine Bestätigung von 2 Personen"]
+    assert google.told == ["Alarm A-1: nur 0 von 2 Personen bestätigt"]
 
 
 # --- the database does not answer ---------------------------------------------------------------
@@ -391,8 +491,6 @@ async def test_without_the_database_it_rings_from_memory(client, google, db, mon
     await put(client)
     await google.settled()
     assert google.took() == []
-    await check(google)
-    assert book.FROM_MEMORY in google.told[0]
 
 
 async def test_an_alarm_from_memory_reaches_the_database_without_another_word(client, google, village, db, monkeypatch):
@@ -432,6 +530,111 @@ async def test_an_order_whose_answer_was_lost_rings_and_is_never_called_unsent(g
     await google.settled()
     assert google.took() == [("anna", "alarm")]
     assert ringing._refused(book.Reply(refused="unknown")).detail["code"] == "unknown"
+
+
+@pytest.mark.parametrize("when", ["now", "from memory"])
+async def test_what_the_database_refuses_holds_up_no_other_alarm(client, google, village, db, monkeypatch, when):
+    """Something in one alarm is not for the database. It rings, its source never hears «stored», and the next ones are
+    stored."""
+    process, bad = ringing.sender(), "Rauch\x00"
+    if when == "now":
+        assert (await intake(process, text=bad)).refused == "store"
+    else:
+        with no_database(monkeypatch):
+            assert (await intake(process, text=bad)).refused == "store"
+    await google.settled()
+    assert google.took() == BOTH
+    for _ in range(3):  # its source tries again
+        assert (await intake(process, text=bad)).refused == "store"
+    r = await client.put("/api/intake/alarms/A-2", json=fire("RIC-2"), headers=bearer(SOURCE_KEY))
+    await google.settled()
+    assert r.status_code == 200 and google.took() == [("beat", "alarm"), ("carla", "alarm")]
+    beat = await sign_in(db, village["beat"])
+    assert [a["title"] for a in (await beat.get("/api/crew/alarms")).json()] == ["Brand klein"]
+    assert process._unwritten == [] and process._copies == [] and process._results == {}
+    await notices()
+    assert [t for t in google.told if "nimmt ihn nicht an" in t] == [google.told[0]]
+    assert "Rauch" not in str(google.told)
+    # by hand the refusal is certain: nothing was sent
+    who = [str(village["anna"].id)]
+    content = {**CONTENT, "text": bad}
+    assert (await process.dispatch("eine-1", "live", "alarm", content, person_ids=who)).refused == "store"
+    assert google.took() == [] and process._unwritten == []
+
+
+async def test_a_database_that_takes_nothing_loses_no_alarm(client, google, village, db, monkeypatch):
+    """Whatever its error is: only one that takes other things can say that an alarm is at fault."""
+
+    async def broken(*_: Any):
+        raise ValueError
+
+    with monkeypatch.context() as m:
+        m.setattr(ringing.sender().store, "step", broken)
+        assert (await put(client)).status_code == 503
+        await google.settled()
+    await ringing.sender().take()
+    assert (await db.scalars(select(Alarm.number))).all() == ["A-1"] and google.took() == BOTH
+
+
+@pytest.mark.parametrize(
+    ("error", "is_away"),
+    [
+        (OSError(), True),
+        (TimeoutError(), True),
+        (asyncpg.AdminShutdownError(), True),
+        (asyncpg.TooManyConnectionsError(), True),
+        (asyncpg.DiskFullError(), True),
+        (asyncpg.InterfaceError("closed"), True),
+        (asyncpg.CharacterNotInRepertoireError(), False),
+        (asyncpg.DataError("an argument"), False),
+        (asyncpg.NotNullViolationError(), False),
+        (KeyError(), False),
+    ],
+)
+def test_which_errors_say_that_the_database_is_away(error, is_away):
+    assert away(error) is is_away
+    wrapped = DBAPIError("select", {}, Exception())
+    wrapped.orig.__cause__ = error
+    assert away(wrapped) is is_away or isinstance(error, KeyError)
+
+
+async def test_an_older_process_hands_on_what_a_newer_one_wrote(client, db):
+    await put(client)
+    row = await db.scalar(select(SendAlarm))
+    row.data = {**row.data, "of_tomorrow": 1}
+    await db.commit()
+    await client.put("/api/intake/alarms/A-2", json=fire(), headers=bearer(SOURCE_KEY))
+    await db.refresh(row)
+    assert row.data["of_tomorrow"] == 1
+
+
+async def test_the_source_never_waits_for_the_admin_page(client, monkeypatch):
+    """Its answer goes out before anything that needs a connection of the pages."""
+    started = asyncio.Event()
+
+    async def slow(*_: Any, **__: Any) -> None:
+        started.set()
+        await asyncio.sleep(3600)
+
+    monkeypatch.setattr("app.doors.came", slow)
+    sent: list[dict[str, Any]] = []
+    body = json.dumps(fire()).encode()
+    headers = [(k.lower().encode(), v.encode()) for k, v in (JSON | bearer(SOURCE_KEY)).items()]
+    scope = {"type": "http", "method": "PUT", "path": "/api/intake/alarms/A-1", "query_string": b"", "headers": headers}
+
+    async def receive() -> dict[str, Any]:
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    async def send(message: Any) -> None:
+        sent.append(message)
+
+    call = asyncio.create_task(
+        main.app({**scope, "scheme": "https", "server": ("alarm.example.org", 443)}, receive, send)
+    )
+    await asyncio.wait_for(started.wait(), 5)
+    assert sent[0]["status"] == 200 and b"alarm_id" in b"".join(m.get("body", b"") for m in sent)
+    assert not call.done()
+    call.cancel()
 
 
 # --- by hand ----------------------------------------------------------------------------------

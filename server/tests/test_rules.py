@@ -2,32 +2,36 @@
 
 import base64
 import json
+from pathlib import Path
 
 import pytest
 
 from app.sending import rules
 from tests.google import decrypt
-from tests.support import FIXTURES, PAYLOAD_KEY
+from tests.support import PAYLOAD_KEY
 
 #: The apps test against the same one.
-VECTOR = json.loads((FIXTURES / "push_vector.json").read_text())
+VECTOR = json.loads((Path(__file__).parents[2] / "push" / "push_vector.json").read_text())
 PIN = {"lat": 47.123456789012345, "lng": 7.123456789012345}
 CONTENT = {"title": "Brand", "address": "Musterdorf, Beispielweg 1", "text": "", "lat": None, "lng": None}
 
 
-def phone(platform: str = "android", key: str = PAYLOAD_KEY, loud: bool = True) -> rules.Device:
-    return rules.Device("phone-anna", "anna", platform, "token-anna", key, loud)
+def phone(platform: str = "android", key: str = PAYLOAD_KEY, loud: bool = True, proto: int = 2) -> rules.Device:
+    return rules.Device("phone-anna", "anna", platform, "token-anna", key, loud, proto=proto)
 
 
-def test_the_payload_is_the_shared_vector():
-    want = VECTOR["payload"]
+@pytest.mark.parametrize("proto", [2, 1])
+def test_the_payload_is_the_shared_vector(proto):
+    """An app from before `r` gets the one that it knows."""
+    want = (VECTOR if proto == 2 else VECTOR["without_r"])["payload"]
     data = rules.payload(
-        phone(key=VECTOR["payload_key"]),
+        phone(key=VECTOR["payload_key"], proto=proto),
         want["id"],
         int(want["rev"]),
         want["k"],
         int(want["ts"]),
         json.loads(VECTOR["plaintext"]),
+        int(want.get("r", "1")),
         nonce=base64.b64decode(want["n"]),
     )
     assert data == want

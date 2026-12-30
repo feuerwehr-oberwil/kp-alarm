@@ -1,4 +1,4 @@
-"""The database: engine, sessions, and the base of the models."""
+"""The database: engine, sessions, and the base of the models (sending/base.py)."""
 
 from collections.abc import AsyncGenerator, Callable
 from typing import Annotated, Any, cast
@@ -8,17 +8,13 @@ from fastapi import Depends
 from sqlalchemy import Delete, Insert, Update, event
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.orm import DeclarativeBase
 
+from .sending.base import Base as Base
 from .settings import settings
 
 # hide_parameters: an error must never print a push token or a key
 engine = create_async_engine(settings.database_url, hide_parameters=True, pool_pre_ping=True, pool_recycle=1800)
 sessions = async_sessionmaker(engine, expire_on_commit=False, autoflush=False)
-
-
-class Base(DeclarativeBase):
-    pass
 
 
 async def execute_dml(db: AsyncSession, stmt: Delete | Update | Insert) -> CursorResult[Any]:

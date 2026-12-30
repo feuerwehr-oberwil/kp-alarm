@@ -271,7 +271,11 @@ class Alarm(Base):
     opened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     #: when its source sent it
     dispatched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    #: who ordered it by hand, ``person:<id>`` or ``key:<name>``. For admins only
+    ordered_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    #: when somebody ended it, and who, like ``ordered_by``
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closed_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
 
 class Comparison(Base):
@@ -316,7 +320,11 @@ class Receipt(Base):
     rev: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
     person_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), _person_fk(), nullable=False, index=True)
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    #: ⚠️ An iPhone says it when iOS has the notice: with its ring switch on silent nobody hears that
+    #: (admin/alarms.py · ``Sign``)
     rang: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    #: the newest ring of the alarm that it confirmed (sending/rules.py · ``Push.r``)
+    r: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
 
 
 class Status(Base):

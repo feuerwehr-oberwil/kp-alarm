@@ -46,6 +46,11 @@ class Fcm:
         """Google took this account at least once."""
         return bool(self._token)
 
+    @property
+    def token_valid(self) -> bool:
+        """A push could go out now."""
+        return bool(self._token) and self._expires > time.time()
+
     def _assertion(self) -> str:
         """The signed JWT. Reading the key takes some milliseconds: call it in a thread."""
 

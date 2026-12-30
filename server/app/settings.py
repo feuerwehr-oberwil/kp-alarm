@@ -76,8 +76,12 @@ class Settings(BaseSettings):
     push_mode: PushMode = "off"
     #: the JSON of a Google service account
     fcm_service_account: SecretStr = SecretStr("")
-    #: gets a POST with one line of German text when an alarm did not reach everybody; no names
+    #: how often an iPhone rings for one alarm while its owner does not answer (its tone ends after half a minute)
+    iphone_rings: int = Field(default=1, ge=1, le=3)
+    #: gets a POST with one line of German text when something is wrong with an alarm; no names
     notice_url: SecretStr = SecretStr("")
+    #: less confirmed than this is wrong too
+    notice_below_percent: int = Field(default=70, ge=0, le=100)
 
     #: True: who is new rings only once an admin switches them on. False, after the trial: they ring by themselves
     trial: bool = True
@@ -95,6 +99,9 @@ class Settings(BaseSettings):
     #: where the apps are; unset = no button
     play_store_url: str = ""
     app_store_url: str = ""
+    #: an app with an older build number asks its member to update; it rings all the same
+    min_app_android: int | None = Field(default=None, ge=0)
+    min_app_ios: int | None = Field(default=None, ge=0)
     #: colour of the pages, ``#rrggbb``; unset = the app's own
     accent: str = Field(default="", pattern=r"^(#[0-9a-fA-F]{6})?$")
     #: ``[longitude, latitude]``, where a map opens
