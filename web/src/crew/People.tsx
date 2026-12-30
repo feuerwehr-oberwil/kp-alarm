@@ -2,10 +2,10 @@ import { ListCard, ListGroup, ListRow } from '../components/ListRow'
 import { ShellLoader } from '../components/ShellLoader'
 import { crewText } from '../config/copy'
 import { fillTemplate } from '../lib/format'
-import { useFetched } from '../lib/useFetched'
 import { useCrew } from './context'
 import { CrewPage } from './CrewPage'
 import { when } from './words'
+import { useFetched } from './useFetched'
 import s from './Crew.module.css'
 
 /** «Wer ist da»: numbers per alarm group for everybody. The station sends the names to officers only. */

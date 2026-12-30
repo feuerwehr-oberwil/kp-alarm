@@ -9,7 +9,7 @@ export const admin: AdminTexts = {
     modeWhere: 'Only the setting on the server changes this.',
     signOut: 'Sign out',
     loadFailed: 'The page could not be loaded.',
-    old: 'No connection. As of: {when}',
+    old: 'No connection · as of {when}',
   },
   door: {
     title: 'Administration',

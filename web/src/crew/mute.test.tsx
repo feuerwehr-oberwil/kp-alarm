@@ -10,7 +10,7 @@ import { Setup } from './Setup'
 vi.mock('../lib/ui', async (original) => ({ ...await original<typeof import('../lib/ui')>(), confirmDialog: vi.fn() }))
 vi.mock('../lib/native/crewPhone', async (original) => ({ ...await original<typeof import('../lib/native/crewPhone')>(), onIphone: vi.fn(() => false) }))
 
-const state = { checks: { notifications: true, loud: false, battery: true, location: true } } as CrewPhoneState
+const state = { checks: { notifications: true, loud: false, battery: true, location: true }, area: { on: true, inside: null } } as CrewPhoneState
 function crew() {
   const kept = { phone: state, me: null, alarms: [] }
   const phone = { setMuted: vi.fn(async ({ muted }: { muted: boolean }) => ({ ...state, muted })), ask: vi.fn() }

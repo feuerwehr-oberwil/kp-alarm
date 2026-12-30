@@ -19,6 +19,8 @@
 .foot { flex: 1; min-width: 0; }
 .chips, .acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .summary { margin: 0; color: var(--ink-dim); }
+.old { display: flex; align-items: center; gap: var(--sp-2); margin: var(--sp-1) 0 0; font-size: var(--fs-1); color: var(--ink-dim); }
+.old svg { flex: none; width: 16px; height: 16px; }
 .note { margin: 0; padding: var(--sp-3) var(--sp-4); border-radius: var(--r-sm); background: var(--fill-soft); }
 .good, .ok { color: var(--green-strong); }
 .warn, .attention { color: var(--amber-strong); }

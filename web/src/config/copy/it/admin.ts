@@ -9,7 +9,7 @@ export const admin: AdminTexts = {
     modeWhere: 'Solo l’impostazione sul server cambia questo stato.',
     signOut: 'Esci',
     loadFailed: 'Impossibile caricare la pagina.',
-    old: 'Nessuna connessione. Stato: {when}',
+    old: 'Nessuna connessione · stato {when}',
   },
   door: {
     title: 'Amministrazione',

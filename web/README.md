@@ -11,7 +11,8 @@ The member's pages and the admin page. The server serves them; the phones carry 
 | `pnpm icons` | Makes `public/icons/` from `icons/icon.svg` |
 | `pnpm wire` | Types of the server's answers from `server/openapi.json`; `pnpm types` runs it |
 | `pnpm e2e` | The main paths in a browser, against the real server on `:8190` with an invented station. Needs Docker; nothing leaves the computer. |
-| `pnpm run ci` | Types, lint, tests and the three builds, as in `just ci` |
+| `pnpm unused` | Files and exports that nothing uses (knip) |
+| `pnpm run ci` | Types, lint, unused code, tests and the three builds, as in `just ci` |
 
 ## Pages
 

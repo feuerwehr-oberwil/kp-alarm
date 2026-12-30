@@ -1,23 +1,20 @@
+import { useEffect } from 'react'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
 import { ListCard, ListRow } from '../components/ListRow'
-import { ShellLoader } from '../components/ShellLoader'
-import { NoticePage } from '../components/NoticePage'
-import { words } from '../config/copy'
 import { fillTemplate } from '../lib/format'
 import { Icon } from '../lib/icons'
-import { useFetched } from '../lib/useFetched'
-import { adminApi } from './api'
-import { ALARM_DAYS, useAdmin } from './state'
+import { useAdmin } from './state'
 import { adminText } from './text'
 import { ago, originName } from './way'
 import s from './Admin.module.css'
 
 /** The alarms of the last months, those of a trial too; a tap shows who came. */
 export function Alarms() {
-  const { data: { at }, ring, show } = useAdmin()
-  const { data: alarms, failed, reload } = useFetched(() => adminApi.alarms(ALARM_DAYS))
+  const { data: { alarms, at }, reload, ring, show } = useAdmin()
   const T = adminText(), C = T.alarms
+  // whoever opens the list wants the alarm of this moment, not that of the last poll
+  useEffect(() => { void reload() }, [reload])
   return (
     <>
       <div className={s.head}>
@@ -25,9 +22,8 @@ export function Alarms() {
         <Button icon={<Icon id="phone" />} onClick={() => ring(true)}>{T.overview.test}</Button>
         <Button variant="danger" icon={<Icon id="bell" />} onClick={() => ring()}>{T.overview.ring}</Button>
       </div>
-      {!alarms && (failed ? <NoticePage title={words().offline.title} onRetry={() => void reload()} /> : <ShellLoader />)}
-      {alarms && !alarms.length && <EmptyState icon="bell" title={C.none} sub={C.noneSub} />}
-      {!!alarms?.length && (
+      {!alarms.length && <EmptyState icon="bell" title={C.none} sub={C.noneSub} />}
+      {alarms.length > 0 && (
         <ListCard>
           {alarms.map((a) => (
             <ListRow key={a.id} title={[a.title, a.address].filter(Boolean).join(', ')} onClick={() => show(a)}

@@ -13,11 +13,11 @@ import { fillTemplate } from '../lib/format'
 import { Icon } from '../lib/icons'
 import { Sheet } from '../lib/overlays'
 import { toast } from '../lib/ui'
-import { useFetched } from '../lib/useFetched'
 import type { CrewMessage } from './types'
 import { attempt, useCrew } from './context'
 import { CrewPage } from './CrewPage'
 import { when } from './words'
+import { useFetched } from './useFetched'
 import s from './Crew.module.css'
 
 /** Open = the whole text, and read from then on. The choices stay in sight, open or not. */

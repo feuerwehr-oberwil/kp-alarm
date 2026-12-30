@@ -6,10 +6,12 @@ import { ListCard, ListGroup, ListRow } from '../components/ListRow'
 import { SearchField } from '../components/SearchField'
 import { ApiError } from '../lib/api'
 import { cx } from '../lib/cx'
-import { fillTemplate } from '../lib/format'
+import { words } from '../config/copy'
+import { fillTemplate, formatTime } from '../lib/format'
 import { Icon } from '../lib/icons'
 import { Sheet } from '../lib/overlays'
 import { finder } from '../lib/search'
+import { serverNow } from '../lib/serverClock'
 import { confirmDialog } from '../lib/ui'
 import { useResumingPoll } from '../lib/useResumingPoll'
 import type { Wire } from '../lib/wire'
@@ -126,7 +128,16 @@ type Answered = Wire<'AlarmAnswersOut'>['people'][number]
 
 export function WhoComes({ alarm, onAnother, onClose }: { alarm: Shown; onAnother: () => void; onClose: () => void }) {
   const [answers, setAnswers] = useState<Wire<'AlarmAnswersOut'> | null>(null)
-  const load = useCallback(async () => setAnswers(await adminApi.answers(alarm.id)), [alarm.id])
+  /** when the server last answered; `lost` = it did not the last time */
+  const [at, setAt] = useState(0)
+  const [lost, setLost] = useState(false)
+  const load = useCallback(async () => {
+    try {
+      setAnswers(await adminApi.answers(alarm.id))
+      setAt(serverNow())
+      setLost(false)
+    } catch { setLost(true) }
+  }, [alarm.id])
   useResumingPoll(true, load, ANSWERS_EVERY)
   const C = adminText().ring
   const { order: sent } = alarm
@@ -147,8 +158,13 @@ export function WhoComes({ alarm, onAnother, onClose }: { alarm: Shown; onAnothe
         {sent && key && <p role="status" className={key === 'all' ? s.note : 'form-warn'} data-outcome={key}>{fillTemplate(C[key], { phones: phoneCount(sent.phones), left: missed })}{key === 'again' && missed && ` ${missed}.`}</p>}
         {alarm.origin && <p className={s.summary}>{[originName(alarm.origin), alarm.origin !== BY_HAND && fillTemplate(adminText().alarms.number, { n: alarm.number ?? '' })].filter(Boolean).join(' · ')}</p>}
         {!sent && alarm.mode === 'shadow' && <p className={s.note}>{C.shadowText}</p>}
-        {summary && <p className={s.summary}>{summary}</p>}
-        {people.length > 0 ? <ListGroup label={test ? C.whoTest : C.who}>{people.map((p) => <ListRow key={p.person_id} title={p.name} end={word(p)} />)}</ListGroup> : <p className={s.summary}>{C.waiting}</p>}
+        {(summary || lost) && (
+          <div role="status">
+            {summary && <p className={s.summary}>{summary}</p>}
+            {lost && <p className={s.old}><Icon id="cloud-off" />{answers ? fillTemplate(adminText().shell.old, { when: formatTime(new Date(at)) }) : words().offline.title}</p>}
+          </div>
+        )}
+        {people.length > 0 ? <ListGroup label={test ? C.whoTest : C.who}>{people.map((p) => <ListRow key={p.person_id} title={p.name} end={word(p)} />)}</ListGroup> : !(lost && !answers) && <p className={s.summary}>{C.waiting}</p>}
         {answers?.comparisons.map((c) => <Comparison key={c.provider} of={c} />)}
       </div>
     </Sheet>

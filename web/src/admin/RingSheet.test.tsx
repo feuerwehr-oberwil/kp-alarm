@@ -146,3 +146,26 @@ it('asks again with the new mode when the server runs differently than shown, an
   expect(asked).toEqual([expect.stringMatching(/Probebetrieb: Kein Telefon klingelt/), expect.stringMatching(/läuft jetzt anders.*klingelt laut/)])
   expect(sent().map((b) => b.expected_mode)).toEqual(['shadow', 'live'])
 })
+
+it('says how old the answers are as soon as the server does not answer, and stops when it does', async () => {
+  vi.mocked(apiGet).mockResolvedValue({ counts: { coming: 3, not_coming: 0, open: 1 }, comparisons: [], people: [] })
+  render(<WhoComes alarm={{ id: 'x1', title: 'Brand', kind: 'alarm' }} onAnother={() => undefined} onClose={() => undefined} />)
+  await screen.findByText('3 kommen · 0 nicht · 1 offen')
+  expect(screen.queryByText(/Keine Verbindung/)).toBeNull()
+  const later = Date.now() + 10_000
+  vi.spyOn(Date, 'now').mockImplementation(() => later)
+  const look = () => fireEvent(document, new Event('visibilitychange'))
+  vi.mocked(apiGet).mockRejectedValueOnce(new ApiError(0, ''))
+  look()
+  await screen.findByText(/^Keine Verbindung · Stand \d\d:\d\d Uhr$/)
+  vi.mocked(Date.now).mockImplementation(() => later + 10_000)
+  look()
+  await waitFor(() => expect(screen.queryByText(/Keine Verbindung/)).toBeNull())
+})
+
+it('does not promise answers while the server was never reached', async () => {
+  vi.mocked(apiGet).mockRejectedValue(new ApiError(0, ''))
+  render(<WhoComes alarm={{ id: 'x1', title: 'Brand', kind: 'alarm' }} onAnother={() => undefined} onClose={() => undefined} />)
+  await screen.findByText('Server nicht erreichbar')
+  expect(screen.queryByText('Die Antworten erscheinen hier.')).toBeNull()
+})

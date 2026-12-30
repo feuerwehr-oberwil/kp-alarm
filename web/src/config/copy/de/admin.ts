@@ -8,7 +8,7 @@ export const admin = {
     modeWhere: 'Diesen Stand ändert nur die Einstellung auf dem Server.',
     signOut: 'Abmelden',
     loadFailed: 'Die Seite konnte nicht geladen werden.',
-    old: 'Keine Verbindung. Stand: {when}',
+    old: 'Keine Verbindung · Stand {when} Uhr',
   },
   door: {
     title: 'Verwaltung',

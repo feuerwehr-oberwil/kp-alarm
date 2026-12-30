@@ -9,7 +9,7 @@ export const admin: AdminTexts = {
     modeWhere: 'Seul le réglage sur le serveur change cet état.',
     signOut: 'Se déconnecter',
     loadFailed: 'La page n’a pas pu être chargée.',
-    old: 'Pas de connexion. État : {when}',
+    old: 'Pas de connexion · état {when}',
   },
   door: {
     title: 'Administration',
