@@ -41,6 +41,9 @@ AGAIN_GAP_S = 30
 # which every app can open, and none of the others: it rings for what it cannot open or does not know.
 R_PROTO = 2
 
+# The part of an event's id that every push of it has in its `event`; a mark can follow.
+EVENT_ID = 29
+
 # `outcome` of a Push.
 PENDING = "pending"
 SENT = "sent"  # Google took it, which is not yet the phone
@@ -215,12 +218,12 @@ class Incident:
     ordered: str = ""  # the event of an alarm by hand
     listed: list[str] = field(default_factory=list)  # everybody on the roster when it was decided
     hindered: dict[str, str] = field(default_factory=dict)  # `Directory.hindered` when it was decided
-    occurrence: str = ""  # the source's own id for it that never comes again
     seqs: dict[str, int] = field(default_factory=dict)  # source -> the newest `seq` whose content was taken
     ordered_by: str = ""  # who gave an alarm by hand: `person:<id>` or `key:<name>`
     burst_at: float = 0.0  # it was one too many of its caller, and IT heard so
     closed_at: float | None = None
     closed_by: str = ""
+    opened_rev: int = 0  # the revision with which it opened again; an end by the word of an earlier one is late
     rings: int = 1  # how often an iPhone rings while its owner does not answer
     pushes: dict[PushKey, Push] = field(default_factory=dict)
     other: dict[str, Any] = field(default_factory=dict)  # what a newer version wrote; it is handed on
@@ -345,13 +348,16 @@ class Incident:
         self._may_see(ring)
         self._may_see({d.person_id for d in directory.devices if d.device_id in device_ids})
         edited = bool(self.content) and content != self.content
-        tell = edited or opened_again
+        # A phone that shows the end of an alarm keeps showing it.
+        tell = (edited or opened_again) and self.closed_at is None
         updates: dict[Phone, int] = {
             (p, d): newest[p, d].r for p, d in self._known(directory, newest) if tell and (p, d) not in phones
         }
         self.content = dict(content)
         if first or edited or phones:
             self._next_rev(now)
+        if opened_again:
+            self.opened_rev = self.rev
         return [
             *self._add(self.kind, phones, event, at, r=self._ring_numbers(phones), directory=directory),
             *self._add(UPDATE, updates, event, at, r=updates, directory=directory),
@@ -363,12 +369,31 @@ class Incident:
         wait stop (`take`)."""
         self.closed_at, self.closed_by = at, by
         self._next_rev(now)
+        return self._say_end(directory, event, at)
+
+    def _say_end(self, directory: Directory, event: str, at: float) -> list[Push]:
         newest, holders = self.newest(), self.holders()
         phones: dict[Phone, int] = {}
         for d in directory.devices:
             if (phone := (d.person_id, d.device_id)) in holders and d.proto >= R_PROTO:
                 phones[phone] = newest[phone].r if phone in newest else 1
         return self._add(ENDED, phones, event, at, r=phones, directory=directory)
+
+    def correct(
+        self, directory: Directory, event: str, said: dict[str, Any], new: Iterable[Push], now: float
+    ) -> list[Push]:
+        """Phones got the words `said` from the memory of a process that did not know the state of now: without a tone
+        they hear what holds. `new`: pushes that bring it already."""
+        event = f"{event[:EVENT_ID]}~"
+        if self.closed_at is not None:
+            return self._say_end(directory, event, now)
+        if said == self.content:
+            return []
+        newest, has_it = self.newest(), {(p.person_id, p.device_id) for p in new}
+        phones: dict[Phone, int] = {
+            phone: newest[phone].r for phone in self._known(directory, newest) if phone not in has_it
+        }
+        return self._add(UPDATE, phones, event, now, r=phones, directory=directory)
 
     def _remember(self, directory: Directory) -> None:
         """For `reason`. Whose phones were called, and who left the roster since, keeps the earlier one."""
@@ -442,8 +467,9 @@ class Incident:
     # -- iPhones that ring again --------------------------------------------------------
 
     def next_rings(self) -> list[tuple[float, Push]]:
-        """When each iPhone that rang rings once more, and that push. What is due after the alarm is TTL_S old does
-        not come."""
+        """When each iPhone that rang rings once more, and that push. The number of rings and the TTL_S are those of the
+        call that rang it: a test that becomes real, or a group called later, has its own. So `r` can be higher than
+        `rings`."""
         if self.rings < 2 or self.kind != ALARM or self.closed_at is not None:
             return []
         of: dict[Phone, list[Push]] = {}
@@ -460,7 +486,7 @@ class Incident:
             at = max(min(taken) + AGAIN_S * more, max(taken) + AGAIN_GAP_S)
             if at - first.at < TTL_S:
                 # The same event for the same ring: two processes that both make it make one.
-                event = f"{first.event[:29]}+{more}"
+                event = f"{first.event[:EVENT_ID]}+{more}"
                 ring = Push(event, self.alarm_id, self.rev, ALARM, first.person_id, first.device_id, first.at)
                 ring.owner, ring.phone, ring.r = first.owner, first.phone, max(p.r for p in theirs) + 1
                 due.append((at, ring))

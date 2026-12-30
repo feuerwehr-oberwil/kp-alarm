@@ -496,7 +496,7 @@
           "crew"
         ],
         "summary": "End Alarm",
-        "description": "An officer ends an alarm that they got: phones say so without a tone, and nobody rings for it any more. A\nfurther group opens it again. An answer that comes later still counts.",
+        "description": "An officer ends an alarm that they got: phones say so without a tone, and nobody rings for it any more. A\nfurther group opens it again: then a repeat of this call answers 409 ``alarm_reopened``. An answer that comes later still counts.",
         "operationId": "end_alarm_api_crew_alarms__alarm_id__end_post",
         "parameters": [
           {
@@ -526,6 +526,16 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndIn"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3177,6 +3187,16 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndIn"
+              }
+            }
+          }
+        },
         "responses": {
           "204": {
             "description": "Successful Response"
@@ -3357,6 +3377,21 @@
             "type": "array",
             "title": "Not Rung"
           },
+          "rev": {
+            "type": "integer",
+            "title": "Rev"
+          },
+          "unknown_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unknown Codes"
+          },
+          "failed": {
+            "type": "boolean",
+            "title": "Failed"
+          },
           "ordered_by": {
             "anyOf": [
               {
@@ -3407,6 +3442,9 @@
           "counts",
           "people",
           "not_rung",
+          "rev",
+          "unknown_codes",
+          "failed",
           "ordered_by",
           "closed_at",
           "closed_by",
@@ -3686,6 +3724,10 @@
           "nothing": {
             "type": "integer",
             "title": "Nothing"
+          },
+          "failed": {
+            "type": "boolean",
+            "title": "Failed"
           }
         },
         "type": "object",
@@ -3699,7 +3741,8 @@
           "answered",
           "rang",
           "shown",
-          "nothing"
+          "nothing",
+          "failed"
         ],
         "title": "AlarmProof",
         "description": "One alarm, and how many of its people are proved to have got it. Each person counts once, by their ``Sign``."
@@ -4654,7 +4697,6 @@
           "title": {
             "type": "string",
             "maxLength": 200,
-            "minLength": 1,
             "title": "Title"
           },
           "address": {
@@ -4784,6 +4826,21 @@
         ],
         "title": "DispatchOut",
         "description": "To how many phones the alarm was sent. Sent is not received: ``GET …/alarms/{id}/answers`` says who\nconfirmed it. ``mode`` other than ``live`` = no phone rings."
+      },
+      "EndIn": {
+        "properties": {
+          "rev": {
+            "type": "integer",
+            "exclusiveMaximum": 9.223372036854776e+18,
+            "minimum": 0.0,
+            "title": "Rev"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rev"
+        ],
+        "title": "EndIn"
       },
       "EventOut": {
         "properties": {
@@ -5898,7 +5955,6 @@
           "title": {
             "type": "string",
             "maxLength": 200,
-            "minLength": 1,
             "title": "Title"
           },
           "text": {

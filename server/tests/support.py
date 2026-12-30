@@ -1,10 +1,11 @@
 """An invented station for the tests: its people, phones and files, and the settings of one test."""
 
+import asyncio
 import base64
 import hashlib
 import json
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -193,3 +194,11 @@ def invitation(who: Person | None = None, **over: Any) -> dict[str, Any]:
     """The body of one click on «Einladen»: one person, or everybody without a phone."""
     target = {"person_id": str(who.id)} if who else {"all_without_phone": True}
     return {"operation_id": str(uuid.uuid4()), **target, **over}
+
+
+async def until(done: Callable[[], Any]) -> None:
+    for _ in range(500):
+        if done():
+            return
+        await asyncio.sleep(0.01)
+    raise TimeoutError

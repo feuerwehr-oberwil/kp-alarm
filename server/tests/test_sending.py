@@ -6,8 +6,10 @@ import contextlib
 import json
 import time
 import uuid
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
+from unittest.mock import AsyncMock
 
 import asyncpg
 import httpx
@@ -35,6 +37,7 @@ from tests.support import (
     key_of,
     person,
     sign_in,
+    until,
 )
 from tests.test_intake import BOTH, fire, later
 
@@ -69,6 +72,7 @@ async def check(google) -> None:
             await process._check(book.Check(one.alarm_id, one.check_at))
 
 
+PROOF = "/api/admin/alarms/proof"
 JSON = {"Content-Type": "application/json"}
 
 
@@ -162,6 +166,27 @@ async def test_an_alarm_that_rings_nobody_is_told_at_once(client, google, villag
     assert google.told == ["Alarm A-1: niemand wurde alarmiert"]
 
 
+async def test_an_alarm_that_no_phone_got_is_one_notice(client, google, village, db):
+    gone = (404, {"error": {"details": [{"errorCode": "UNREGISTERED"}]}})
+    google.answers = {"anna": [gone], "beat": [(400, {})]}
+    await put(client)
+    await google.settled()
+    await notices()
+    assert google.told == ["Alarm A-1: Google lehnt Pushes ab (HTTP 400) · kein Handy erreicht"]
+
+
+async def test_a_notice_about_nobody_that_did_not_go_out_comes_later(client, google, village, db, monkeypatch):
+    for one in village.values():
+        one.rings = False
+    await db.commit()
+    with monkeypatch.context() as m:
+        m.setattr(ringing.sender()._station, "tell", AsyncMock(return_value=False))
+        await put(client)
+        await notices()
+    await check(google)
+    assert google.told == ["Alarm A-1: niemand wurde alarmiert"]
+
+
 async def test_many_alarms_of_one_source_are_told_once_and_never_refused(client, google):
     for n in range(9):
         r = await client.put(f"/api/intake/alarms/B-{n}", json=fire(), headers=bearer(SOURCE_KEY))
@@ -209,7 +234,7 @@ async def test_an_unknown_code_is_told(client, google, village, db):
     await notices()
     assert len(google.told) == 1  # at once, and not again with the check
     await check(google)
-    assert google.told == ["Alarm A-1: Gruppe «ric-9» unbekannt – alle alarmiert (4 Handys)"]
+    assert google.told == ["Alarm A-1: 1 unbekannter Code – alle alarmiert (4 Handys)"]
 
 
 async def test_a_dead_token_goes_and_a_new_one_rings_at_once(client, google, db, monkeypatch):
@@ -383,6 +408,59 @@ async def test_a_crash_between_the_row_and_the_push_loses_no_alarm(client, googl
     assert google.took() == [] and await outcomes(db) == {"anna": "sent", "beat": "sent"}
 
 
+async def test_after_a_kill_the_next_process_rings_soon(client, google, village, monkeypatch):
+    """In real time, with a second for each wait: the row is there, and its process is gone before the first push."""
+    assert book.LEASE_S + sending.TAKE_S <= 15
+    monkeypatch.setattr(book, "LEASE_S", 1)
+    monkeypatch.setattr(sending, "TAKE_S", 1)
+    monkeypatch.setattr(ringing.sender(), "_carry_out", lambda *_: None)
+    killed = time.monotonic()
+    await put(client)
+    process = google.crash()
+    process.spawn("maintain", process.maintain())
+    await until(lambda: len(google.messages) == 2)
+    assert time.monotonic() - killed < 3
+    assert google.took() == BOTH
+
+
+async def test_a_slow_push_stays_with_its_process(client, google, village, monkeypatch):
+    """Longer than the lease: the process says that it is still there, also to itself."""
+    monkeypatch.setattr(book, "LEASE_S", 0.6)
+    monkeypatch.setattr(sending, "HOLD_S", 0.1)
+    first, other = ringing.sender(), google.process()
+    await other._read()
+    google.lost = {"anna", "beat"}
+    await put(client)
+    for _ in range(12):
+        await asyncio.sleep(0.1)
+        await other.take()
+        await first.take()
+    assert google.took() == BOTH
+
+
+async def test_checks_leave_room_for_an_alarm(client, google, village):
+    process = ringing.sender()
+    one = next(iter(process._phones.values()))
+    google.lost = {"anna"}
+    asking = asyncio.create_task(process.send_check([replace(one, device_id=f"p-{n}") for n in range(300)]))
+    await until(lambda: google.messages)
+    await asyncio.sleep(0.3)
+    assert len(google.messages) <= sending.CONNECTIONS / 2
+    asking.cancel()
+
+
+async def test_only_a_first_ring_waits_for_nothing_else(client, google, village, monkeypatch):
+    """Every place for checks, repeats and updates is taken by slow ones."""
+    monkeypatch.setattr(ringing.sender(), "_background", asyncio.Semaphore(0))
+    await put(client, "RIC-1")
+    await until(lambda: len(google.messages) == 2)
+    await put(client, "RIC-1", address="Beispielweg 2")
+    await put(client, "RIC-1", "RIC-2", address="Beispielweg 2")
+    await until(lambda: len(google.messages) > 2)
+    await asyncio.sleep(0.2)
+    assert google.took() == [("anna", "alarm"), ("beat", "alarm"), ("carla", "alarm")]
+
+
 async def test_the_next_process_sends_what_a_shutdown_left(client, google, monkeypatch):
     monkeypatch.setattr(sending, "SHUTDOWN_S", 0.2)
     google.hangs = {"beat"}
@@ -550,11 +628,17 @@ async def test_what_the_database_refuses_holds_up_no_other_alarm(client, google,
     await google.settled()
     assert r.status_code == 200 and google.took() == [("beat", "alarm"), ("carla", "alarm")]
     beat = await sign_in(db, village["beat"])
-    assert [a["title"] for a in (await beat.get("/api/crew/alarms")).json()] == ["Brand klein"]
-    assert process._unwritten == [] and process._copies == [] and process._results == {}
+    assert [a["title"] for a in (await beat.get("/api/crew/alarms")).json()] == ["Brand klein", "Alarm"]
+    assert process._unwritten == [] and process._results == {}
     await notices()
     assert [t for t in google.told if "nimmt ihn nicht an" in t] == [google.told[0]]
     assert "Rauch" not in str(google.told)
+    # nothing of it waits, and the year's proof has the gap
+    assert (await db.scalars(select(SendAlarm.number))).all() == ["A-2"]
+    assert {p.alarm_id for p in await db.scalars(select(SendPush))} == {r.json()["alarm_id"]}
+    page = await admin_browser(db)
+    proof = {a["number"]: (a["failed"], a["people"], a["nothing"]) for a in (await page.get(PROOF)).json()}
+    assert proof == {"A-1": (True, 2, 2), "A-2": (False, 2, 2)}
     # by hand the refusal is certain: nothing was sent
     who = [str(village["anna"].id)]
     content = {**CONTENT, "text": bad}

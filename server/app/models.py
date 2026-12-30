@@ -276,6 +276,8 @@ class Alarm(Base):
     #: when somebody ended it, and who, like ``ordered_by``
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     closed_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    #: it rang, and the database refused what it said
+    failed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
 
 
 class Comparison(Base):

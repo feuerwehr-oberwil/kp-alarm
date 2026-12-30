@@ -21,7 +21,7 @@ from pydantic import (
 
 from ..settings import PushMode
 from ..station.area import HomeArea
-from ..texts import CleanModel
+from ..texts import CleanModel, titled
 from .people import PhoneState
 
 Platform = Literal["android", "ios", "web"]
@@ -267,6 +267,11 @@ class AlarmOut(BaseModel):
     next_group: str | None
 
 
+class EndIn(BaseModel):
+    #: ``rev`` of the alarm that the person saw. A further group that opened it again after that keeps it open.
+    rev: int = Field(ge=0, lt=2**63)
+
+
 class AnswerIn(BaseModel):
     answer: Answer
     #: when it was pressed; the newest wins
@@ -382,7 +387,7 @@ class DispatchIn(ExpectedMode):
     external_ref: str = Field(min_length=8, max_length=200)
     #: a ``test`` rings the same, and phones show it as a test that asks for no answer
     kind: AlarmKind = "alarm"
-    title: str = Field(min_length=1, max_length=200)
+    title: Annotated[str, titled("Alarm")] = Field(max_length=200)
     address: str = Field(default="", max_length=200)
     text: str = Field(default="", max_length=4000)
     lat: FiniteFloat | None = None
@@ -514,7 +519,7 @@ class MessageIn(CleanModel):
     """An officer gives ``group_keys``; a program also ``external_ref`` and may name people."""
 
     external_ref: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._:-]{1,200}$")
-    title: str = Field(min_length=1, max_length=200)
+    title: Annotated[str, titled("Mitteilung")] = Field(max_length=200)
     text: str = Field(default="", max_length=4000)
     group_keys: list[str] = Field(default_factory=list, max_length=500)
     person_external_ids: list[str] = Field(default_factory=list, max_length=5000)

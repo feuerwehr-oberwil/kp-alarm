@@ -33,8 +33,9 @@ curl -X PUT https://alarm.example.org/api/intake/alarms/2041 -H "Authorization: 
 - A code that no group has, no code, or a group without a phone rings everybody. A group in which the station rings
   nobody stays silent.
 - After 100 minutes without a word the same number is a new alarm.
-- `occurrence` (optional): the source's own id of the incident that never comes again. It becomes the `alarm_id`, so two
-  servers that hear the same source ring for one alarm.
+- `occurrence` (optional): the source's own id of the incident that never comes again. It is the `alarm_id`, whatever the
+  number is, so two servers that hear the same source ring for one alarm. ⚠️ A source that begins to send it for an alarm
+  that is open by its number rings for it again.
 - `seq` (optional): a number that grows with each change the source makes. Words with a lower one than before are late:
   they change no address and no text, and their codes still ring.
 - Codes of test groups only make a `test`: it rings, and the pages say that it is no real one. Any other code makes the
@@ -42,7 +43,8 @@ curl -X PUT https://alarm.example.org/api/intake/alarms/2041 -H "Authorization: 
 - Characters that Postgres does not take are removed.
 
 An officer ends an alarm that they got with `POST /api/crew/alarms/{alarm_id}/end`, an admin any alarm with
-`POST /api/admin/alarms/{alarm_id}/end`. Phones that have it say so without a tone. The source's repeats and corrections do
+`POST /api/admin/alarms/{alarm_id}/end`. The body `{"rev"}` names the alarm as the person saw it, so a call that is sent
+again never ends one that opened since. Phones that have it say so without a tone. The source's repeats and corrections do
 not open it again; a further code does. An answer that comes later still counts.
 
 ### What a phone gets
@@ -55,13 +57,15 @@ the phone; `id|rev|k|ts|r` is signed with it. `push/push_vector.json` is one, to
 - `k`: `alarm`, `test`, `message`; without a tone `update` (new words), `ended` and `check` (the phone answers with its
   checks; it has no text).
 - With `IPHONE_RINGS` 2 or 3 an iPhone gets the alarm again after 35 and 70 seconds, with `r` 2 and 3. Not when its
-  owner answered, is switched off or muted, when the alarm is over, or for a test.
+  owner answered, is switched off or muted, when the alarm is over, or for a test. This counts from the call that rang the
+  phone, for ten minutes: a test that becomes real begins anew, so `r` can be higher than 3.
 - An app that did not say `proto` 2 or higher gets a push without `r`, signed as `id|rev|k|ts`, never rings again and
   hears nothing of the end.
 
 ### Notices
 
-At once: a code that no group has, a group without a phone that rings, nobody rung, a phone that Google refuses, more
+At once: codes that no group has (how many; the admin page has the words), a group without a phone that rings, nobody rung
+or reached, a phone that Google refuses, an alarm that the database refuses, more
 than 5 new alarms in 10 minutes from one source, key or admin (once an hour; nothing is refused), and Google not taking
 our sign-in for 5 minutes. After 3 minutes: fewer than `NOTICE_BELOW_PERCENT` of the people whom the alarm should ring
 confirmed it, by a phone that rang or an answer. Who has no phone counts as not confirmed. A notice about an alarm has the
@@ -160,6 +164,7 @@ Phones, `/api/crew/`:
 | --- | --- | --- |
 | `absence_over` | 422 | the absence is over already |
 | `absence_unknown` | 404 | no absence of this member |
+| `alarm_reopened` | 409 | a further group opened the alarm again after the `rev` that this end names; it goes on |
 | `answer_closed` | 409 | the time to answer a question is over |
 | `attachment_unknown` | 404 | attachment unknown |
 | `bad_invite` | 401 | the link is used or too old |
@@ -206,8 +211,12 @@ process run until the new one is healthy.
 
 ## Known limits
 
+- During the first deploy of this version the old process still runs for up to 30 seconds and drops the new fields of open
+  alarms. Deploy it while no alarm is open.
 - A server that starts while the database is down rings nobody until it is back. The source has to repeat its alarm.
-- A phone can ring twice when the server dies while it sends. In doubt it rings.
+- An app from before `r` can ring twice when the server dies while it sends. In doubt it rings.
+- When a process is killed, another one takes up what it had to send within about 15 seconds.
+- What a process decides without the database is decided again when that is back, by what other processes stored since.
 - While the database is down, two servers at once (during a deploy) can show one alarm twice, unless its source sends an
   `occurrence`.
 
@@ -216,6 +225,8 @@ process run until the new one is healthy.
 The folder runs without the rest of the server: it imports nothing else of it and reads no setting. Give `Sender` a
 `Station` (`store.py`). What changed for such a program:
 
+- **`Copy`:** new `revs` (each revision that phones can have, for receipts) and `failed` (it rang and the database refused
+  it: `keep` gets it with no words, and must not write over what it has).
 - **Tables:** `send_pushes` has two more columns, `r` and `phone`; migration `0004` has them. The tables stand on
   `app.sending.base.Base`.
 - **`Station`:** `rang` returns person to the newest `r` they confirmed, no longer a set; who answered counts too.
@@ -223,8 +234,8 @@ The folder runs without the rest of the server: it imports nothing else of it an
   again for them too.
 - **`Device`:** `checks` (only kept) and `proto`. ⚠️ Pass the `proto` of the phone: below 2 it gets a push without `r`, no
   `ended`, and never rings again.
-- **`Sender`:** `iphone_rings=1`, `notice_below=70`; `intake(…, occurrence, seq)`, `dispatch(…, by)`, and new `end` and
-  `send_check`.
+- **`Sender`:** `iphone_rings=1`, `notice_below=70`; `intake(…, occurrence, seq)`, `dispatch(…, by)`, and new `end` (with
+  the `rev` that the person saw) and `send_check`.
 - **Ids:** opaque. The one of a message ends in `~news`, no longer begins with `news-`. Give `occurrence` to ring for the
   same alarm as another server.
 - **State:** a process keeps the fields of an open alarm that it does not know, so a newer one can run beside it. ⚠️ A

@@ -113,11 +113,9 @@ class Store:
         async with self.session() as session:
             return await self._station.directory(session)
 
-    async def step(
-        self, events: Sequence[Event], results: Iterable[Push], copies: Sequence[Copy], memory: Book
-    ) -> Step:
-        """Apply `events` after the `results` of pushes that this process sent and the `copies` that it could
-        not store. Returns the open alarms as they are now, and what each event asks for."""
+    async def step(self, events: Sequence[Event], results: Iterable[Push], memory: Book) -> Step:
+        """Apply `events` after the `results` of pushes that this process sent. Returns the open alarms as they are
+        now, and what each event asks for."""
         results = list(results)
         book = Book(memory.owner, memory.mode, memory.rings)
         async with self.session() as session:
@@ -131,7 +129,7 @@ class Store:
             now = time.time()
             directory = await self._station.directory(session) if events else None
             named = {e[name] for e in events for name in ("alarm_id", "occurrence") if e.get(name)}
-            named |= {p.alarm_id for p in results}
+            named |= {p.alarm_id for p in results} | {e["sent"].alarm_id for e in events if e.get("sent")}
             found = await session.scalars(
                 select(SendAlarm).where(
                     or_(
@@ -148,8 +146,6 @@ class Store:
 
             for push in results:
                 book.put(push, memory.open.get(push.alarm_id))
-            for copy in copies:
-                await self._station.keep(session, copy)
             done = [book.apply(event, directory, now) for event in events]
             for each in (each for part in done for each in part):
                 if isinstance(each, Order) and each.copy:
@@ -176,6 +172,10 @@ class Store:
             if new:
                 await session.execute(insert(SendPush), new)
         return Step(book, directory, done)
+
+    async def keep(self, copy: Copy) -> None:
+        async with self.session() as session:
+            await self._station.keep(session, copy)
 
     async def first(self, alarm_id: str) -> Incident | None:
         """This alarm by hand, in any mode. ⚠️ Waits for a step that runs: it can be the one that stores it."""

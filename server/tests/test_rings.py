@@ -2,7 +2,6 @@
 
 import asyncio
 import time
-from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -15,7 +14,7 @@ from app.sending import book, rules
 from app.sending import sender as sending
 from app.sending.tables import SendPush
 from tests.google import decrypt
-from tests.support import SOURCE_KEY, admin_browser, bearer, configure, group, set_groups, sign_in
+from tests.support import SOURCE_KEY, admin_browser, bearer, configure, group, set_groups, sign_in, until
 from tests.test_intake import BOTH, fire, later
 from tests.test_sending import no_database
 
@@ -31,12 +30,14 @@ async def take(google, process: sending.Sender | None = None) -> None:
     await google.settled()
 
 
-async def until(done: Callable[[], Any]) -> None:
-    for _ in range(500):
-        if done():
-            return
-        await asyncio.sleep(0.01)
-    raise TimeoutError
+async def rev_of(alarm_id: str) -> int:
+    alarm = await ringing.sender().decided(alarm_id)
+    assert alarm
+    return alarm.rev
+
+
+async def end(alarm_id: str, who) -> None:
+    await ringing.end(alarm_id, who.id, await rev_of(alarm_id))
 
 
 async def says(db, who, alarm_id: str, answer: str = "coming") -> int:
@@ -128,6 +129,18 @@ async def test_an_iphone_rings_again_by_itself(client, google, iphone, monkeypat
     assert google.rings() == [("anna", 1), ("anna", 2), ("anna", 3), ("beat", 1)]
 
 
+async def test_a_repeat_waits_for_its_place(client, google, iphone, monkeypatch):
+    """It must not take the one of a first ring."""
+    await put(client)
+    await google.settled()
+    google.messages.clear()
+    monkeypatch.setattr(iphone, "_background", asyncio.Semaphore(0))
+    later(monkeypatch, 36)
+    await iphone.take()
+    await asyncio.sleep(0.2)
+    assert google.rings() == []
+
+
 async def test_an_older_app_rings_once(client, google, iphone, db, monkeypatch):
     """It knows no `r`, and could take the second ring for another alarm."""
     await db.execute(update(Device).where(Device.id == "phone-anna").values(proto=None))
@@ -148,7 +161,7 @@ async def test_an_older_app_gets_the_push_that_it_can_open(client, google, offic
     (old,) = [m["data"] for m in google.messages if m["token"] == "token-beat"]
     assert "r" not in old and decrypt(old)["title"] == "Brand klein"
     google.messages.clear()
-    await officer.post(f"/api/crew/alarms/{alarm_id}/end")
+    await officer.post(f"/api/crew/alarms/{alarm_id}/end", json={"rev": await rev_of(alarm_id)})
     await google.settled()
     assert google.took() == [("anna", "ended")]
 
@@ -171,7 +184,7 @@ async def test_who_need_not_hear_it_again_does_not(client, google, iphone, villa
     if why in ("answered", "not coming"):
         assert await says(db, anna, alarm_id, "coming" if why == "answered" else "not_coming") == 200
     elif why == "ended":
-        await ringing.end(alarm_id, anna.id)
+        await end(alarm_id, anna)
         await google.settled()
     elif why == "muted":
         await db.execute(update(Device).where(Device.id == "phone-anna").values(muted=True))
@@ -273,10 +286,43 @@ async def test_the_rings_go_on_after_a_kill(client, google, iphone, db, monkeypa
     monkeypatch.setattr("time.time", lambda: now + 36 + book.LEASE_S + 1)
     await take(google, process)
     # the same ring again when nobody knows whether it arrived: the phone tells them apart
-    assert google.rings() == (THREE if dies == "before the row" else TWO)
+    assert google.rings() == ([] if dies == "before the row" else TWO)
     monkeypatch.setattr("time.time", lambda: now + 36 + book.LEASE_S + 40)
     await take(google, process)
-    assert google.rings() == ([] if dies == "before the row" else THREE)
+    assert google.rings() == THREE
+
+
+async def test_a_test_that_becomes_real_has_its_own_rings(client, google, iphone, village, db, monkeypatch):
+    """Of the real one an iPhone hears three, though the test was the first ring of the phone."""
+    await set_groups(db, [group("t1", "1", codes=["RIC-T"], kind="test"), group("g1", "2", codes=["RIC-1"])])
+    await put(client, "RIC-T")
+    await google.settled()
+    now = time.time()
+    monkeypatch.setattr("time.time", lambda: now + rules.TTL_S)
+    google.messages.clear()
+    await put(client, "RIC-1")
+    await google.settled()
+    for seconds in (36, 72, 110):
+        monkeypatch.setattr("time.time", lambda s=seconds: now + rules.TTL_S + s)
+        await take(google)
+    assert google.rings() == [("anna", 2), ("anna", 3), ("anna", 4), ("beat", 1)]
+
+
+async def test_a_phone_that_went_back_to_an_older_app_hears_no_end(client, google, officer, village, db, monkeypatch):
+    alarm_id = (await put(client)).json()["alarm_id"]
+    await google.settled()
+    google.messages.clear()
+    monkeypatch.setattr(sending, "FRESH_S", 0)
+    monkeypatch.setattr(ringing.sender(), "_carry_out", lambda *_: None)
+    await end(alarm_id, village["anna"])
+    await db.execute(update(Device).where(Device.id == "phone-beat").values(proto=None))
+    await db.commit()
+    later(monkeypatch, book.LEASE_S + 1)
+    await take(google, google.crash())
+    assert google.took() == [("anna", "ended")]
+    old = (await db.scalars(select(Device).where(Device.id == "phone-beat"))).one()
+    await db.refresh(old)
+    assert await ringing.send_check([old]) == {}
 
 
 async def test_a_ring_whose_answer_was_lost_is_sent_as_the_same_one(client, google, iphone, monkeypatch):
@@ -343,14 +389,16 @@ async def test_an_officer_ends_an_alarm(client, google, officer, village, db):
     await google.settled()
     assert google.took() == [("anna", "alarm")]
     beat = await sign_in(db, village["beat"])
-    assert (await beat.post(f"/api/crew/alarms/{alarm_id}/end")).status_code == 403
-    assert (await officer.post("/api/crew/alarms/A-9/end")).status_code == 404
-    r = await officer.post(f"/api/crew/alarms/{alarm_id}/end")
+    assert (
+        await beat.post(f"/api/crew/alarms/{alarm_id}/end", json={"rev": await rev_of(alarm_id)})
+    ).status_code == 403
+    assert (await officer.post("/api/crew/alarms/A-9/end", json={"rev": 1})).status_code == 404
+    r = await officer.post(f"/api/crew/alarms/{alarm_id}/end", json={"rev": await rev_of(alarm_id)})
     await google.settled()
     assert r.json()["closed_at"] and r.json()["open"] is False
     # only the phone that got the alarm
     assert google.took() == [("anna", "ended")]
-    again = await officer.post(f"/api/crew/alarms/{alarm_id}/end")
+    again = await officer.post(f"/api/crew/alarms/{alarm_id}/end", json={"rev": await rev_of(alarm_id)})
     assert again.json()["closed_at"] == r.json()["closed_at"]
     # the source goes on: nobody rings, and nothing takes the end off the phones
     await put(client)
@@ -365,13 +413,42 @@ async def test_an_officer_ends_an_alarm(client, google, officer, village, db):
 
 async def test_a_further_code_opens_it_again(client, google, officer, village, db):
     alarm_id = (await put(client)).json()["alarm_id"]
-    await officer.post(f"/api/crew/alarms/{alarm_id}/end")
+    await officer.post(f"/api/crew/alarms/{alarm_id}/end", json={"rev": await rev_of(alarm_id)})
     await google.settled()
     google.messages.clear()
     assert (await put(client, "RIC-1", "RIC-2")).json()["alarm_id"] == alarm_id
     await google.settled()
     assert google.took() == [("anna", "update"), ("beat", "update"), ("carla", "alarm")]
     assert (await officer.get(f"/api/crew/alarms/{alarm_id}")).json()["open"] is True
+
+
+async def test_an_end_that_is_sent_again_leaves_the_alarm_that_opened_since(client, google, officer, village, db):
+    alarm_id = (await put(client)).json()["alarm_id"]
+    saw = {"rev": await rev_of(alarm_id)}
+    path = f"/api/crew/alarms/{alarm_id}/end"
+    assert (await officer.post(path, json=saw)).json()["open"] is False
+    assert (await officer.post(path, json=saw)).status_code == 200
+    await put(client, "RIC-1", "RIC-2")
+    late = await officer.post(path, json=saw)
+    assert (late.status_code, late.json()["detail"]["code"]) == (409, "alarm_reopened")
+    now = (await officer.get(f"/api/crew/alarms/{alarm_id}")).json()
+    assert now["open"] is True
+    assert (await officer.post(path, json={"rev": now["rev"]})).json()["open"] is False
+
+
+async def test_a_late_address_does_not_hold_back_the_end(client, google, officer, village, db, monkeypatch):
+    """The process is gone with the end on its way. The next one still tells it, with the new words stored."""
+    alarm_id = (await put(client)).json()["alarm_id"]
+    await google.settled()
+    google.messages.clear()
+    monkeypatch.setattr(ringing.sender(), "_carry_out", lambda *_: None)
+    await end(alarm_id, village["anna"])
+    await put(client, address="Beispielweg 2")
+    assert (await officer.get(f"/api/crew/alarms/{alarm_id}")).json()["address"] == "Beispielweg 2"
+    process = google.crash()
+    later(monkeypatch, book.LEASE_S + 1)
+    await take(google, process)
+    assert google.took() == [("anna", "ended"), ("beat", "ended")]
 
 
 async def test_an_alarm_that_still_waits_does_not_ring_after_the_end(client, google, officer, monkeypatch):
@@ -382,7 +459,7 @@ async def test_an_alarm_that_still_waits_does_not_ring_after_the_end(client, goo
     await google.settled()
     google.answers = {}
     google.messages.clear()
-    await officer.post(f"/api/crew/alarms/{alarm_id}/end")
+    await officer.post(f"/api/crew/alarms/{alarm_id}/end", json={"rev": await rev_of(alarm_id)})
     await google.settled()
     for seconds in (5, 45, 90):
         later(monkeypatch, seconds)
@@ -402,7 +479,7 @@ async def test_the_end_follows_the_alarm_that_is_on_its_way(client, google, offi
 
     monkeypatch.setattr(process, "_push_one", slow)
     alarm_id = (await put(client)).json()["alarm_id"]
-    await ringing.end(alarm_id, village["anna"].id)
+    await end(alarm_id, village["anna"])
     go.set()
     await google.settled()
     # it was over before the first try
@@ -414,7 +491,7 @@ async def test_a_crash_after_the_end_loses_it_for_no_phone(client, google, offic
     await google.settled()
     google.messages.clear()
     monkeypatch.setattr(ringing.sender(), "_carry_out", lambda *_: None)
-    await ringing.end(alarm_id, village["anna"].id)
+    await end(alarm_id, village["anna"])
     process = google.crash()
     later(monkeypatch, book.LEASE_S + 1)
     await take(google, process)
@@ -425,16 +502,63 @@ async def test_an_admin_ends_an_alarm_of_others_and_sees_who_did_what(client, go
     page = await admin_browser(db, village["dora"])
     order = {"expected_mode": "live", "external_ref": "nachalarm-1", "title": "Nachalarm", "group_keys": ["g1"]}
     alarm_id = (await page.post("/api/admin/dispatch", json=order)).json()["alarm_id"]
-    assert (await page.post(f"/api/admin/alarms/{alarm_id}/end")).status_code == 204
+    assert (
+        await page.post(f"/api/admin/alarms/{alarm_id}/end", json={"rev": await rev_of(alarm_id)})
+    ).status_code == 204
     await google.settled()
     seen = (await page.get(f"/api/admin/alarms/{alarm_id}/answers")).json()
     assert (seen["ordered_by"], seen["closed_by"]) == ("Muster Dora", "Muster Dora") and seen["closed_at"]
     # a repeat by somebody else changes neither
     other = await admin_browser(db)
     await other.post("/api/admin/dispatch", json=order)
-    await other.post(f"/api/admin/alarms/{alarm_id}/end")
+    await other.post(f"/api/admin/alarms/{alarm_id}/end", json={"rev": await rev_of(alarm_id)})
     assert (await db.scalars(select(Alarm.ordered_by))).all() == [f"person:{village['dora'].id}"]
     assert (await page.get(f"/api/admin/alarms/{alarm_id}/answers")).json()["closed_by"] == "Muster Dora"
+
+
+# --- two processes, one without the database -----------------------------------------------------
+
+
+@pytest.mark.parametrize("ended", [False, True])
+async def test_what_the_database_has_wins_over_the_memory_of_a_process(client, google, officer, village, db, ended):
+    """A process that lost the database hears late words and tells them. The alarm keeps the newest ones, phones get
+    them again, and their receipts of what they got in between count."""
+    process, other = ringing.sender(), google.process()
+    await other._read()
+    alarm_id = (await put(client, address="Weg 1", seq=1)).json()["alarm_id"]
+    await google.settled()
+    ringing.use(other)
+    await put(client, address="Weg 4", seq=4)
+    if ended:
+        await end(alarm_id, village["anna"])
+    await google.settled()
+    google.messages.clear()
+
+    async def away(*_: Any) -> None:
+        raise OSError
+
+    step, process.store.step = process.store.step, away  # type: ignore[method-assign]
+    ringing.use(process)
+    for n in (2, 3):
+        assert (await put(client, address=f"Weg {n}", seq=n)).status_code == 503
+        await google.settled()
+    between = {int(m["data"]["rev"]) for m in google.messages}
+    assert decrypt(google.messages[-1]["data"])["address"] == "Weg 3"
+    google.messages.clear()
+    process.store.step = step  # type: ignore[method-assign]
+    await take(google)
+    seen = (await officer.get(f"/api/crew/alarms/{alarm_id}")).json()
+    assert seen["address"] == "Weg 4" and bool(seen["closed_at"]) is ended
+    assert seen["rev"] == await rev_of(alarm_id) > max(between)
+    newest = {m["token"]: m["data"] for m in sorted(google.messages, key=lambda m: int(m["data"]["rev"]))}
+    assert len(newest) == 2
+    for data in newest.values():
+        assert int(data["rev"]) > max(between) and data["k"] == ("ended" if ended else "update")
+        assert decrypt(data)["address"] == "Weg 4"
+    receipt = {"alarm_id": alarm_id, "device_id": "phone-anna", "rang": False, "received_at": seen["dispatched_at"]}
+    r = await officer.post("/api/crew/receipts", json=[{**receipt, "rev": rev} for rev in between])
+    assert r.json()["stored"] == len(between)
+    assert not await process.store.is_due("live")
 
 
 # --- a check, and what admins see -----------------------------------------------------------------
@@ -490,16 +614,45 @@ async def test_the_proof_counts_each_person_once_by_the_best_sign(client, google
     ]
 
 
-async def test_an_iphone_with_critical_alerts_proves_that_it_rang(client, google, village, db):
-    await db.execute(update(Device).where(Device.id == "phone-anna").values(platform="ios", checks={"loud": True}))
+async def test_the_proof_takes_only_a_word_about_the_alarm(client, google, village, officer, db):
+    """A test that became real, and a phone that only heard of the end, prove nothing. An iPhone never proves a ring."""
+    await set_groups(db, [group("g1", "2", codes=["RIC-1"]), group("t1", "1", "4", codes=["RIC-T"], kind="test")])
+    await db.execute(update(Device).where(Device.id == "phone-dora").values(platform="ios", checks={"loud": True}))
     await db.commit()
-    alarm = (await put(client)).json()
+    got = (await put(client, "RIC-T")).json()
     await google.settled()
-    receipt = {"alarm_id": alarm["alarm_id"], "rev": alarm["rev"], "device_id": "phone-anna", "rang": True}
-    anna = await sign_in(db, village["anna"])
-    await anna.post("/api/crew/receipts", json=[{**receipt, "received_at": datetime.now(UTC).isoformat()}])
-    (row,) = (await (await admin_browser(db)).get("/api/admin/alarms/proof")).json()
-    assert (row["rang"], row["shown"], row["nothing"]) == (1, 0, 1)
+    assert await says(db, village["anna"], got["alarm_id"]) == 200
+    revs = {"test": got["rev"], "alarm": (await put(client, "RIC-T", "RIC-1")).json()["rev"]}
+    await google.settled()
+    await end(got["alarm_id"], village["anna"])
+    revs["ended"] = await rev_of(got["alarm_id"])
+
+    phones: dict[str, Any] = {"anna": await sign_in(db, village["anna"])}
+
+    page = await admin_browser(db)
+
+    async def heard(name: str, kind: str, r: int, rang: bool) -> tuple[int, ...]:
+        phone = phones[name] = phones.get(name) or await sign_in(db, village[name])
+        receipt = {"alarm_id": got["alarm_id"], "rev": revs[kind], "device_id": f"phone-{name}", "r": r, "rang": rang}
+        body = [{**receipt, "received_at": datetime.now(UTC).isoformat()}]
+        assert (await phone.post("/api/crew/receipts", json=body)).json()["stored"] == 1
+        (row,) = (await page.get("/api/admin/alarms/proof")).json()
+        return row["answered"], row["rang"], row["shown"], row["nothing"]
+
+    assert await heard("anna", "test", 1, True) == (0, 0, 0, 3)
+    assert await heard("beat", "ended", 1, False) == (0, 0, 0, 3)
+    assert await heard("dora", "alarm", 2, True) == (0, 0, 1, 2)
+    assert await heard("beat", "alarm", 1, True) == (0, 1, 1, 1)
+
+
+async def test_an_alarm_that_rang_nobody_says_why(client, google, village, db):
+    for one in village.values():
+        one.rings = False
+    await db.commit()
+    alarm_id = (await put(client, "Herr Muster")).json()["alarm_id"]
+    r = await (await admin_browser(db)).get(f"/api/admin/alarms/{alarm_id}/answers")
+    assert (r.status_code, r.json()["people"], r.json()["unknown_codes"]) == (200, [], ["herr muster"])
+    assert "muster" not in str(google.told).lower() and google.told
 
 
 async def test_an_admin_sees_why_somebody_of_the_group_was_not_rung(client, google, village, db):

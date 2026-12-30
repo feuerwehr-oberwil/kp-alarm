@@ -2,6 +2,7 @@
 
 import json
 import time
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -28,6 +29,7 @@ from tests.support import (
     person,
     set_groups,
     sign_in,
+    until,
 )
 
 BOTH = [("anna", "alarm"), ("beat", "alarm")]
@@ -163,10 +165,13 @@ async def test_an_occurrence_is_one_alarm_at_every_server(send, google, monkeypa
     assert google.took() == []
 
 
-async def test_a_source_that_knows_the_occurrence_joins_the_alarm_of_the_number(send, google):
-    first = await send(fire(), key=OTHER_SOURCE_KEY)
-    assert (await send(fire(occurrence="c-1")))["alarm_id"] == first["alarm_id"]
-    assert (await send(fire(occurrence="c-1"), "A-9"))["alarm_id"] == first["alarm_id"]
+async def test_an_occurrence_is_its_own_alarm_whatever_the_number_did_before(send, google, monkeypatch):
+    """An alarm that is over, or one of a trial, has the number already: the new one rings all the same."""
+    old = await send(fire(), key=OTHER_SOURCE_KEY)
+    await ringing.end(old["alarm_id"], uuid.uuid4(), old["rev"])
+    await google.settled()
+    google.took()
+    assert (await send(fire(occurrence="c-1")))["alarm_id"] == "c-1"
     assert google.took() == BOTH
 
 
@@ -271,10 +276,16 @@ async def test_a_character_that_the_database_does_not_take_stops_nothing(send, c
     assert decrypt(google.messages[0]["data"])["text"] == "Rauch im Keller" and google.took() == BOTH
     configure(monkeypatch, consumer_keys=consumer("board", "dispatch", "messages"))
     for path, more in (("dispatch", {"expected_mode": "live"}), ("messages", {})):
-        said = {"external_ref": "nummer-1", "title": "@", "text": "@", "group_keys": ["g1"], **more}
-        text = json.dumps(said).replace("@", BAD)
-        r = await client.post(f"/api/station/{path}", content=text, headers=JSON | bearer(key_of("board")))
-        assert r.is_success, r.text
+        said = {"external_ref": "nummer-1", "title": "$", "text": "@", "group_keys": ["g1"], **more}
+        text = json.dumps(said)
+        for title in (BAD, "\\u0000"):  # nothing of the second one is left
+            words = text.replace("@", BAD).replace("$", title).replace("nummer", f"nummer{len(title)}")
+            r = await client.post(f"/api/station/{path}", content=words, headers=JSON | bearer(key_of("board")))
+            assert r.is_success, r.text
+        generic = "Alarm" if path == "dispatch" else "Mitteilung"
+        await until(lambda: len(google.messages) == 4)
+        assert {decrypt(m["data"])["title"] for m in google.messages} == {"Rauch im Keller", generic}
+        google.messages.clear()
 
 
 # --- the time counts from the arrival -----------------------------------------------------------

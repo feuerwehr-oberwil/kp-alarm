@@ -15,21 +15,43 @@ import asyncio
 import logging
 import time
 from collections.abc import Coroutine, Sequence
-from contextlib import suppress
+from contextlib import nullcontext, suppress
+from dataclasses import replace
 from typing import Any
 from uuid import uuid4
 
 import httpx
 
 from . import rules
-from .book import SEND_LIMIT_S, Book, Check, Copy, Done, Event, Order, Reply, Tell, again, due_at, notice, whom
+from .book import (
+    HOLD_S,
+    INCIDENT_TTL_S,
+    SEND_LIMIT_S,
+    Book,
+    Check,
+    Copy,
+    Done,
+    Event,
+    Order,
+    Reply,
+    Tell,
+    again,
+    due_at,
+    notice,
+    whom,
+)
 from .fcm import Fcm
 from .store import Station, Store, away
 
 logger = logging.getLogger(__name__)
 
-# How often the sender looks for pushes and checks that wait for a process.
-TAKE_S = 15
+# How often the sender looks for pushes and checks that wait for a process. With LEASE_S it says how long an alarm
+# waits when a process is killed before it sends.
+TAKE_S = 5
+# Connections to Google at a time: few, so that a hundred handshakes hold up nothing else.
+CONNECTIONS = 100
+# Of these, what checks, repeats and everything but a first ring may use.
+BACKGROUND = 30
 # And for a fresh copy of the phones, and a valid Google token.
 REFRESH_S = 60
 # The phones are read again right before each try, but not more often than this for a hundred of them.
@@ -83,19 +105,21 @@ class Sender:
         self._store_error = ""
         self._turn = asyncio.Lock()  # one step at a time
         self._unwritten: list[Event] = []  # events that the database did not take
-        self._copies: list[tuple[str, Copy]] = []  # (event, alarm) that it does not have
         self._results: dict[rules.PushKey, rules.Push] = {}  # pushes that it does not have yet
         self._saver: asyncio.Task[None] | None = None
         self._sending: dict[rules.PushKey, asyncio.Task[None]] = {}
         self._checks: set[float] = set()  # that this process has begun
         self._notices: dict[str, str] = {}  # alarm -> notice not sent yet
-        self._refused: set[str] = set()  # alarms that the database does not take, and IT knows it
+        # What the database refuses: when an alarm last came, and the codes that rang for it. Its repeats ring nobody.
+        self._refused: dict[tuple[str, str], tuple[float, set[str]]] = {}
+        self._aside: set[str] = set()  # the refused events: no result of theirs is stored
+        self._holding: asyncio.Task[None] | None = None
+        self._background = asyncio.Semaphore(BACKGROUND)
         self._ringing: asyncio.Task[None] | None = None
         self._no_sign_in: float | None = None  # since when Google refuses the sign-in
         self._told_sign_in = False
-        # Few connections at a time, so that a hundred handshakes hold up nothing else.
         self._client = client or httpx.AsyncClient(
-            timeout=httpx.Timeout(8, connect=3, pool=SEND_LIMIT_S), limits=httpx.Limits(max_connections=100)
+            timeout=httpx.Timeout(8, connect=3, pool=SEND_LIMIT_S), limits=httpx.Limits(max_connections=CONNECTIONS)
         )
         self._fcm = Fcm(service_account, self._client) if mode == "live" else None
         self._tasks: set[asyncio.Task[None]] = set()
@@ -219,7 +243,7 @@ class Sender:
             async with self._turn:
                 before = list(self._unwritten)
                 try:
-                    done = await self._store([*before, *events], dict(self._results), list(self._copies))
+                    done = await self._store([*before, *events], dict(self._results), self.book)
                 except Exception as e:
                     if away(e):
                         raise
@@ -239,21 +263,21 @@ class Sender:
         return task.result() if task.done() and not task.cancelled() else None
 
     async def _store(
-        self, events: Sequence[Event], results: dict[rules.PushKey, rules.Push], copies: Sequence[tuple[str, Copy]]
+        self, events: Sequence[Event], results: dict[rules.PushKey, rules.Push], memory: Book
     ) -> list[Done]:
-        """One step in the database, and what it has then is no longer waiting here."""
+        """One step in the database, and what it has then is no longer waiting here. `memory` has the alarms of the
+        `results`."""
         for key in results:
             self._results.pop(key, None)  # one that ends meanwhile adds itself again
         started = time.monotonic()
         try:
-            step = await self.store.step(events, results.values(), [copy for _event, copy in copies], self.book)
+            step = await self.store.step(events, results.values(), memory)
         except BaseException:
             self._results = {**results, **self._results}
             raise
         # No await from here on: a caller that gave up has not got this far.
         ids = {e["id"] for e in events}
         self._unwritten = [e for e in self._unwritten if e["id"] not in ids]
-        self._copies = [c for c in self._copies if not any(c is stored for stored in copies)]
         old, self.book = self.book, step.book
         if step.directory:
             self._take_over(step.directory, started)
@@ -262,38 +286,41 @@ class Sender:
         return step.done
 
     async def _apart(self, before: Sequence[Event], events: Sequence[Event]) -> list[Done] | None:
-        """The database answers, but something in the step is not for it, and would hold up everything after it.
-        So each thing goes alone, and what is refused then is set aside: the phones ring for it all the same, and
-        its source never hears that it is stored."""
-        await self._store([], {}, [])  # raises when it takes nothing at all
+        """The database answers, but something in the step is not for it, and would hold up everything after it. So each
+        event goes alone, with the results of its own pushes, and what is refused then is set aside."""
+        memory = self.book
+        await self._store([], {}, memory)  # raises when it takes nothing at all
         self._store_error = ""
-        of: dict[str, dict[rules.PushKey, rules.Push]] = {}
+        waiting = {e["id"][: rules.EVENT_ID] for e in before}
+        others: dict[str, dict[rules.PushKey, rules.Push]] = {}
         for key, push in self._results.items():
-            of.setdefault(push.alarm_id, {})[key] = push
-        for alarm_id, results in of.items():
+            if push.event[: rules.EVENT_ID] not in waiting:
+                others.setdefault(push.alarm_id, {})[key] = push
+        for alarm_id, results in others.items():
             try:
-                await self._store([], results, [])
+                await self._store([], results, memory)
             except Exception as e:
                 if away(e):
                     raise
+                logger.error("The database refuses results of %s: %s", alarm_id, type(e).__name__)
                 for key in results:
                     self._results.pop(key, None)
-                self._set_aside(alarm_id, e, rings=True)
         done: list[Done] | None = []
         for event in [*before, *events]:
-            copies = [c for c in self._copies if c[0] == event["id"]]
+            theirs = {k: p for k, p in self._results.items() if p.event.startswith(event["id"][: rules.EVENT_ID])}
             try:
-                (part,) = await self._store([event], {}, copies)
+                (part,) = await self._store([event], theirs, memory)
             except Exception as e:
                 if away(e):
                     raise
-                self._unwritten = [w for w in self._unwritten if w is not event]
-                self._copies = [c for c in self._copies if c[0] != event["id"]]
+                # The text of the error can quote a row, so only its type is said.
+                logger.error("The database refuses an event %s: %s", event["name"], type(e).__name__)
                 event["refused"] = True
-                self._set_aside(
-                    event.get("number") or event.get("alarm_id") or event["name"], e, rings=event["name"] == "intake"
-                )
-                done = done if event in before else None
+                if event in before:
+                    self._unwritten = [w for w in self._unwritten if w is not event]
+                    self._set_aside(event, bool(self._further_codes(event)))
+                else:
+                    done = None
                 continue
             if event in before or done is None:
                 self._do([part], time.monotonic())
@@ -301,14 +328,33 @@ class Sender:
                 done.append(part)
         return done
 
-    def _set_aside(self, name: str, error: Exception, rings: bool) -> None:
-        """Tell IT once about an alarm that rings and is not stored. The text of the error can quote a row, so only
-        its type is said."""
-        logger.error("The database refuses what belongs to %s: %s", name, type(error).__name__)
-        if rings and self.mode == "live" and name not in self._refused:
-            self._refused.add(name)
-            text = f"Alarm {name}: die Datenbank nimmt ihn nicht an. Er klingelt, aber niemand kann antworten"
-            self.spawn("notice", self._tell(text))
+    def _further_codes(self, event: Event) -> list[str]:
+        """The codes of a refused event that did not ring yet. They count as rung from now on."""
+        if event["name"] != "intake":
+            return []
+        name, now = (event["kind"], event["occurrence"] or event["number"]), time.time()
+        at, rung = self._refused.get(name, (0.0, set[str]()))
+        rung = rung if now - at <= INCIDENT_TTL_S else set()
+        codes = {rules.code(c) for c in event["codes"]} or {""}
+        self._refused[name] = now, rung | codes
+        return sorted(codes - rung)
+
+    def _set_aside(self, event: Event, first: bool) -> None:
+        """An event that the database refuses: nothing of it stays in the queue. What rang shows as failed."""
+        mark = event["id"][: rules.EVENT_ID]
+        self._aside.add(mark)
+        self._results = {k: p for k, p in self._results.items() if not p.event.startswith(mark)}
+        copy: Copy | None = event.get("sent")
+        if copy and first and copy.kind != rules.MESSAGE:
+            self.spawn("failed alarm", self._failed(copy))
+
+    async def _failed(self, copy: Copy) -> None:
+        """Keep that this alarm rang, without its words, and tell IT."""
+        words = {"title": "Alarm", "address": "", "text": "", "lat": None, "lng": None}
+        await self._run("failed alarm", self.store.keep(replace(copy, content=words, failed=True)))
+        if self.mode == "live":
+            text = f"Alarm {copy.number}: die Datenbank nimmt ihn nicht an. Er klingelt, auf der Seite fehlt sein Text"
+            await self._tell(text, copy.alarm_id)
 
     async def _quiet(self, coro: Coroutine[Any, Any, list[Done] | None]) -> list[Done] | None:
         try:
@@ -330,19 +376,27 @@ class Sender:
         done = await self._write([event])
         stored = done is not None
         if done is None:
-            now = time.time()
+            now, refused = time.time(), event.get("refused")
+            if refused and event["name"] == "intake":
+                event["codes"] = self._further_codes(event)
+                if not event["codes"]:
+                    return [], False
             event["memory"] = self.directory is not None
-            keep = event["name"] != "take" and not event.get("refused")
-            if keep:
+            if event["name"] != "take" and not refused:
                 self._unwritten.append(event)
             self.book.forget(now)
             done = [self.book.apply(event, self.directory, now)]
             for order in done[0]:
                 if isinstance(order, Order):
-                    self._results |= {p.key: p for p in order.pushes}
-                    self._copies += [(event["id"], order.copy)] if order.copy and keep else []
+                    self._results |= {p.key: p for p in order.pushes if not self._is_aside(p)}
+                    event["sent"] = order.copy
+            if refused:
+                self._set_aside(event, True)
         self._do(done, arrived)
         return done[-1], stored
+
+    def _is_aside(self, push: rules.Push) -> bool:
+        return push.event[: rules.EVENT_ID] in self._aside
 
     def _do(self, done: list[Done], arrived: float) -> None:
         for each in (each for part in done for each in part):
@@ -361,13 +415,23 @@ class Sender:
         now = time.time()
         ours = [one for one in self.book.open.values() if one.mode == self.mode]
         due = [t for t in map(due_at, ours) if t is not None]
-        waiting = self._unwritten or self._results or self._copies
+        waiting = self._unwritten or self._results
         if min(due, default=now + 1) > now and not waiting and not await self.store.is_due(self.book.mode):
             return
-        done, _ = await self._step(_event("take"))
+        done, _ = await self._step(self._take_event())
         for each in done:
             if isinstance(each, Order):
                 logger.warning("Alarm %s: %d pushes taken up", each.alarm_id, len(each.pushes))
+
+    def _take_event(self) -> Event:
+        return _event("take", holds=list(self._sending))
+
+    async def _hold(self) -> None:
+        """Say that this process still sends what it has, so that no other takes it."""
+        while self._sending:
+            await asyncio.sleep(HOLD_S)
+            if self._sending:
+                await self._step(self._take_event())
 
     def _next_ring(self) -> float | None:
         """When the next iPhone rings again."""
@@ -470,11 +534,12 @@ class Sender:
         self._do(done, arrived)
         return next(each for each in done[-1] if isinstance(each, Reply))
 
-    async def end(self, alarm_id: str, by: str) -> Reply:
-        """The alarm is over, by the word of `by`: the phones that have it hear so without a tone, and no further
-        ring goes out. Safe to repeat. `alarm`: there is none with this id. `unknown`: the database did not answer."""
+    async def end(self, alarm_id: str, by: str, rev: int) -> Reply:
+        """The alarm is over, by the word of `by`, who saw it at revision `rev`: the phones that have it hear so without
+        a tone, and no further ring goes out. Safe to repeat. `alarm`: there is none with this id. `reopened`: a further
+        code opened it after `rev`, and it goes on. `unknown`: the database did not answer."""
         arrived = time.monotonic()
-        done = await self._write([_event("end", alarm_id=alarm_id, by=by)])
+        done = await self._write([_event("end", alarm_id=alarm_id, by=by, rev=rev)])
         if done is None:
             return Reply(refused="unknown")
         self._do(done, arrived)
@@ -482,9 +547,11 @@ class Sender:
 
     async def send_check(self, devices: Sequence[rules.Device]) -> dict[str, str]:
         """Ask phones for their checks, unseen and unheard. Returns phone -> what became of the push (rules.py ·
-        `outcome`); a DEAD_TOKEN is forgotten like that of an alarm. {} when no phone rings in this mode."""
+        `outcome`); a DEAD_TOKEN is forgotten like that of an alarm. A phone with an older app is left out: it would
+        ring. {} when no phone rings in this mode."""
         if self._fcm is None:
             return {}
+        devices = [d for d in devices if d.proto >= rules.R_PROTO]
         fcm, deadline = self._fcm, time.monotonic() + SEND_LIMIT_S
 
         async def one(device: rules.Device) -> str:
@@ -492,7 +559,7 @@ class Sender:
                 return rules.check_message(device, time.time())
 
             try:
-                async with asyncio.timeout_at(deadline):
+                async with asyncio.timeout_at(deadline), self._background:
                     outcome, _status = await fcm.send(message, deadline)
             except TimeoutError:
                 return rules.TIMEOUT
@@ -521,6 +588,8 @@ class Sender:
         """Send all pushes of one order at the same time."""
         tasks = {p.key: asyncio.create_task(self._push_to(order, p, deadline)) for p in pushes}
         self._sending |= tasks
+        if self._holding is None or self._holding.done():
+            self._holding = self.spawn("hold", self._hold())
         try:
             await asyncio.wait(tasks.values())
         finally:
@@ -537,16 +606,20 @@ class Sender:
         await self._hear_google(order.alarm_id, pushes)
 
     async def _hear_google(self, alarm_id: str, pushes: list[rules.Push]) -> None:
-        """What IT must know at once: Google does not take our pushes."""
+        """What IT must know at once, in one line: Google does not take our pushes, or no phone got the alarm."""
         ended = [self._now(p) for p in pushes]
-        texts = [f"Google lehnt Pushes ab (HTTP {s})" for s in {p.http_status for p in ended if p.refused} if s]
+        one = self.book.open.get(alarm_id)
+        parts = []
+        if refused := sorted({p.http_status for p in ended if p.refused and p.http_status}):
+            parts.append(f"Google lehnt Pushes ab (HTTP {', '.join(map(str, refused))})")
         late = any(p.outcome in (rules.PENDING, rules.TIMEOUT) for p in ended)
         if late and self._fcm and not self._fcm.token_valid:
-            texts.append("Google nimmt die Anmeldung nicht an")
-        one = self.book.open.get(alarm_id)
-        for text in texts:
-            if one and text not in one.notes:
-                await self._step(_event("note", alarm_id=alarm_id, text=text))
+            parts.append("Google nimmt die Anmeldung nicht an")
+        if one and one.kind == rules.ALARM and one.closed_at is None and not one.holders():
+            parts.append("kein Handy erreicht")
+        text = " · ".join(parts)
+        if one and text and text not in one.notes:
+            await self._step(_event("note", alarm_id=alarm_id, text=text))
 
     async def _retry(self) -> None:
         await asyncio.sleep(RETRY_S)
@@ -558,7 +631,8 @@ class Sender:
         tried = _Tried()
         try:
             await self._after_the_alarm(push, deadline)
-            async with asyncio.timeout_at(deadline):
+            first = push.kind in (rules.ALARM, rules.TEST) and not push.again
+            async with asyncio.timeout_at(deadline), nullcontext() if first else self._background:
                 result = await self._push_one(order, push, deadline, tried)
         except TimeoutError:
             result = rules.TIMEOUT, None
@@ -586,6 +660,8 @@ class Sender:
         now.http_status = status
         if tried:
             now.duration_ms = int((at - push.at) * 1000)
+        if self._is_aside(push):
+            return
         self._results[push.key] = now
         if self._saver is None or self._saver.done():
             self._saver = self.spawn("results", self._save_results(), alarm=True)
@@ -656,6 +732,8 @@ class Sender:
                 stopped = rules.SUPERSEDED
             elif used is None:
                 stopped = rules.FAILED
+            elif used.proto < rules.R_PROTO and (push.again or push.kind == rules.ENDED):
+                stopped = rules.SUPERSEDED  # its app went back to an older one, which would ring for it
             if stopped or used is None:
                 return None
             tried.once = True

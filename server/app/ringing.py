@@ -345,14 +345,18 @@ def of_key(name: str) -> str:
     return f"key:{name}"
 
 
-async def end(alarm_id: str, person_id: uuid.UUID) -> None:
-    """This person ends an alarm. Safe to repeat."""
+async def end(alarm_id: str, person_id: uuid.UUID, rev: int) -> None:
+    """This person ends the alarm that they saw at ``rev``. Safe to repeat."""
     sending = sender()
     if sending.mode == "off":
         raise Refusal(status.HTTP_503_SERVICE_UNAVAILABLE, "sending_off", "Der Alarmversand ist ausgeschaltet")
-    reply = await sending.end(alarm_id, of_person(person_id))
+    reply = await sending.end(alarm_id, of_person(person_id), rev)
     if reply.refused == "alarm":
         raise alarms.not_found
+    if reply.refused == "reopened":
+        raise Refusal(
+            status.HTTP_409_CONFLICT, "alarm_reopened", "Der Alarm ging inzwischen weiter: eine weitere Gruppe kam dazu"
+        )
     if reply.refused:
         raise Refusal(
             status.HTTP_503_SERVICE_UNAVAILABLE,

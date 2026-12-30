@@ -50,7 +50,8 @@ not_found = HTTPException(status.HTTP_404_NOT_FOUND, "Alarm nicht gefunden")
 
 
 async def keep(db: AsyncSession, copy: Copy) -> None:
-    """Store the alarm at this revision, in the step of sending that made it. An older one changes nothing."""
+    """Store the alarm at this revision, in the step of sending that made it. An older one changes nothing, and one that
+    ``failed`` only says so and adds its people."""
     values = {
         "number": copy.number,
         "rev": copy.rev,
@@ -66,14 +67,17 @@ async def keep(db: AsyncSession, copy: Copy) -> None:
         "closed_at": datetime.fromtimestamp(copy.closed_at, UTC) if copy.closed_at else None,
         "closed_by": copy.closed_by or None,
     }
-    await db.execute(insert(Alarm).values(id=copy.alarm_id, revs=[copy.rev], **values).on_conflict_do_nothing())
+    await db.execute(
+        insert(Alarm).values(id=copy.alarm_id, revs=[copy.rev], failed=copy.failed, **values).on_conflict_do_nothing()
+    )
     alarm = await db.get_one(Alarm, copy.alarm_id, with_for_update=True, populate_existing=True)
-    alarm.revs = sorted({*alarm.revs, copy.rev})
-    if copy.rev > alarm.rev:
+    alarm.revs = sorted({*alarm.revs, copy.rev, *copy.revs})
+    alarm.failed = alarm.failed or copy.failed
+    if copy.rev > alarm.rev and not copy.failed:
         for name, value in values.items():
             setattr(alarm, name, value)
     await db.flush()
-    if copy.rev < alarm.rev or not copy.person_ids:
+    if (copy.rev < alarm.rev and not copy.failed) or not copy.person_ids:
         return
     await db.execute(
         insert(AlarmPerson)

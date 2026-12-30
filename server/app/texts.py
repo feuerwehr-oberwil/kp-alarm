@@ -4,7 +4,7 @@ alarm must not fail for them."""
 import re
 from typing import Any
 
-from pydantic import BaseModel, model_validator
+from pydantic import AfterValidator, BaseModel, model_validator
 
 #: NUL, and half of a pair of surrogates
 _BAD = re.compile("[\x00\ud800-\udfff]")
@@ -28,3 +28,8 @@ class CleanModel(BaseModel):
     @classmethod
     def _clean(cls, body: Any) -> Any:
         return clean(body)
+
+
+def titled(generic: str) -> AfterValidator:
+    """A title that is empty, also because nothing of it was left, is no reason to send nothing."""
+    return AfterValidator(lambda title: title.strip() or generic)
