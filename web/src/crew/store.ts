@@ -187,15 +187,19 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     await askPhone()
   }
 
-  /** The station moved its boundary: a phone that watches it gets the new one. */
+  let following = false
+  /** The station moved its boundary: a phone that watches it gets the new one, once. */
   async function followBoundary() {
     const version = state.me?.home_area_version, mine = session
-    if (!phone || !version || !state.phone?.area.on) return
-    const moved = await movedArea(api, version)
-    if (!moved) return
-    // meanwhile the member may have switched it off, or signed out
-    await askPhone()
-    if (mine === session && ours() && state.phone.area.on) await giveArea(phone, moved)
+    if (following || !phone || !version || !state.phone?.area.on) return
+    following = true
+    try {
+      if (!await movedArea(api, version)) return
+      // while it loaded, the member may have switched it off, drawn an area of their own, or signed out
+      await askPhone()
+      const moved = await movedArea(api, version)
+      if (moved && mine === session && ours() && state.phone.area.on) await giveArea(phone, moved)
+    } finally { following = false }
   }
 
   function refuse(alarmId: string) {

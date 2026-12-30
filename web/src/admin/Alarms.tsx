@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
 import { ListCard, ListRow } from '../components/ListRow'
@@ -10,8 +11,10 @@ import s from './Admin.module.css'
 
 /** The alarms of the last months, those of a trial too; a tap shows who came. */
 export function Alarms() {
-  const { data: { alarms, at }, ring, show } = useAdmin()
+  const { data: { alarms, at }, reload, ring, show } = useAdmin()
   const T = adminText(), C = T.alarms
+  // whoever opens the list wants the alarm of this moment, not that of the last poll
+  useEffect(() => { void reload() }, [reload])
   return (
     <>
       <div className={s.head}>

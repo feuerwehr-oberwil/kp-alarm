@@ -169,7 +169,8 @@ it.each([
   await home()
   api.version = 'w'
   api.homeArea.mockClear().mockResolvedValue(boundary('w', 9))
-  act(() => phone.heard.alarm({ id: 'x' }))
+  // two looks at once give it once
+  act(() => { phone.heard.alarm({ id: 'x' }); phone.heard.alarm({ id: 'x' }) })
   await waitFor(() => expect(api.homeArea).toHaveBeenCalled())
   await waitFor(() => expect(phone.areas).toHaveLength(given))
   // a further look gives nothing twice
@@ -177,6 +178,21 @@ it.each([
   await act(() => new Promise((done) => setTimeout(done, 50)))
   expect(phone.areas).toHaveLength(given)
   if (given) expect(phone.areas[0]).toMatchObject({ type: 'MultiPolygon', coordinates: [[[[9, 47], [9.1, 47], [9.1, 47.1], [9, 47]]]] })
+})
+
+it('an area drawn while the new boundary loads stays', async () => {
+  await idbSet('crew.areaGiven', 'v')
+  render(<CrewApp />)
+  await home()
+  api.version = 'w'
+  let arrive = (_: ReturnType<typeof boundary>) => {}
+  api.homeArea.mockClear().mockReturnValue(new Promise((done) => { arrive = done }))
+  act(() => phone.heard.alarm({ id: 'x' }))
+  await waitFor(() => expect(api.homeArea).toHaveBeenCalled())
+  await act(() => new Promise((done) => setTimeout(done, 50)))
+  await idbSet('crew.ownArea', [[7, 47], [7.1, 47], [7.1, 47.1]])
+  await act(async () => { arrive(boundary('w', 9)); await new Promise((done) => setTimeout(done, 50)) })
+  expect(phone.areas).toHaveLength(0)
 })
 
 it('promises «back by itself» only while the phone may look where it is', async () => {
