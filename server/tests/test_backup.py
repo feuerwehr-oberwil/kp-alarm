@@ -11,6 +11,7 @@ from sqlalchemy import func, make_url, select, text
 
 from app import backup, restore, ringing
 from app.models import AdminLink, AdminSession, DoorState, Invite, PhoneSession
+from app.sending.sender import _event
 from app.settings import settings
 from tests.sharepoint import AT, SharePoint
 from tests.support import SOURCE_KEY, admin_browser, bearer, browser, configure, invitation, person, sign_in
@@ -121,6 +122,7 @@ async def test_no_push_of_a_copy_goes_out(client, google, village, db):
     await db.commit()
     google.hangs = set()
     await ringing.sender().take()
+    await ringing.sender()._step(_event("take"))  # as when another alarm has something to do
     await google.settled()
     assert google.took() == []
 
