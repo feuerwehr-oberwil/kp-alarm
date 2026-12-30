@@ -52,12 +52,18 @@ export async function giveArea(phone: CrewPhonePlugin, known: AreaState): Promis
   return true
 }
 
-/** The station's boundary when it is another one than the phone watches. null = nothing to change: it is the same,
- *  the member drew an area of their own, or the new one did not come yet. */
-export async function movedArea(api: CrewApi, version: string): Promise<AreaState | null> {
-  if (await idbGet<string>(GIVEN) === version) return null
-  const known = await readArea(api, version)
-  return !known.own && known.home?.version === version ? known : null
+export const ownArea = () => idbGet<Area>(OWN)
+
+/** The phone watches a boundary of the station, and another one than this version (null = the station has none). */
+export async function watchesOther(version: string | null): Promise<boolean> {
+  const [given, own] = await Promise.all([idbGet<string>(GIVEN), ownArea()])
+  return !!given && !own && given !== version
+}
+
+/** The phone watches nothing any more: the boundary that it had is gone. */
+export async function endArea(phone: CrewPhonePlugin) {
+  await phone.setAreas({ areas: null })
+  await idbDel(GIVEN)
 }
 
 export const forgetArea = () => Promise.all([HOME, OWN, GIVEN].map(idbDel))

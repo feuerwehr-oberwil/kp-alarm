@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ApiError } from '../lib/api'
 import { idbDel, idbSet } from '../lib/idb'
@@ -10,10 +10,12 @@ import { setInvite, setSignInMark } from './start'
 
 const CHECKS = vi.hoisted(() => ({ notifications: true, loud: true, battery: true, location: true }))
 /** what this phone received and allows, and what the page called on it */
-const phone = vi.hoisted(() => ({ heard: {} as Record<string, (data: unknown) => void>, alarms: [] as unknown[], checks: {}, watched: false, place: true, areas: [] as unknown[], waiting: 0, asked: [] as string[] }))
-const api = vi.hoisted(() => ({ version: 'v', messages: vi.fn(), alarms: vi.fn(async (): Promise<unknown[]> => []), signIn: vi.fn(), testAlarm: vi.fn(), homeArea: vi.fn() }))
+const phone = vi.hoisted(() => ({ heard: {} as Record<string, (data: unknown) => void>, alarms: [] as unknown[], checks: {}, watched: false, place: true, areas: [] as unknown[], waiting: 0, asked: [] as string[], slow: undefined as Promise<void> | undefined }))
+const api = vi.hoisted(() => ({ version: 'v' as string | null, messages: vi.fn(), alarms: vi.fn(async (): Promise<unknown[]> => []), signIn: vi.fn(), testAlarm: vi.fn(), homeArea: vi.fn() }))
 vi.mock('../lib/native/crewPhone', async (original) => {
-  const state = async () => ({ deviceId: 'd', registered: true, checks: { ...phone.checks, location: phone.place }, sound: 'pager', area: { on: phone.watched, inside: null }, waiting: phone.waiting, muted: false })
+  // `slow`: it read what it says before the wait
+  const state = async () => { const now = read(); await phone.slow; return now }
+  const read = () => ({ deviceId: 'd', registered: true, checks: { ...phone.checks, location: phone.place }, sound: 'pager', area: { on: phone.watched, inside: null }, waiting: phone.waiting, muted: false })
   return {
     ...await original<typeof import('../lib/native/crewPhone')>(),
     crewPhone: () => ({
@@ -34,11 +36,12 @@ vi.mock('./CrewMaps', () => ({ TownMap: () => null, PlaceMap: () => null }))
 const received = (id: string, more: Partial<CrewPhoneAlarm> = {}): CrewPhoneAlarm => ({ id, rev: 1, kind: 'alarm', title: `Alarm ${id}`, address: '', text: '', group: '', lat: null, lng: null, received_at: serverNowIso(), rang: true, ...more })
 const message = (title: string) => ({ id: title, title, text: '', author: 'Muster Max', mine: false, created_at: '2030-01-01T00:00:00Z', choices: [], answer_until: null, read: true, my_choice: null })
 const boundary = (version: string, lng: number) => ({ version, area: { type: 'Polygon', coordinates: [[[lng, 47], [lng + 0.1, 47], [lng + 0.1, 47.1], [lng, 47]]] } })
+const pause = () => act(() => new Promise((done) => setTimeout(done, 50)))
 const home = () => screen.findByRole('heading', { name: 'Verfügbar' })
 
 beforeEach(async () => {
   api.alarms.mockResolvedValue([])
-  Object.assign(phone, { alarms: [], checks: CHECKS, watched: true, place: true, areas: [], waiting: 0, asked: [] })
+  Object.assign(phone, { alarms: [], checks: CHECKS, watched: true, place: true, areas: [], waiting: 0, asked: [], slow: undefined })
   api.version = 'v'
   api.messages.mockResolvedValue([message('Kurs')])
   api.homeArea.mockResolvedValue(boundary('v', 8))
@@ -195,6 +198,78 @@ it('an area drawn while the new boundary loads stays', async () => {
   expect(phone.areas).toHaveLength(0)
 })
 
+it('a tap on «off» while a new boundary is on its way to the phone wins', async () => {
+  await idbSet('crew.areaGiven', 'v')
+  render(<CrewApp />)
+  await home()
+  fireEvent.click(screen.getByRole('button', { name: 'Einstellungen' }))
+  const off = within(await screen.findByRole('group', { name: 'Von selbst verfügbar' })).getByRole('button', { name: 'Aus' })
+  api.version = 'w'
+  let load = (_: ReturnType<typeof boundary>) => {}
+  api.homeArea.mockClear().mockReturnValue(new Promise((done) => { load = done }))
+  act(() => phone.heard.alarm({ id: 'x' }))
+  await waitFor(() => expect(api.homeArea).toHaveBeenCalled())
+  await pause()
+  // the update reads «on» from the phone, and the member taps before it writes
+  let answer = () => {}
+  phone.slow = new Promise((done) => { answer = done })
+  load(boundary('w', 9))
+  await pause()
+  // what the phone says after the tap comes later still
+  let after = () => {}
+  phone.slow = new Promise((done) => { after = done })
+  fireEvent.click(off)
+  await pause()
+  answer()
+  await pause()
+  after()
+  await pause()
+  expect(phone.areas.at(-1)).toBeNull()
+  expect(phone.watched).toBe(false)
+})
+
+it('the newest boundary counts when another one comes while the first still loads', async () => {
+  await idbSet('crew.areaGiven', 'v')
+  render(<CrewApp />)
+  await home()
+  api.version = 'w'
+  let load = (_: ReturnType<typeof boundary>) => {}
+  api.homeArea.mockClear().mockReturnValue(new Promise((done) => { load = done }))
+  act(() => phone.heard.alarm({ id: 'x' }))
+  await waitFor(() => expect(api.homeArea).toHaveBeenCalled())
+  await pause()
+  api.version = 'x'
+  act(() => phone.heard.alarm({ id: 'x' }))
+  await pause()
+  api.homeArea.mockResolvedValue(boundary('x', 10))
+  load(boundary('w', 9))
+  await waitFor(() => expect(phone.areas).toHaveLength(1))
+  await pause()
+  expect(phone.areas).toMatchObject([{ coordinates: [[[[10, 47], [10.1, 47], [10.1, 47.1], [10, 47]]]] }])
+})
+
+it.each([
+  ['a boundary that the station removed ends on the phone', { 'crew.areaGiven': 'v' }, false],
+  ['a removed boundary leaves the area that the member drew', { 'crew.ownArea': [[[7, 47], [7.1, 47], [7.1, 47.1]]] }, true],
+])('%s', async (_, kept, watched) => {
+  await Promise.all(Object.entries(kept).map(([key, value]) => idbSet(key, value)))
+  api.version = null
+  render(<CrewApp />)
+  await home()
+  await pause()
+  expect(phone.watched).toBe(watched)
+  expect(phone.areas).toEqual(watched ? [] : [null])
+})
+
+it('keeps the off switch while the phone watches an area that nobody here knows', async () => {
+  api.version = null
+  render(<CrewApp />)
+  await home()
+  fireEvent.click(screen.getByRole('button', { name: 'Einstellungen' }))
+  fireEvent.click(within(await screen.findByRole('group', { name: 'Von selbst verfügbar' })).getByRole('button', { name: 'Aus' }))
+  await waitFor(() => expect(phone.watched).toBe(false))
+})
+
 it('promises «back by itself» only while the phone may look where it is', async () => {
   phone.place = false
   render(<CrewApp />)
@@ -211,6 +286,17 @@ it('the open list shows a message that arrives meanwhile', async () => {
   await screen.findByText('Kurs')
   api.messages.mockResolvedValue([message('Strasse gesperrt'), message('Kurs')])
   act(() => phone.heard.message({}))
+  await screen.findByText('Strasse gesperrt')
+})
+
+it('the open list loads again also when the station did not answer the rest', async () => {
+  render(<CrewApp />)
+  await home()
+  act(() => phone.heard.message({}))
+  await screen.findByText('Kurs')
+  api.messages.mockResolvedValue([message('Strasse gesperrt'), message('Kurs')])
+  api.alarms.mockRejectedValue(new ApiError(503, ''))
+  act(() => phone.heard.alarm({ id: 'x' }))
   await screen.findByText('Strasse gesperrt')
 })
 

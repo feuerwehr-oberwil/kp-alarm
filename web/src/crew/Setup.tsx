@@ -16,7 +16,8 @@ import { useFetched } from './useFetched'
 import s from './Crew.module.css'
 
 export function Setup({ onDone }: { onDone: () => void }) {
-  const { state, store, phone, api } = useCrew()
+  const crew = useCrew()
+  const { state, store, phone, api } = crew
   // the steps of this visit, fixed at its start: an allowed one must not renumber the others
   // a new sign-in deleted the area while the permission stayed, so the place counts only with an area
   const [steps] = useState(() => CHECKS.filter((c) => !state.phone?.checks[c.id] || (c.id === 'location' && !state.phone.area.on)))
@@ -39,7 +40,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
       if (!state.phone?.checks[what]) store.setPhone(await phone.ask({ what }))
       // Android calls the place in order only once it watches an area, so the area comes before the check.
       // Without one there is nothing to watch yet: the member draws it in the settings.
-      noArea = what === 'location' && !await turnAreaOn({ api, phone, store }, state.me?.home_area_version ?? null)
+      noArea = what === 'location' && !await turnAreaOn(crew)
     })
     if (ok && (noArea || store.get().phone?.checks[what])) setAt((n) => n + 1)
   }

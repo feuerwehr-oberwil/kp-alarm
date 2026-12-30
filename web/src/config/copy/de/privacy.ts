@@ -10,7 +10,7 @@ export const privacy = {
       'Aus den Listen der Feuerwehr: Name, Grad, Gruppen, Mailadresse und deine Kennungen in anderen Systemen der Feuerwehr.',
       'Deine Termine, auch die Zeile, die nur für dich gilt, zum Beispiel deine Aufgabe.',
       'Von deinem Telefon: das Modell, zum Beispiel «Samsung SM-S911B», damit ein verlorenes Telefon vom neuen zu unterscheiden ist. Dazu, was du der App erlaubt hast, ob es klingeln kann, die Version der App, wann es sich zuletzt gemeldet hat und eine Kennung für den Versand der Alarme.',
-      'Zu jedem Alarm: ob er bei dir angekommen ist, ob das Telefon geklingelt hat, deine Antwort und ihre Zeit. Hat die Feuerwehr noch ein anderes Alarmsystem: auch, ob es dich alarmiert hat.',
+      'Zu jedem Alarm: ob er bei dir angekommen ist, ob das Telefon geklingelt hat, deine Antwort und ihre Zeit. Beim iPhone heisst «geklingelt», dass die Meldung mit Ton an das iPhone übergeben wurde. Hat die Feuerwehr noch ein anderes Alarmsystem: auch, ob es dich alarmiert hat.',
       'Ob du verfügbar bist und seit wann, deine Abwesenheiten, ob du eine Mitteilung gelesen hast und deine Antwort darauf.',
     ] },
     { title: 'Dein Standort', lines: [
@@ -23,7 +23,7 @@ export const privacy = {
       'Offiziere sehen auch die Namen, und seit wann jemand verfügbar oder abwesend ist. Die Verwaltung sieht, wer kommt und wessen Telefon klingelt.',
       'Wer eine Frage stellt, sieht, wer was geantwortet hat.',
       'Programme der Feuerwehr, zum Beispiel ein Bildschirm im Magazin, sehen es nur, wenn die Feuerwehr es ihnen erlaubt.',
-      'Erstellst du eine Kalenderadresse, sieht jeder deine Termine, der sie hat, auch ohne Anmeldung. Sie gilt auch nach dem Abmelden, bis du sie abschaltest oder die Feuerwehr dein Telefon abmeldet.',
+      'Erstellst du eine Kalenderadresse, sieht jeder deine Termine, der sie hat, auch ohne Anmeldung. Sie gilt auch nach dem Abmelden, bis du sie abschaltest, eine neue erstellst oder die Feuerwehr dein Telefon abmeldet.',
     ] },
     { title: 'Andere Dienste', lines: [
       'Alarme und Mitteilungen gehen über den Dienst von Google auf das Telefon, beim iPhone auch über Apple. Titel, Adresse und Text sind verschlüsselt. Beide sehen, an welches Telefon etwas geht, welcher Art es ist, zum Beispiel Alarm, Test oder Mitteilung, eine Nummer und die Zeit. Beim iPhone steht das auch in Worten dabei, zum Beispiel «Alarm – Feuerwehr».',
@@ -32,9 +32,9 @@ export const privacy = {
       'Es gibt keine Werbung, keine Auswertung deines Verhaltens und keinen Verkauf von Daten.',
     ] },
     { title: 'Wie lange', lines: [
-      'Alarme, Antworten und Mitteilungen werden nach 400 Tagen gelöscht, eine Abwesenheit, sobald sie vorbei ist.',
+      'Der Server löscht Alarme, Antworten und Mitteilungen nach 400 Tagen. Ist eine Abwesenheit vorbei, löscht er sie beim nächsten Aufräumen, in der Regel innert einer Stunde.',
       'Wenn du dich abmeldest, löscht die App alles auf dem Telefon, und es klingelt nicht mehr.',
-      'Wer nicht mehr auf der Personalliste steht, ist abgemeldet. Status und Abwesenheiten werden sofort gelöscht, alles andere nach 400 Tagen.',
+      'Wer nicht mehr auf der Personalliste steht, ist abgemeldet. Der Server löscht Status und Abwesenheiten sofort, die Person und ihre Antworten nach 400 Tagen. Was in den Listen der Feuerwehr steht, löscht die Feuerwehr dort.',
     ] },
     { title: 'Deine Rechte', lines: [
       'Du kannst verlangen, dass dir {station} deine Daten zeigt, sie berichtigt oder löscht. Wende dich dafür an deine Feuerwehr.',

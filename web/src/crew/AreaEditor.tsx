@@ -19,10 +19,10 @@ import { useNightTheme } from '../lib/useNightTheme'
 import { station as thisStation } from '../lib/station'
 import type { LngLat } from '../lib/swissMap'
 import { addPlace, bounds, edgeAt, insertPoint, middle, movePlace, movePoint, removePlace, removePoint, toGeo, type Area } from './area'
-import { turnAreaOn } from './areaSwitch'
+import { saveArea } from './areaSwitch'
 import { attempt, useCrew } from './context'
 import { quietStyle } from './quietMap'
-import { keepOwn, readArea, startArea, watched, type AreaState } from './myArea'
+import { readArea, startArea, watched, type AreaState } from './myArea'
 import { useFetched } from './useFetched'
 import s from './Crew.module.css'
 
@@ -98,10 +98,7 @@ function Editor({ known, onSaved, onDrawn }: Props & { known: AreaState }) {
     if (chosen) change(chosen.point === undefined ? removePlace(area, chosen.place) : removePoint(area, chosen.place, chosen.point))
   }
   const save = () => attempt(async () => {
-    const own = JSON.stringify(area) === JSON.stringify(station) ? null : area
-    await keepOwn(own)
-    // a member without a station boundary draws the area because they want it on
-    if (crew.state.phone?.area.on || !known.home) await turnAreaOn(crew, crew.state.me?.home_area_version ?? null, { ...known, own })
+    await saveArea(crew, JSON.stringify(area) === JSON.stringify(station) ? null : area)
     toast(C.saved, { tone: 'success' })
     onSaved()
   })

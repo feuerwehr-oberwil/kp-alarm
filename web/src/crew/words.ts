@@ -23,8 +23,8 @@ export const eventDay = (iso: string, now: number) => {
 
 export function eventLine(e: CrewEvent): string {
   const C = crewText()
-  // the hour of the text too, without its offset
-  const time = e.all_day ? C.events.allDay : fillTemplate(C.clock, { time: formatTime(new Date(e.start.slice(0, 16))) })
+  // the hour of the text too, in a zone that skips none
+  const time = e.all_day ? C.events.allDay : fillTemplate(C.clock, { time: formatDate(new Date(`${e.start.slice(0, 16)}Z`), { hour: '2-digit', minute: '2-digit', timeZone: 'UTC' }) })
   return [time, e.place].filter(Boolean).join(' · ')
 }
 

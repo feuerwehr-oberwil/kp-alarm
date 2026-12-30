@@ -9,35 +9,46 @@ type StationConfig = Omit<Wire<'ConfigOut'>, 'app'>
 
 const KEEP = 'station'
 const START_MS = 4_000
-let config: StationConfig = { name: brand.name, locale: 'de-CH', logo_url: null, accent: null, center: null }
+const DEFAULTS: StationConfig = { name: brand.name, locale: 'de-CH', logo_url: null, accent: null, center: null }
+let config = DEFAULTS
 export const station = () => config
 
 interface Kept { address: string; config: StationConfig }
+
+const textOrNone = (v: unknown) => v === undefined || v === null || typeof v === 'string'
+/** ⚠️ Something else can answer in the station's place, and a kept copy can be damaged. */
+function isConfig(v: unknown): v is StationConfig {
+  if (!v || typeof v !== 'object') return false
+  const c = v as Partial<Record<keyof StationConfig, unknown>>
+  return typeof c.name === 'string' && !!c.name && typeof c.locale === 'string' && !!c.locale
+    && [c.logo_url, c.accent, c.play_store_url, c.app_store_url].every(textOrNone)
+    && (!c.center || (Array.isArray(c.center) && c.center.length === 2 && c.center.every(Number.isFinite)))
+}
 
 /** null = nothing is kept of the station at this address. */
 function kept(address: string): StationConfig | null {
   try {
     const found = JSON.parse(localStorage.getItem(KEEP) ?? 'null') as Partial<Kept> | null
-    return found?.address === address && found.config ? found.config : null
+    return found?.address === address && isConfig(found.config) ? found.config : null
   } catch { return null }
 }
 
-function take(next: StationConfig) {
-  config = next
-  document.title = config.name
-  document.documentElement.style.setProperty('--accent', config.accent ?? '')
+/** null = no answer, or not one of a station. A good one is kept for the next start. */
+async function ask(address: string, timeoutMs?: number): Promise<StationConfig | null> {
+  const fresh = await apiGet<unknown>('/api/config', { timeoutMs }).catch(() => null)
+  if (!isConfig(fresh)) return null
+  try { localStorage.setItem(KEEP, JSON.stringify({ address, config: fresh } satisfies Kept)) } catch { /* full or private: asked again next time */ }
+  return fresh
 }
 
-/** Before the first render. `address`: of the station the page belongs to. With a kept copy the page draws at once
- *  and asks beside it: name and colour change when the answer comes, the language at the next start. Without one it
- *  waits a few seconds at most. Never rejects. */
-export async function bootStation(address = location.origin): Promise<void> {
+/** Before the first render. `address`: of the station the page belongs to. With a kept copy the page draws at once,
+ *  and what the station says meanwhile counts whole from the next start. Without one, or with `wait`, it waits a few
+ *  seconds at most for the answer. Never rejects. */
+export async function bootStation(address = location.origin, wait = false): Promise<void> {
   const known = kept(address)
-  take(known ?? config)
-  const asked = apiGet<StationConfig>('/api/config', known ? undefined : { timeoutMs: START_MS }).then((fresh) => {
-    take(fresh)
-    try { localStorage.setItem(KEEP, JSON.stringify({ address, config: fresh } satisfies Kept)) } catch { /* full or private: asked again next time */ }
-  }, () => undefined)
-  if (!known) await asked
+  if (known && !wait) void ask(address)
+  config = (known && !wait ? null : await ask(address, START_MS)) ?? known ?? DEFAULTS
+  document.title = config.name
+  document.documentElement.style.setProperty('--accent', config.accent ?? '')
   await setLocale(config.locale)
 }

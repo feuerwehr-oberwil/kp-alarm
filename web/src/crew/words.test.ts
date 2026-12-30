@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import type { CrewEvent } from './types'
 import { eventDay, eventLine } from './words'
 
@@ -13,4 +13,10 @@ it('shows day and hour of an event in the station\'s zone, wherever the phone is
   const start = new Date('2031-01-07T19:30:00').getTimezoneOffset() === 0 ? '2031-01-07T19:30:00+09:00' : '2031-01-07T19:30:00+00:00'
   expect(eventDay(start, Date.parse('2031-01-02'))).toMatchObject({ day: '7' })
   expect(eventLine({ start, all_day: false, place: 'Magazin' } as CrewEvent)).toBe('19:30 Uhr · Magazin')
+})
+
+it('shows an hour that the phone\'s own zone skips', () => {
+  vi.stubEnv('TZ', 'America/New_York')
+  expect(eventLine({ start: '2027-03-14T02:30:00+01:00', all_day: false, place: '' } as CrewEvent)).toBe('02:30 Uhr')
+  vi.unstubAllEnvs()
 })

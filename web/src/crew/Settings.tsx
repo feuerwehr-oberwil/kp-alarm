@@ -109,15 +109,15 @@ function Sounds({ phone, chosen }: { phone: CrewPhonePlugin; chosen: string }) {
 function AreaSetting({ onEdit }: { onEdit: () => void }) {
   const crew = useCrew()
   const { state, api } = crew
-  const version = state.me?.home_area_version ?? null
-  const area = useFetched(() => readArea(api, version))
+  const area = useFetched(() => readArea(api, state.me?.home_area_version ?? null))
   const C = crewText().settings
   const on = !!state.phone?.area.on
   if (!area.data) return null
   return (
     <ListGroup label={C.area}>
-      {(area.data.home || area.data.own) && <ListRow title={C.areaAuto} sub={!on ? C.areaOff : area.data.own ? C.areaOwn : C.areaStation}
-        end={<OnOff ariaLabel={C.areaAuto} value={on} onChange={(yes) => void attempt(() => (yes ? turnAreaOn(crew, version, area.data ?? undefined) : turnAreaOff(crew)))} />} />}
+      {/* the switch stays as long as the phone watches, whatever the station has by now */}
+      {(on || area.data.home || area.data.own) && <ListRow title={C.areaAuto} sub={!on ? C.areaOff : area.data.own ? C.areaOwn : C.areaStation}
+        end={<OnOff ariaLabel={C.areaAuto} value={on} onChange={(yes) => void attempt(() => (yes ? turnAreaOn(crew) : turnAreaOff(crew)))} />} />}
       <ListRow lead={<Icon id="polygon" />} title={C.areaEdit} onClick={onEdit} />
       <div className={s.pad}><p className="ip-hint">{crewText().setup.steps.location.why}</p></div>
     </ListGroup>

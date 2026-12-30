@@ -13,7 +13,7 @@ import { withTimeout } from '../lib/withTimeout'
 import { mergeAlarms, type CrewAlarm, type PendingAnswer } from './alarms'
 import type { CrewApi } from './api'
 import type { CrewStatus, Me, ServerAlarm } from './types'
-import { forgetArea, giveArea, movedArea, readArea } from './myArea'
+import { endArea, forgetArea, giveArea, readArea, watchesOther } from './myArea'
 import { CHANGING, ENDING, isMemberPhone, setSignInMark, SIGN_IN, signInMark } from './start'
 
 const KEPT = 'crew.kept'
@@ -56,13 +56,15 @@ export interface CrewState {
   /** when the station last answered; `reached` false = it did not answer the last time */
   at: number
   reached: boolean
+  /** moves with each look at the station, answered or not */
+  looks: number
   /** the clock of the last change here: what the screen calls «now» */
   now: number
   /** the phone's last word: an alarm arrived or was tapped, id null = a tapped message; `n` tells two for one id apart */
   called: { id: string | null; n: number } | null
 }
 
-const EMPTY: CrewState = { ready: false, out: false, ending: false, me: null, phone: null, phoneRead: false, alarms: [], at: 0, reached: true, now: 0, called: null }
+const EMPTY: CrewState = { ready: false, out: false, ending: false, me: null, phone: null, phoneRead: false, alarms: [], at: 0, reached: true, looks: 0, now: 0, called: null }
 
 export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
   let state = EMPTY
@@ -181,24 +183,46 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     // a tone this app no longer has must not hold up the rest
     await phone?.chooseSound({ id: before.sound }).catch(() => undefined)
     if (before.muted) await phone?.setMuted({ muted: true })
-    if (phone && before.area.on) await giveArea(phone, await readArea(api, state.me?.home_area_version ?? null))
+    if (phone && before.area.on) {
+      const known = await readArea(api, homeVersion())
+      await areaTurn(() => giveArea(phone, known))
+    }
     told = true; owed = null
     await idbDel(OWED)
     await askPhone()
   }
 
+  let areaLine: Promise<unknown> = Promise.resolve()
+  /** What the phone watches changes by one hand at a time: the member's and the station's changes take turns. */
+  function areaTurn<T>(change: () => Promise<T>): Promise<T> {
+    const next = areaLine.then(change)
+    areaLine = next.catch(() => undefined)
+    return next
+  }
+
+  const homeVersion = () => state.me?.home_area_version ?? null
   let following = false
-  /** The station moved its boundary: a phone that watches it gets the new one, once. */
+  /** The station moved or removed its boundary: a phone that watches it follows. */
   async function followBoundary() {
-    const version = state.me?.home_area_version, mine = session
-    if (following || !phone || !version || !state.phone?.area.on) return
+    // the one that runs looks at the newest version itself
+    if (following || !phone) return
     following = true
     try {
-      if (!await movedArea(api, version)) return
-      // while it loaded, the member may have switched it off, drawn an area of their own, or signed out
-      await askPhone()
-      const moved = await movedArea(api, version)
-      if (moved && mine === session && ours() && state.phone.area.on) await giveArea(phone, moved)
+      let mine: number, version: string | null
+      do {
+        mine = session; version = homeVersion()
+        if (!state.me || !state.phone?.area.on || !await watchesOther(version)) continue
+        const { home } = await readArea(api, version)
+        if (version && home?.version !== version) continue
+        await areaTurn(async () => {
+          // ⚠️ meanwhile the member may have switched it off, drawn an area of their own, or signed out
+          await askPhone()
+          const still = await watchesOther(version)
+          if (!still || mine !== session || !ours() || !state.phoneRead || !state.phone?.area.on || version !== homeVersion()) return
+          if (home) await giveArea(phone, { home, own: null })
+          else { await endArea(phone); await askPhone() }
+        })
+      } while (mine !== session || version !== homeVersion())
     } finally { following = false }
   }
 
@@ -275,7 +299,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
       if (mine !== session || !ours()) return
       if (!isMemberPhone()) sign(newId())
       server = alarms
-      set({ me, at: serverNow(), reached: true })
+      set({ me, at: serverNow(), reached: true, looks: state.looks + 1 })
       looked()
       await keep()
       if (owed?.person === me.person.id) await takeUp(owed.phone).catch(() => undefined)
@@ -283,7 +307,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
       else if (phone && !told) { told = true; void phone.register().then(askPhone, () => { told = false }) }
       // the next refresh tries again
       void followBoundary().catch(() => undefined)
-    } catch { if (mine === session && ours()) set({ reached: false }) }
+    } catch { if (mine === session && ours()) set({ reached: false, looks: state.looks + 1 }) }
   }
 
   async function start() {
@@ -317,6 +341,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
   window.addEventListener('storage', (e) => { if (e.key === SIGN_IN && started && !ours()) void refresh() })
 
   return {
+    areaTurn,
     get: () => state,
     subscribe(listener: () => void) {
       listeners.add(listener)
