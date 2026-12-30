@@ -3,6 +3,7 @@
 import Capacitor
 import CryptoKit
 import UserNotifications
+import WebKit
 
 @MainActor
 enum Lab {
@@ -28,7 +29,7 @@ enum Lab {
             }
             // like a real one, it knows nobody without the session
             if request.url?.path.hasPrefix("/api/crew/") == true, asked != ["POST ", "api", "crew", "session"], request.value(forHTTPHeaderField: "Cookie") == nil {
-                reply = Reply(status: 401, body: Data(#"{"detail":"Nicht angemeldet"}"#.utf8))
+                reply = Reply(status: 401, body: Data(#"{"detail":{"code":"signed_out"}}"#.utf8))
             }
             let head = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"].merging(reply.headers) { $1 })!
             client?.urlProtocol(self, didReceive: head, cacheStoragePolicy: .notAllowed)
@@ -48,14 +49,15 @@ enum Lab {
     }
 
     /// The same words as the server's (server/app/sending/fcm.py). iOS shows it like this if Notify fails.
-    static func push(_ kind: String, _ id: String, rev: Int, age: TimeInterval = 0, key: Data) -> UNNotificationContent {
+    static func push(_ kind: String, _ id: String, rev: Int, r: String? = "1", age: TimeInterval = 0, title: String = "Brand mittel", page: String = "", key: Data) -> UNNotificationContent {
         let ts = Int(Date().timeIntervalSince1970 - age)
-        let text = try! JSONSerialization.data(withJSONObject: ["title": "Brand mittel", "address": "Musterdorf, Teststrasse 37", "text": "Rauch", "group": "Alarmgruppe 1", "lat": 47.5, "lng": 7.5])
-        let sealed = try! AES.GCM.seal(text, using: SymmetricKey(data: key), authenticating: Data("\(id)|\(rev)|\(kind)|\(ts)".utf8))
+        let text = try! JSONSerialization.data(withJSONObject: ["title": title, "address": "Musterdorf, Teststrasse 37", "text": "Rauch", "group": "Alarmgruppe 1", "lat": 47.5, "lng": 7.5, "page": page])
+        let sealed = try! AES.GCM.seal(text, using: SymmetricKey(data: key), authenticating: Data(([id, "\(rev)", kind, "\(ts)"] + (r.map { [$0] } ?? [])).joined(separator: "|").utf8))
         let out = UNMutableNotificationContent()
         out.title = "Alarm"
         out.sound = .default
         out.userInfo = ["v": "1", "id": id, "rev": "\(rev)", "k": kind, "ts": "\(ts)", "n": Data(sealed.nonce).base64EncodedString(), "c": (sealed.ciphertext + sealed.tag).base64EncodedString()]
+        if let r { out.userInfo["r"] = r }
         return out
     }
 
@@ -67,23 +69,31 @@ enum Lab {
         return await withCheckedContinuation { go in service.didReceive(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { go.resume(returning: $0) } }
     }
 
-    // MARK: LAB_ASK – a question to the page in JavaScript; its answer is a text on the screen
+    // MARK: LAB_ASK – a question to the page in JavaScript, which knows the `notices` of this moment; its answer is a text on the screen
 
     static func ask(_ screen: CAPBridgeViewController) {
         guard let question = said("LAB_ASK") else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
             // a slow simulator still loads: the question would end with the empty page before
             guard let webView = screen.webView, !webView.isLoading, webView.url != nil else { return ask(screen) }
-            webView.callAsyncJavaScript(question, arguments: [:], in: nil, in: .page) { answer in
-                let label = UILabel(frame: CGRect(x: 0, y: 60, width: 200, height: 20))
-                switch answer {
-                case .success(let value): label.text = value as? String
-                case .failure(let error): label.text = String(describing: error)
-                }
-                label.accessibilityIdentifier = "answer"
-                label.accessibilityLabel = label.text
-                screen.view.addSubview(label)
+            Task {
+                let notices = await UNUserNotificationCenter.current().deliveredNotifications().map(\.request.content.title)
+                put(question, notices, webView, screen)
             }
+        }
+    }
+    private static func put(_ question: String, _ notices: [String], _ webView: WKWebView, _ screen: CAPBridgeViewController) {
+        webView.callAsyncJavaScript(question, arguments: ["notices": notices], in: nil, in: .page) { answer in
+            // the page loaded anew meanwhile
+            if case .failure(let error as WKError) = answer, error.code == .javaScriptResultTypeIsUnsupported { return ask(screen) }
+            let label = UILabel(frame: CGRect(x: 0, y: 60, width: 200, height: 20))
+            switch answer {
+            case .success(let value): label.text = value as? String
+            case .failure(let error): label.text = String(describing: error)
+            }
+            label.accessibilityIdentifier = "answer"
+            label.accessibilityLabel = label.text
+            screen.view.addSubview(label)
         }
     }
 }

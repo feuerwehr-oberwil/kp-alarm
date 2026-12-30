@@ -1,0 +1,141 @@
+{
+  "note": "What a phone does, step by step. A step is a push, `do` = «answer», «open» (the member opened the alarm) or «reinstall». `r` counts the calls of an alarm in tens: 1, 11, 21 … is the first ring of a call, the numbers behind it are its repeats. `r` absent = the server does not know it. `seal`: «broken» = the text does not open, «no key» = the phone lost its key, «old key» = the key from before «reinstall». `rings` = this push makes the alarm's sound; `holds` = [kind, title] of the alarm the phone then keeps, null = none.",
+  "cases": [
+    { "name": "new alarm", "steps": [
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] }] },
+    { "name": "the same order again keeps its r, with an old or a new rev", "steps": [
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] },
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": false, "holds": ["alarm", "A"] },
+      { "k": "alarm", "rev": 11, "r": 1, "title": "B", "rings": false, "holds": ["alarm", "B"] }] },
+    { "name": "update before the alarm", "steps": [
+      { "k": "update", "rev": 11, "r": 1, "title": "B", "rings": true, "holds": ["alarm", "B"] },
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": false, "holds": ["alarm", "B"] }] },
+    { "name": "alarm after a silent update", "steps": [
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] },
+      { "k": "update", "rev": 12, "r": 1, "title": "C", "rings": false, "holds": ["alarm", "C"] },
+      { "k": "alarm", "rev": 11, "r": 1, "title": "B", "rings": false, "holds": ["alarm", "C"] },
+      { "k": "alarm", "rev": 11, "r": 2, "title": "B", "rings": true, "holds": ["alarm", "C"] }] },
+    { "name": "second code, for somebody who rang", "steps": [
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] },
+      { "k": "alarm", "rev": 20, "r": 1, "title": "B", "rings": false, "holds": ["alarm", "B"] }] },
+    { "name": "second code, for somebody new", "steps": [
+      { "k": "alarm", "rev": 20, "r": 1, "title": "B", "rings": true, "holds": ["alarm", "B"] }] },
+    { "name": "ring again, not answered", "steps": [
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] },
+      { "k": "alarm", "rev": 10, "r": 2, "title": "A", "rings": true, "holds": ["alarm", "A"] },
+      { "k": "alarm", "rev": 10, "r": 2, "title": "A", "rings": false, "holds": ["alarm", "A"] },
+      { "k": "alarm", "rev": 10, "r": 3, "title": "A", "rings": true, "holds": ["alarm", "A"] }] },
+    { "name": "ring again, answered", "steps": [
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] },
+      { "do": "answer" },
+      { "k": "alarm", "rev": 10, "r": 2, "title": "A", "rings": false, "holds": ["alarm", "A"] }] },
+    { "name": "ring again, opened", "steps": [
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] },
+      { "do": "open" },
+      { "k": "alarm", "rev": 10, "r": 2, "title": "A", "rings": false, "holds": ["alarm", "A"] }] },
+    { "name": "a new call after it was opened and answered, and its repeat", "steps": [
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] },
+      { "do": "open" },
+      { "k": "alarm", "rev": 20, "r": 11, "title": "B", "rings": true, "holds": ["alarm", "B"] },
+      { "k": "alarm", "rev": 20, "r": 12, "title": "B", "rings": true, "holds": ["alarm", "B"] },
+      { "do": "answer" },
+      { "k": "alarm", "rev": 20, "r": 13, "title": "B", "rings": false, "holds": ["alarm", "B"] },
+      { "k": "alarm", "rev": 30, "r": 21, "title": "C", "rings": true, "holds": ["alarm", "C"] }] },
+    { "name": "a test that was opened, then the real alarm", "steps": [
+      { "k": "test", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["test", "A"] },
+      { "do": "open" },
+      { "k": "alarm", "rev": 20, "r": 11, "title": "B", "rings": true, "holds": ["alarm", "B"] },
+      { "do": "answer" },
+      { "k": "alarm", "rev": 20, "r": 12, "title": "B", "rings": false, "holds": ["alarm", "B"] }] },
+    { "name": "a test that was answered, then the real alarm that nobody answers", "steps": [
+      { "k": "test", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["test", "A"] },
+      { "do": "answer" },
+      { "k": "alarm", "rev": 20, "r": 11, "title": "B", "rings": true, "holds": ["alarm", "B"] },
+      { "k": "alarm", "rev": 20, "r": 12, "title": "B", "rings": true, "holds": ["alarm", "B"] }] },
+    { "name": "of the real alarm after an answered test only the repeat arrives", "steps": [
+      { "k": "test", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["test", "A"] },
+      { "do": "answer" },
+      { "k": "alarm", "rev": 20, "r": 12, "title": "B", "rings": true, "holds": ["alarm", "B"] }] },
+    { "name": "a new call overtaken by newer words", "steps": [
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] },
+      { "k": "update", "rev": 21, "r": 11, "title": "C", "rings": false, "holds": ["alarm", "C"] },
+      { "k": "alarm", "rev": 20, "r": 11, "title": "B", "rings": true, "holds": ["alarm", "C"] }] },
+    { "name": "a test, then the real alarm with a lower rev, and the test again", "steps": [
+      { "k": "test", "rev": 20, "r": 1, "title": "B", "rings": true, "holds": ["test", "B"] },
+      { "do": "answer" },
+      { "k": "alarm", "rev": 10, "r": 11, "title": "A", "rings": true, "holds": ["alarm", "B"] },
+      { "k": "test", "rev": 30, "r": 2, "title": "C", "rings": false, "holds": ["alarm", "C"] },
+      { "k": "alarm", "rev": 10, "r": 12, "title": "A", "rings": true, "holds": ["alarm", "C"] }] },
+    { "name": "a test, then the real alarm with the same rev", "steps": [
+      { "k": "test", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["test", "A"] },
+      { "k": "alarm", "rev": 10, "r": 11, "title": "A", "rings": true, "holds": ["alarm", "A"] }] },
+    { "name": "a test, then the real alarm with the same r", "steps": [
+      { "k": "test", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["test", "A"] },
+      { "k": "alarm", "rev": 20, "r": 1, "title": "B", "rings": true, "holds": ["alarm", "B"] },
+      { "k": "alarm", "rev": 20, "r": 1, "title": "B", "rings": false, "holds": ["alarm", "B"] }] },
+    { "name": "only the repeat arrives", "steps": [
+      { "k": "alarm", "rev": 10, "r": 3, "title": "A", "rings": true, "holds": ["alarm", "A"] },
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": false, "holds": ["alarm", "A"] }] },
+    { "name": "ended before the alarm", "steps": [
+      { "k": "ended", "rev": 12, "r": 1, "title": "A", "rings": false, "holds": ["ended", "A"] },
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": false, "holds": ["ended", "A"] },
+      { "k": "update", "rev": 11, "r": 1, "title": "A", "rings": false, "holds": ["ended", "A"] },
+      { "k": "alarm", "rev": 12, "r": 2, "title": "A", "rings": false, "holds": ["ended", "A"] }] },
+    { "name": "ended after it", "steps": [
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] },
+      { "k": "ended", "rev": 12, "r": 1, "title": "A", "rings": false, "holds": ["ended", "A"] },
+      { "k": "alarm", "rev": 10, "r": 2, "title": "A", "rings": false, "holds": ["ended", "A"] }] },
+    { "name": "ended with the rev of the alarm", "steps": [
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] },
+      { "k": "ended", "rev": 10, "r": 1, "title": "A", "rings": false, "holds": ["ended", "A"] }] },
+    { "name": "a further code after the end, for somebody who rang", "steps": [
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] },
+      { "k": "ended", "rev": 12, "r": 1, "title": "A", "rings": false, "holds": ["ended", "A"] },
+      { "k": "update", "rev": 20, "r": 1, "title": "B", "rings": false, "holds": ["alarm", "B"] }] },
+    { "name": "a further code after the end, for somebody who never rang", "steps": [
+      { "k": "ended", "rev": 12, "r": 1, "title": "A", "rings": false, "holds": ["ended", "A"] },
+      { "k": "alarm", "rev": 20, "r": 1, "title": "B", "rings": true, "holds": ["alarm", "B"] }] },
+    { "name": "test, and its update", "steps": [
+      { "k": "test", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["test", "A"] },
+      { "k": "test", "rev": 11, "r": 1, "title": "A", "rings": false, "holds": ["test", "A"] },
+      { "k": "update", "rev": 12, "r": 1, "title": "B", "rings": false, "holds": ["test", "B"] }] },
+    { "name": "check", "steps": [
+      { "k": "check", "rev": 10, "r": 1, "rings": false, "holds": null },
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] }] },
+    { "name": "a check with a text is a check", "steps": [
+      { "k": "check", "rev": 10, "r": 1, "title": "A", "seal": "broken", "rings": false, "holds": null }] },
+    { "name": "unknown kind", "steps": [
+      { "k": "evacuate", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] }] },
+    { "name": "no key", "steps": [
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "seal": "no key", "rings": true, "holds": null },
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] }] },
+    { "name": "broken content", "steps": [
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] },
+      { "k": "alarm", "rev": 10, "r": 1, "title": "B", "seal": "broken", "rings": true, "holds": ["alarm", "A"] },
+      { "k": "update", "rev": 11, "r": 1, "title": "B", "seal": "broken", "rings": true, "holds": ["alarm", "A"] }] },
+    { "name": "an end that does not open", "steps": [
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] },
+      { "k": "ended", "rev": 12, "r": 1, "title": "B", "seal": "broken", "rings": false, "holds": ["alarm", "A"] },
+      { "k": "ended", "rev": 12, "r": 1, "title": "B", "seal": "no key", "rings": false, "holds": ["alarm", "A"] }] },
+    { "name": "an old end after the alarm went on", "steps": [
+      { "k": "ended", "rev": 12, "r": 1, "title": "A", "rings": false, "holds": ["ended", "A"] },
+      { "k": "alarm", "rev": 20, "r": 1, "title": "B", "rings": true, "holds": ["alarm", "B"] },
+      { "k": "ended", "rev": 12, "r": 1, "title": "A", "rings": false, "holds": ["alarm", "B"] }] },
+    { "name": "reinstalled app", "steps": [
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] },
+      { "do": "reinstall" },
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "seal": "old key", "rings": true, "holds": null },
+      { "k": "update", "rev": 11, "r": 1, "title": "B", "rings": true, "holds": ["alarm", "B"] }] },
+    { "name": "old server without r", "steps": [
+      { "k": "alarm", "rev": 10, "title": "A", "rings": true, "holds": ["alarm", "A"] },
+      { "k": "update", "rev": 11, "title": "B", "rings": false, "holds": ["alarm", "B"] },
+      { "k": "alarm", "rev": 12, "title": "C", "rings": true, "holds": ["alarm", "C"] },
+      { "k": "alarm", "rev": 12, "r": 1, "title": "C", "rings": true, "holds": ["alarm", "C"] }] },
+    { "name": "an r that is no number from 1", "steps": [
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] },
+      { "k": "alarm", "rev": 11, "r": "x", "title": "B", "rings": true, "holds": ["alarm", "B"] },
+      { "k": "alarm", "rev": 12, "r": 0, "title": "C", "rings": true, "holds": ["alarm", "C"] }] },
+    { "name": "message", "steps": [
+      { "k": "message", "rev": 10, "r": 1, "title": "A", "rings": false, "holds": null }] }
+  ]
+}

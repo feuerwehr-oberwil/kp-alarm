@@ -6,7 +6,11 @@
 // here belongs to one sign-in: with another cookie nothing is sent, and the end of the session ends it. Nothing here logs.
 package crew.phone
 
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
+import android.content.ComponentName
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
@@ -21,6 +25,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 /** [status] 0 = the station itself did not answer. [date]: its time, null = not said. */
@@ -30,8 +35,15 @@ object CrewSync {
     const val COOKIE = "crew_session"
     /** not sent: another member's session, or none */
     private const val NOT_OURS = -1
-    /** ⚠️ The station's words for «no session» (server/app/crew/auth.py). They must stay the same there. */
-    private const val SIGNED_OUT = "Nicht angemeldet"
+    /** The station's codes behind a 401: it ended this session, or it does not know it. */
+    private const val SIGNED_OUT = "signed_out"
+    private const val UNKNOWN = "session_unknown"
+    /** the form of the push that this app reads (push/) */
+    private const val PROTO = 2
+    /** What a person calls this phone, to tell a lost one from the new one. ⚠️ Never a serial number or the owner's own name for it. */
+    internal fun model() = (if (Build.MODEL.startsWith(Build.MANUFACTURER, ignoreCase = true)) Build.MODEL else "${Build.MANUFACTURER} ${Build.MODEL}").replaceFirstChar(Char::uppercase).take(60)
+    /** the checks that every server takes */
+    private val OLDEST = arrayOf("notifications", "loud", "battery", "location")
     private val line = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     /** The network; a test answers itself. */
@@ -61,16 +73,45 @@ object CrewSync {
     }
 
     /** This phone and what it found out about itself. Nothing when no member is signed in. */
-    fun register(context: Context) {
-        if (!CrewStore.active(context)) return
+    fun register(context: Context, done: () -> Unit = {}) {
+        if (!CrewStore.active(context)) return done()
         CrewStore.say(context, "device:", JSONObject())
-        now(context)
+        now(context, done)
     }
 
-    /** What became of one revision. Said again it replaces what still waits; the station keeps a `rang` once it has it. */
-    fun receipt(context: Context, id: String, rev: Long, at: Long, rang: Boolean) {
-        CrewStore.say(context, "receipt:$id:$rev", JSONObject().put("alarm_id", id).put("rev", rev)
-            .put("device_id", CrewStore.device(context)).put("received_at", CrewStore.iso(at)).put("rang", rang))
+    private const val DAILY = 5
+    /** From now on `register` runs once a day, also when nobody opens the app: the station sees a phone that would stay silent. ⚠️ Not
+     *  from the job itself: scheduled again, Android would stop the one that runs. */
+    fun daily(context: Context) {
+        context.getSystemService(JobScheduler::class.java).schedule(JobInfo.Builder(DAILY, ComponentName(context, CrewJob::class.java))
+            .setPeriodic(24 * 3600_000L).setPersisted(true).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build())
+    }
+    /**
+     * After an update of the app the station has to hear which build this is, or it goes on in the form of the old one. ⚠️ Xiaomi does
+     * not start an updated app, so every push and every round looks. Whether there is something to say.
+     */
+    private fun renew(context: Context): Boolean = synchronized(CrewAlarms) {
+        if (!CrewStore.active(context)) return false
+        if (context.getSystemService(JobScheduler::class.java).getPendingJob(DAILY) == null) daily(context)
+        val build = CrewStore.confirmed(context)?.substringAfterLast(' ')
+        if (build == null || build == "${BuildConfig.VERSION_CODE}") return false
+        if (CrewStore.words(context).none { it.key == "device:" }) CrewStore.say(context, "device:", JSONObject())
+        true
+    }
+    fun afterUpdate(context: Context) { if (renew(context)) now(context) }
+    fun isDaily(job: Int) = job == DAILY
+    fun clear(context: Context) = context.getSystemService(JobScheduler::class.java).cancel(DAILY)
+
+    /** What became of one push. Said again it replaces what still waits; the station keeps a `rang` once it has it. */
+    fun receipt(context: Context, ring: CrewRinging, rang: Boolean) = receipt(context, ring.id, ring.rev, ring.r, ring.since, rang)
+    /** A push that made no sound. */
+    fun receipt(context: Context, push: CrewPush, at: Long) = receipt(context, push.id, push.rev, push.r, at, false)
+    private fun receipt(context: Context, id: String, rev: Long, r: Long?, at: Long, rang: Boolean) {
+        val key = "receipt:$id:$rev:${r ?: 1}"
+        // that it rang stays true, whatever comes after it under the same numbers
+        val sounded = rang || CrewStore.words(context).any { it.key == key && it.body.optBoolean("rang") }
+        CrewStore.say(context, key, JSONObject().put("alarm_id", id).put("rev", rev).put("r", r ?: 1)
+            .put("device_id", CrewStore.device(context)).put("received_at", CrewStore.iso(at)).put("rang", sounded))
         now(context)
     }
 
@@ -95,6 +136,7 @@ object CrewSync {
         // One round is for one member at one station: whoever signs in meanwhile must not say these words.
         val station = StationAddress.chosen(context) ?: return true
         val phone = CrewStore.device(context)
+        renew(context)
         fun ours() = StationAddress.chosen(context) == station && CrewStore.device(context) == phone
         fun once(method: String, path: String, body: String): CrewReply {
             val now = session(station)
@@ -109,7 +151,8 @@ object CrewSync {
             }
             return reply
         }
-        /** ⚠️ A 401 can come from something before the station. Only when «who am I» gets the station's very words is the sign-in over: a wrong end makes the phone silent. */
+        /** ⚠️ Only «signed_out», said to «who am I» as well, ends the sign-in: a wrong end makes the phone silent. After any other 401 all
+         *  of it stays, rings, and is sent again. */
         fun ask(method: String, path: String, body: String): CrewReply {
             val reply = once(method, path, body)
             if (reply.status != 401) return reply
@@ -117,24 +160,37 @@ object CrewSync {
             if (me.status == NOT_OURS) return me
             if (!signedOut(me)) return CrewReply(0)
             // its alarms and buttons go too
-            synchronized(CrewAlarms) { if (ours()) { CrewPhone.clear(context); CrewPhone.tell("state") } }
+            synchronized(CrewAlarms) {
+                if (!ours()) return@synchronized
+                CrewPhone.clear(context)
+                CrewPhone.tell("state")
+                if (!CrewPhone.looked) CrewAlarms.signedOut(context)
+            }
             return CrewReply(NOT_OURS)
         }
-        fun press(word: CrewWord): CrewReply {
+        /** Something that has a moment, at `at`. */
+        fun timed(word: CrewWord, path: String, body: JSONObject): CrewReply {
             // any reply of the station tells its time
             if (CrewStore.serverTime(context) == null) ask("GET", "me", "").let { if (it.status == 0 || it.status == NOT_OURS) return it }
             val at = synchronized(CrewAlarms) { if (ours()) CrewStore.moment(context, word) else return CrewReply(NOT_OURS) }
-            val reply = ask("PUT", "alarms/${URLEncoder.encode(word.alarm, "UTF-8").replace("+", "%20")}/answer", JSONObject().put("answer", word.body.getString("answer")).put("at", at).toString())
+            return ask("PUT", path, body.put("at", at).toString())
+        }
+        fun press(word: CrewWord): CrewReply {
+            val reply = timed(word, "alarms/${URLEncoder.encode(word.alarm, "UTF-8").replace("+", "%20")}/answer", JSONObject().put("answer", word.body.getString("answer")))
             return if (reply.status in 200..299 && holds(reply) == null) CrewReply(0) else reply
         }
         // Somebody presses a button and waits: the answers first. The phone itself last: it may wait for Google.
         val words = CrewStore.words(context).sortedBy { listOf("answer", "status", "receipt", "device").indexOf(it.key.substringBefore(':')) }
         val receipts = words.filter { it.key.startsWith("receipt:") }.take(200)
         for (word in words) {
-            val reply = when (word.key.substringBefore(':')) {
+            val reply = try { when (word.key.substringBefore(':')) {
                 "answer" -> press(word)
-                "status" -> ask("PUT", "status", word.body.toString())
+                "status" -> timed(word, "status", JSONObject().put("available", word.body.getBoolean("available")).put("source", word.body.getString("source")))
                 else -> continue
+            } } catch (_: JSONException) {
+                // a word that nobody can read goes alone
+                CrewStore.done(context, word)
+                continue
             }
             if (reply.status == NOT_OURS) return true
             // whoever presses or signs in now waits: this is for the word that still stands
@@ -155,8 +211,11 @@ object CrewSync {
         return CrewStore.words(context).isEmpty()
     }
 
-    /** The station's very words for «no session». */
-    internal fun signedOut(reply: CrewReply) = reply.status == 401 && json(reply)?.opt("detail") == SIGNED_OUT
+    private fun code(reply: CrewReply) = json(reply)?.optJSONObject("detail")?.opt("code") as? String
+    /** The station ended this session. */
+    private fun signedOut(reply: CrewReply) = reply.status == 401 && code(reply) == SIGNED_OUT
+    /** After a sign-out: the station has no such session any more. */
+    internal fun ended(reply: CrewReply) = reply.status == 204 || reply.status == 401 && code(reply) in listOf(SIGNED_OUT, UNKNOWN)
     /** Null = no JSON object, so nothing the station said. */
     private fun json(reply: CrewReply) = runCatching { JSONObject(reply.body) }.getOrNull()
     /** The member's answer as the station has it now. */
@@ -167,7 +226,8 @@ object CrewSync {
         val given = word.body.getString("answer")
         val holds = holds(reply) ?: given
         val said = when (outcome(reply)) {
-            Outcome.LATER -> return
+            // its time is over
+            Outcome.LATER -> return CrewAlarms.givenUp(context, word.alarm)
             Outcome.NEVER -> Said.REFUSED
             Outcome.DONE -> if (holds == given) Said.SENT else Said.OTHER
         }
@@ -184,7 +244,7 @@ object CrewSync {
     private enum class Outcome { DONE, LATER, NEVER }
     private fun outcome(reply: CrewReply) = when (reply.status) {
         in 200..299 -> Outcome.DONE
-        in 400..499 -> if ((json(reply)?.optJSONObject("detail")?.opt("code") as? String).isNullOrEmpty()) Outcome.LATER else Outcome.NEVER
+        in 400..499 -> if (code(reply).isNullOrEmpty()) Outcome.LATER else Outcome.NEVER
         else -> Outcome.LATER
     }
     /** Whether [word] is off the list. After [CrewStore.WORD_MS] nobody waits for it any more. */
@@ -200,22 +260,27 @@ object CrewSync {
         // an answer may wait behind this; what Google gives later is there at the next try
         if (!answered.await(5, TimeUnit.SECONDS) || token == null) return CrewReply(0)
         val muted = CrewStore.muted(context)
+        // ⚠️ before the lock: the Keystore can take its time, and an answer must not wait for it
+        val known = CrewStore.key(context)
         // not while the member signs out: this would make a key and channels again
         val (key, checks) = synchronized(CrewAlarms) {
             if (CrewStore.device(context) != phone) return CrewReply(NOT_OURS)
             // from here on nothing is confirmed until the station says so
             CrewStore.confirmed(context, null)
-            CrewStore.identity(context).second to CrewChecks.all(context)
+            (known?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: CrewStore.identity(context).second) to CrewChecks.all(context)
         }
-        val reply = ask("PUT", "devices/$phone", JSONObject().put("platform", "android").put("push_token", token!!.ifEmpty { JSONObject.NULL })
-            .put("payload_key", key).put("app_version", BuildConfig.VERSION_NAME).put("checks", checks).put("muted", muted).toString())
+        fun say(checks: JSONObject) = ask("PUT", "devices/$phone", JSONObject().put("platform", "android").put("push_token", token!!.ifEmpty { JSONObject.NULL })
+            .put("payload_key", key).put("app_version", BuildConfig.VERSION_NAME).put("build", BuildConfig.VERSION_CODE).put("proto", PROTO).put("model", model())
+            .put("checks", checks).put("muted", muted).toString())
+        // a server from before a check refuses all of it because of that one
+        val reply = say(checks).let { if (it.status == 422) say(JSONObject(checks, OLDEST)) else it }
         synchronized(CrewAlarms) { if (reply.status in 200..299 && CrewStore.device(context) == phone) CrewStore.confirmed(context, "${token!!.isNotEmpty()} ${said(checks, muted)}") }
         return reply
     }
     /** What the station knows of this phone, to see when that is old. */
-    private fun said(checks: JSONObject, muted: Boolean) = "$checks $muted"
+    private fun said(checks: JSONObject, muted: Boolean) = "$checks $muted ${BuildConfig.VERSION_CODE}"
     fun registered(context: Context) = CrewStore.confirmed(context)?.startsWith("true ") == true && CrewStore.words(context).none { it.key == "device:" }
-    /** Whether the checks or the member's switch changed since the station heard of them. */
+    /** Whether the checks, the member's switch or the app changed since the station heard of them. */
     fun outdated(context: Context) = CrewStore.confirmed(context)?.substringAfter(' ') != said(CrewChecks.all(context), CrewStore.muted(context))
 
     private fun request(station: String, session: String, method: String, path: String, body: String): CrewReply {

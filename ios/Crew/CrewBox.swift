@@ -22,8 +22,8 @@ struct CrewBox {
         var name: String
         /// the sign-in it belongs to
         var member: String
-        /// which press it is: the station's word about an older one settles nothing
-        var count = 0
+        /// which press it is: the station's word about an older one settles nothing. «-» for what is never pressed again
+        var press = "-"
         var method: String
         var path: String
         var body: Data
@@ -31,7 +31,7 @@ struct CrewBox {
         var at: Date
 
         /// names its transfer, so that the end of it finds the way back
-        var mark: String { "\(member)|\(count)|\(name)" }
+        var mark: String { "\(member)|\(press)|\(name)" }
         /// `mark` is a transfer of an earlier press, which must not reach the station behind the newer one.
         static func stale(_ mark: String?, _ items: [Waiting]) -> Bool {
             guard let mark, let press = mark.lastIndex(of: "|") else { return false }
@@ -39,23 +39,27 @@ struct CrewBox {
         }
     }
     /// `refused`: the station will never take it. `exact`: `at` is the station's time, not only the phone's.
-    /// `after`: the last exact time of an earlier press
-    struct Answer: Codable { var alarmId: String, answer: String, at: Date, exact = false, after: Date?, count = 0, sent = false, refused = false }
-    struct Status: Codable { var available: Bool, at: Date, count = 0, sent = false }
-    /// `areas`: polygons as in GeoJSON; `inside`: the last sure answer
-    struct Area: Codable { var areas: [[[[Double]]]], inside: Bool? }
+    /// `after`: the last exact time of an earlier press. `press`: its own for ever, also after the answer to a test was thrown away
+    struct Answer: Codable { var alarmId: String, answer: String, at: Date, exact = false, after: Date?, press: String? = nil, sent = false, refused = false }
+    struct Status: Codable { var available: Bool, at: Date, press: String? = nil, sent = false }
+    /// `areas`: polygons as in GeoJSON; `inside`: the last sure answer; `version`: of the station's
+    /// boundary, nil = the member drew them
+    struct Area: Codable { var areas: [[[[Double]]]], inside: Bool?, version: String? = nil }
     /// `signedOut`: a push that still comes makes no tone (Notify). `muted`: the same, by the member's own switch
     /// `token`: the last good push token, also while Apple or Google give none. `told`: what the station has taken.
     /// `tries`: how often it did not get through since.
+    /// `session`: fingerprint of the session this sign-in belongs to (CrewPhone · begin).
     /// ⚠️ `told` is written only by `tells` and `told`.
-    struct Setup: Codable { var deviceId: String?, sound: String?, token: String?, told: Told?, tries: Int?, signedOut = false, muted: Bool? }
+    struct Setup: Codable { var deviceId: String?, sound: String?, token: String?, told: Told?, tries: Int?, signedOut = false, muted: Bool?, session: String? }
     /// What the station knows of this phone.
     struct Told: Codable, Equatable {
+        /// of the app: after an update the station has to hear it, or it goes on in the form of the old one
+        var build: Int? = nil
         var token: String?
         var muted: Bool
         var checks: [String: Bool]
     }
-    private struct Receipt: Codable { var alarm_id: String, rev: Int, device_id: String, received_at: String, rang: Bool }
+    private struct Receipt: Codable { var alarm_id: String, rev: Int, r: Int?, device_id: String, received_at: String, rang: Bool }
 
     /// Older than this, nobody waits for it any more.
     static let keepsWaiting: TimeInterval = 24 * 3600
@@ -84,14 +88,38 @@ struct CrewBox {
         write(alarm, place("alarms/\(Self.name(alarm.id)).json"))
         guard names("alarms").count > Self.keepsAlarms else { return }
         let waits = Set(unsent().map(\.alarmId))
-        for old in alarms().dropFirst(Self.keepsAlarms) where !waits.contains(old.id) { remove(place("alarms/\(Self.name(old.id)).json")); remove(place("answers/\(Self.name(old.id)).json")) }
+        for old in alarms().dropFirst(Self.keepsAlarms) where !waits.contains(old.id) { remove(place("alarms/\(Self.name(old.id)).json")); remove(place("answers/\(Self.name(old.id)).json")); remove(place("opened/\(Self.name(old.id)).json")) }
+    }
+
+    /// One push at a time: two that come together must not both ring, or put older words over newer ones. Gives what `unlock` takes,
+    /// nil = not free in time, and then the push goes on without it. The system frees it when a process ends.
+    func lock(wait: TimeInterval = 5) -> Int32? {
+        try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let file = open(home.appendingPathComponent("lock").path, O_CREAT | O_RDWR, 0o600), until = Date().addingTimeInterval(wait)
+        guard file >= 0 else { return nil }
+        while flock(file, LOCK_EX | LOCK_NB) != 0 {
+            guard Date() < until else { close(file); return nil }
+            usleep(20_000)
+        }
+        return file
+    }
+    static func unlock(_ file: Int32) { close(file) }
+
+    /// The member looked at this alarm: a repeat of it makes no tone.
+    func opened(_ id: String) -> Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent(place("opened/\(Self.name(id)).json")).path) }
+    func markOpened(_ id: String) { write(true, place("opened/\(Self.name(id)).json")) }
+
+    /// A new call wants its own look; `answer`: the answer goes too.
+    func forgetOpened(_ id: String, answer: Bool) {
+        remove(place("opened/\(Self.name(id)).json"))
+        if answer { remove(place("answers/\(Self.name(id)).json")) }
     }
 
     /// The body is one receipt in a list, as the station takes it. Its file, for the transfer.
     @discardableResult
     func receipt(_ push: CrewPush, rang: Bool, now: Date = Date()) -> URL? {
         let name = place("receipts/\(UUID().uuidString).json")
-        write([Receipt(alarm_id: push.id, rev: push.rev, device_id: member, received_at: CrewTime.text(now), rang: rang)], name)
+        write([Receipt(alarm_id: push.id, rev: push.rev, r: push.r ?? 1, device_id: member, received_at: CrewTime.text(now), rang: rang)], name)
         let file = folder.appendingPathComponent(name)
         return FileManager.default.fileExists(atPath: file.path) ? file : nil
     }
@@ -105,21 +133,20 @@ struct CrewBox {
     func answer(_ alarm: String, _ answer: String, at: Date, clock: CrewClock?) -> Bool {
         let before = self.answer(alarm), exact = clock?.time(at), floor = before.flatMap { $0.exact ? $0.at : $0.after }
         return write(Answer(alarmId: alarm, answer: answer, at: Self.after(exact == nil ? before?.at : floor, exact ?? at), exact: exact != nil, after: floor,
-                            count: (before?.count ?? 0) + 1), place("answers/\(Self.name(alarm)).json"))
+                            press: UUID().uuidString), place("answers/\(Self.name(alarm)).json"))
     }
     /// Presses from before the station's time was known get it now.
     func correct(_ clock: CrewClock?) {
         for var answer in unsent() where !answer.exact {
             guard let at = clock?.time(answer.at) else { return }
-            // a new count: what iOS still holds of this press has the wrong time
-            (answer.at, answer.exact, answer.count) = (Self.after(answer.after, at), true, answer.count + 1)
+            // as a press of its own: what iOS still holds of this one has the wrong time
+            (answer.at, answer.exact, answer.press) = (Self.after(answer.after, at), true, UUID().uuidString)
             write(answer, place("answers/\(Self.name(answer.alarmId)).json"))
         }
     }
     var status: Status? { read(place("status.json")) }
     func say(_ available: Bool, at: Date) {
-        let before = status
-        write(Status(available: available, at: Self.after(before?.at, at), count: (before?.count ?? 0) + 1), place("status.json"))
+        write(Status(available: available, at: Self.after(status?.at, at), press: UUID().uuidString), place("status.json"))
     }
     private static func after(_ before: Date?, _ at: Date) -> Date { before.map { max(at, $0.addingTimeInterval(0.001)) } ?? at }
 
@@ -145,11 +172,11 @@ struct CrewBox {
         var out: [Waiting] = []
         for answer in unsent(now: now) {
             guard let path = CrewCall.answer(answer.alarmId) else { continue }
-            out.append(Waiting(name: "answers/\(Self.name(answer.alarmId)).json", member: member, count: answer.count, method: "PUT", path: path, body: Self.json(["answer": answer.answer, "at": CrewTime.text(answer.at)]), at: answer.at))
+            out.append(Waiting(name: "answers/\(Self.name(answer.alarmId)).json", member: member, press: answer.press ?? "-", method: "PUT", path: path, body: Self.json(["answer": answer.answer, "at": CrewTime.text(answer.at)]), at: answer.at))
         }
         if let status, !status.sent {
             // ⚠️ the only thing about a place that ever leaves the phone: in (true) or out (false)
-            out.append(Waiting(name: "status.json", member: member, count: status.count, method: "PUT", path: "/api/crew/status",
+            out.append(Waiting(name: "status.json", member: member, press: status.press ?? "-", method: "PUT", path: "/api/crew/status",
                                body: Self.json(["available": status.available, "source": "location", "at": CrewTime.text(status.at)]), at: status.at))
         }
         for file in names("receipts") {
@@ -163,13 +190,13 @@ struct CrewBox {
 
     /// The station has it, or (`refused`) will never take it. `holds`: the answer the station has now, which counts. A
     /// newer press under the same name stays.
-    func settle(_ name: String, count: Int, refused: Bool = false, holds: String? = nil) {
+    func settle(_ name: String, press: String, refused: Bool = false, holds: String? = nil) {
         if name.hasPrefix("receipts/") { remove(place(name)) }
         else if name == "status.json" {
-            guard var now = status, now.count == count else { return }
+            guard var now = status, now.press ?? "-" == press else { return }
             now.sent = true
             write(now, place(name))
-        } else if var now = read(place(name)) as Answer?, now.count == count {
+        } else if var now = read(place(name)) as Answer?, now.press ?? "-" == press {
             if refused { now.refused = true } else { now.sent = true; now.answer = holds ?? now.answer }
             write(now, place(name))
         }
@@ -184,10 +211,10 @@ struct CrewBox {
     func registered(_ now: Told) -> Bool { now.token != nil && setup.told == now }
 
     /// A new sign-in, also of the same person: nothing of the one before stays.
-    func begin(_ device: String, sound: String?) {
+    func begin(_ device: String, sound: String?, session: String? = nil) {
         remove("of")
         remove("clock.json")
-        setup = Setup(deviceId: device, sound: sound)
+        setup = Setup(deviceId: device, sound: sound, session: session)
     }
 
     /// Signed out: everything goes. What stays is that it was on purpose.

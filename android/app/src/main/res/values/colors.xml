@@ -9,5 +9,7 @@
     <color name="crew_text">#FFFFFF</color>
     <color name="crew_dim">#C3CCDA</color>
     <color name="crew_button">#33415A</color>
+    <!-- the station does not have the answer yet -->
+    <color name="crew_waits">#F0B04A</color>
     <color name="crew_go">#1C7A3B</color>
 </resources>

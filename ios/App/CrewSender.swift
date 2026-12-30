@@ -35,7 +35,16 @@ final class CrewSender: NSObject {
         guard let (data, answer) = try? await straight.data(for: ask), let http = answer as? HTTPURLResponse else { return nil }
         // an answer from before a new sign-in can be another station's
         if box.active, let station = CrewClock.date(http.value(forHTTPHeaderField: "Date")) { box.clock = CrewClock(station: station) }
+        if CrewCall.signedOut(http.statusCode, data) {
+            // «who am I» must say it too: a wrong end makes the phone silent
+            if path != CrewCall.me { await over(box) } else if box.active, CrewSecrets.of(box.member)?.pass == pass { CrewPhone.ended() }
+        }
         return (http.statusCode, data)
+    }
+    /// The station said that this sign-in is over.
+    private func over(_ box: CrewBox) async {
+        guard box.active, let pass = CrewSecrets.of(box.member)?.pass else { return }
+        _ = await call(pass, "GET", CrewCall.me, nil)
     }
 
     /// Sends what waits. Comes back when all is there or iOS has the rest, within about 25 seconds.
@@ -65,7 +74,7 @@ final class CrewSender: NSObject {
     private func round() async -> Bool {
         let box = self.box.mine
         guard box.active, let pass = CrewSecrets.of(box.member)?.pass, !box.waiting().isEmpty else { return true }
-        if box.clock?.now() == nil, box.unsent().contains(where: { !$0.exact }) { _ = await call(pass, "GET", "/api/crew/me", nil) }
+        if box.clock?.now() == nil, box.unsent().contains(where: { !$0.exact }) { _ = await call(pass, "GET", CrewCall.me, nil) }
         box.correct(box.clock)
         // one press after the other: none that iOS still holds may follow the newer one
         await dropStale()
@@ -74,20 +83,21 @@ final class CrewSender: NSObject {
                 group.addTask {
                     guard box.active else { return }
                     let answer = await self.call(pass, item.method, item.path, item.body)
-                    await self.settle(item.member, item.count, item.name, answer?.status, answer?.body ?? Data())
+                    await self.settle(item.member, item.press, item.name, answer?.status, answer?.body ?? Data())
                 }
             }
         }
         return box.waiting().isEmpty
     }
 
-    private func settle(_ member: String, _ count: Int, _ name: String, _ status: Int?, _ body: Data) {
+    private func settle(_ member: String, _ press: String, _ name: String, _ status: Int?, _ body: Data) {
         let box = CrewBox(self.box.folder, member: member), outcome = CrewCall.outcome(status, body, press: name.hasPrefix("answers/"))
         guard box.active, outcome != .later, !(name.hasPrefix("receipts/") && CrewCall.unknown(body)) else { return }
         let before = box.unsent().count
-        box.settle(name, count: count, refused: outcome == .never, holds: CrewCall.holds(body))
+        box.settle(name, press: press, refused: outcome == .never, holds: CrewCall.holds(body))
         guard name.hasPrefix("answers/"), box.unsent().count < before else { return }
         if let alarm = box.alarms().first(where: { "answers/\(CrewBox.name($0.id)).json" == name }), let answer = box.answer(alarm.id) {
+            CrewNotices.sayAgain(alarm.id, box)
             CrewPhone.tell("answer", ["alarmId": alarm.id, "answer": answer.answer, "sent": answer.sent, "refused": answer.refused])
         }
         CrewPhone.tell("state")
@@ -96,7 +106,7 @@ final class CrewSender: NSObject {
     // MARK: iOS sends
 
     private static let id = "\(AppGroup.id).crew"
-    private lazy var later = URLSession(configuration: CrewCall.transfers(Self.id), delegate: self, delegateQueue: nil)
+    private(set) lazy var later = URLSession(configuration: CrewCall.transfers(Self.id), delegate: self, delegateQueue: nil)
     /// sessions the notification extension began; iOS hands their end to the app
     private var receipts: [String: URLSession] = [:]
     private var finished: [String: () -> Void] = [:]
@@ -107,7 +117,8 @@ final class CrewSender: NSObject {
         for task in tasks where CrewBox.Waiting.stale(task.taskDescription, items) { task.cancel() }
     }
 
-    private func handOver() async {
+    /// What waits goes to iOS, unless iOS has it already.
+    func handOver() async {
         await dropStale()
         let box = self.box.mine
         guard !box.waiting().isEmpty else { return }
@@ -225,8 +236,9 @@ extension CrewSender: URLSessionDataDelegate, URLSessionDownloadDelegate {
                 if mark == Self.back { Task { await CrewPhone.tellAgain() } }
                 // a proxy's answer or none: `onOwed` plans the next try
                 if let ending = StationProxy.shared.owed.first(where: { Self.mark($0) == mark }) { StationProxy.shared.ended(ending.cookie, same ? status : nil, body) }
-                guard parts.count == 3, let count = Int(parts[1]) else { return }
-                self.settle(parts[0], count, parts[2], same ? status : nil, body)
+                guard parts.count == 3 else { return }
+                self.settle(parts[0], parts[1], parts[2], same ? status : nil, body)
+                if same, CrewCall.signedOut(status, body) { Task { await self.over(CrewBox(self.box.folder, member: parts[0])) } }
             }
         }
     }

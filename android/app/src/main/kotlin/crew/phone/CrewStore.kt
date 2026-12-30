@@ -27,26 +27,34 @@ import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** An alarm as this phone got it. [rev]: the newest whose text it took. [rung]: the newest that sounded here. [rangAt]: when,
- *  null = the last call of it did not. [refused]: the station will never take [answer]. */
+/** An alarm as this phone got it. [rev]: the newest whose text it took. [call]: the `r` that said whether it is a test.
+ *  [rung]: the highest `r` that sounded here, 0 = one without
+ *  `r`, -1 = none. [opened]: the member looked at it. [refused]: the station will never take [answer].
+ *  [unsent]: it never got it, and nobody tries any more. */
 data class CrewAlarm(
     val id: String, val rev: Long, val kind: String, val title: String, val address: String = "", val text: String = "",
     val group: String = "", val lat: Double? = null, val lng: Double? = null,
-    val receivedAt: Long, val rangAt: Long? = null, val answer: String? = null, val rung: Long = -1, val refused: Boolean = false,
+    val receivedAt: Long, val answer: String? = null, val rung: Long = -1, val opened: Boolean = false, val refused: Boolean = false,
+    val call: Long? = null, val unsent: Boolean = false,
 ) {
     /** The answer that counts. */
     val given get() = answer.takeUnless { refused && !test }
     /** Rings like an alarm and asks for nothing but «Gehört»: that the station refuses a late one is no matter. */
     val test get() = kind == "test"
+    /** Over, by the station's word: nobody has to come any more. */
+    val ended get() = kind == CrewPush.ENDED
+    val rang get() = rung >= 0
 
     fun json(): JSONObject = JSONObject().put("id", id).put("rev", rev).put("kind", kind).put("title", title).put("address", address)
-        .put("text", text).put("group", group).put("lat", lat).put("lng", lng).put("receivedAt", receivedAt).put("rangAt", rangAt).put("answer", answer).put("rung", rung).put("refused", refused)
+        .put("text", text).put("group", group).put("lat", lat).put("lng", lng).put("receivedAt", receivedAt).put("answer", answer).put("rung", rung).put("opened", opened).put("refused", refused).put("call", call).put("unsent", unsent)
 
     companion object {
+        /** ⚠️ Throws for a record without `opened`: its `rung` counts something else. Without the record the alarm rings again. */
         fun read(json: JSONObject) = CrewAlarm(
             json.getString("id"), json.getLong("rev"), json.getString("kind"), json.getString("title"), json.optString("address"),
             json.optString("text"), json.optString("group"), json.number("lat"), json.number("lng"),
-            json.getLong("receivedAt"), if (json.isNull("rangAt")) null else json.getLong("rangAt"), if (json.isNull("answer")) null else json.getString("answer"), json.optLong("rung", -1), json.optBoolean("refused"))
+            json.getLong("receivedAt"), if (json.isNull("answer")) null else json.getString("answer"), json.getLong("rung"), json.getBoolean("opened"), json.optBoolean("refused"),
+            json.optLong("call", -1).takeIf { it > 0 }, json.optBoolean("unsent"))
         fun JSONObject.number(key: String) = optDouble(key).takeUnless { it.isNaN() }
     }
 }
@@ -58,9 +66,10 @@ data class CrewWord(val key: String, val body: JSONObject, val since: Long) {
 
 /**
  * The ring of this minute. [token] is its own: what was meant for an earlier ring does not touch it. [id] of the alarm,
- * "" = the general one, called with [rev]. [since] by the clock, [until] and [boot]: a restart ends it. [loud]: the notice makes the sound.
+ * "" = the general one, called with [rev] and [r] (null = not said). [since] by the clock, [until] and [boot]: a restart ends it. [loud]: the notice
+ * makes the sound. [heard]: the sound was there.
  */
-data class CrewRinging(val token: String, val id: String, val rev: Long, val since: Long, val until: Long, val boot: Int, val loud: Boolean = false)
+data class CrewRinging(val token: String, val id: String, val rev: Long, val r: Long?, val since: Long, val until: Long, val boot: Int, val loud: Boolean = false, val heard: Boolean = false)
 
 object CrewStore {
     const val COMING = "coming"
@@ -83,7 +92,13 @@ object CrewStore {
     fun device(context: Context): String = if (unlocked(context)) prefs(context).getString("device", null).orEmpty() else ""
 
     /** The phone's id and its key in base64, made at the first call. A key the phone cannot read any more is made anew. */
-    @Synchronized fun identity(context: Context): Pair<String, String> {
+    fun identity(context: Context): Pair<String, String> {
+        // ⚠️ outside the lock: the Keystore can take its time, and an answer must not wait for it
+        val now = device(context)
+        val key = key(context)
+        return if (now.isNotEmpty() && key != null && device(context) == now) now to Base64.encodeToString(key, Base64.NO_WRAP) else made(context)
+    }
+    @Synchronized private fun made(context: Context): Pair<String, String> {
         val device = prefs(context).getString("device", null) ?: UUID.randomUUID().toString()
         key(context)?.let { return device to Base64.encodeToString(it, Base64.NO_WRAP) }
         val key = ByteArray(32).also(SecureRandom()::nextBytes)
@@ -112,19 +127,21 @@ object CrewStore {
     }
     fun boot(context: Context) = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
 
-    /** An answer as it waits. `up` and `boot` say when it was pressed without the phone's clock. */
-    fun press(context: Context, answer: String): JSONObject = JSONObject().put("answer", answer).put("at", iso(System.currentTimeMillis()))
+    /** An answer as it waits. */
+    fun press(context: Context, answer: String) = stamped(context, JSONObject().put("answer", answer))
+    /** A word that happens now. `up` and `boot` say when that was without the phone's clock. */
+    fun stamped(context: Context, body: JSONObject): JSONObject = body.put("at", iso(System.currentTimeMillis()))
         .put("up", SystemClock.elapsedRealtime()).put("boot", boot(context))
     /**
-     * When [word], an answer, was pressed, for the station: by its time, where the phone can tell. Sent again it keeps its moment,
-     * and the next press for the same alarm is always later.
+     * When [word], an answer or a status, happened, for the station: by its time, where the phone can tell. Sent again it keeps its
+     * moment, and the next one of the same alarm, or the next status, is always later.
      */
     @Synchronized fun moment(context: Context, word: CrewWord): String {
-        val all = JSONObject(prefs(context).getString("pressed", null) ?: "{}")
+        val all = runCatching { JSONObject(prefs(context).getString("pressed", null)!!) }.getOrDefault(JSONObject())
         val last = all.optJSONObject(word.alarm)
         val same = last?.getString("press") == word.body.toString()
         val sure = last?.getBoolean("sure") == true
-        val time = serverTime(context)?.takeIf { word.body.getInt("boot") == boot(context) }?.let { it - SystemClock.elapsedRealtime() + word.body.getLong("up") }
+        val time = serverTime(context)?.takeIf { word.body.has("up") && word.body.optInt("boot", -1) == boot(context) }?.let { it - SystemClock.elapsedRealtime() + word.body.getLong("up") }
         if (same && (sure || time == null)) return iso(last!!.getLong("at"))
         val at = maxOf(time ?: word.since, if (sure) last!!.getLong("at") + 1 else 0)
         all.remove(word.alarm)
@@ -140,7 +157,7 @@ object CrewStore {
     fun alarm(context: Context, id: String) = alarms(context).firstOrNull { it.id == id }
     /** Without an answer, as long as the station takes one: 6 hours, a test 10 minutes (server/app/crew/alarms.py). None before the first unlock. */
     fun open(context: Context, now: Long): List<CrewAlarm> = if (!unlocked(context)) emptyList() else alarms(context).filter {
-        it.given == null && now - it.receivedAt < if (it.test) 10 * 60_000L else 6 * 3600_000L
+        it.given == null && !it.ended && now - it.receivedAt < if (it.test) 10 * 60_000L else 6 * 3600_000L
     }
     /** In its old place when the phone knows it, else on top. */
     @Synchronized fun keep(context: Context, alarm: CrewAlarm) {
@@ -150,21 +167,24 @@ object CrewStore {
     }
 
     /** The last ring that nobody ended yet, also one that a restart or Android cut off. */
-    fun ring(context: Context) = open(context).getString("ring", null)?.let(::JSONObject)?.run {
-        CrewRinging(getString("token"), getString("id"), getLong("rev"), getLong("since"), getLong("until"), getInt("boot"), getBoolean("loud"))
+    fun ring(context: Context) = open(context).getString("ring", null)?.let { runCatching { ringOf(JSONObject(it)) }.getOrNull() }
+    private fun ringOf(json: JSONObject) = json.run {
+        CrewRinging(getString("token"), getString("id"), getLong("rev"), if (isNull("r")) null else getLong("r"), getLong("since"), getLong("until"), getInt("boot"), optBoolean("loud"), optBoolean("heard"))
     }
     fun ring(context: Context, ring: CrewRinging?) {
-        val text = ring?.run { JSONObject().put("token", token).put("id", id).put("rev", rev).put("since", since).put("until", until).put("boot", boot).put("loud", loud).toString() }
+        val text = ring?.run { JSONObject().put("token", token).put("id", id).put("rev", rev).put("r", r).put("since", since).put("until", until).put("boot", boot).put("loud", loud).put("heard", heard).toString() }
         open(context).edit().putString("ring", text).commit()
     }
     /** The ring that goes on now. */
     fun ringing(context: Context) = ring(context)?.takeIf { it.boot == boot(context) && SystemClock.elapsedRealtime() < it.until }
 
-    // --- words for the station: `answer:<alarm>`, `receipt:<alarm>:<rev>`, `status:`, `device:`
+    // --- words for the station: `answer:<alarm>`, `receipt:<alarm>:<rev>:<r>`, `status:`, `device:`
 
-    @Synchronized fun words(context: Context): List<CrewWord> = list(prefs(context).getString("words", null)).map { CrewWord(it.getString("key"), it.getJSONObject("body"), it.getLong("since")) }
+    @Synchronized fun words(context: Context): List<CrewWord> = list(prefs(context).getString("words", null)).mapNotNull { runCatching { CrewWord(it.getString("key"), it.getJSONObject("body"), it.getLong("since")) }.getOrNull() }
     @Synchronized fun say(context: Context, key: String, body: JSONObject, now: Long = System.currentTimeMillis()) =
         words(context, words(context).filter { it.key != key } + CrewWord(key, body, now))
+    /** The station does not have the answer to this alarm. */
+    fun waits(context: Context, id: String) = words(context).any { it.key == "answer:$id" } || alarm(context, id)?.unsent == true
     /** [word] is done, unless a newer one took its place meanwhile. Whether it was still this one. */
     @Synchronized fun done(context: Context, word: CrewWord): Boolean {
         val before = words(context)
@@ -201,8 +221,15 @@ object CrewStore {
     fun areas(context: Context, areas: String?) { prefs(context).edit().putString("areas", areas).remove("inside").commit() }
     fun inside(context: Context, inside: Boolean) { prefs(context).edit().putBoolean("inside", inside).commit() }
 
+    fun areaVersion(context: Context) = prefs(context).getString("area-version", null)
+    fun areaVersion(context: Context, version: String?) { prefs(context).edit().putString("area-version", version).commit() }
+
     /** What is watched now, and for whom: an answer about anything older is dropped. */
     fun watch(context: Context) = "${device(context)} ${areas(context).hashCode()}"
+
+    /** The Play Store's last word about sleeping apps (CrewChecks · unused), null = none. */
+    fun unused(context: Context) = if (prefs(context).contains("unused")) prefs(context).getBoolean("unused", true) else null
+    fun unused(context: Context, fine: Boolean?) { prefs(context).edit().run { if (fine == null) remove("unused") else putBoolean("unused", fine) }.commit() }
 
     /** Whether Android took the last fences; true before the first ones. */
     fun fenced(context: Context) = prefs(context).getBoolean("fenced", true)
@@ -211,7 +238,8 @@ object CrewStore {
     /** Whether the system was asked for [what] before: after a refusal only the settings page helps. */
     fun asked(context: Context, what: String) = prefs(context).getBoolean("asked-$what", false).also { prefs(context).edit().putBoolean("asked-$what", true).apply() }
 
-    private fun list(text: String?) = JSONArray(text ?: "[]").let { all -> (0 until all.length()).map(all::getJSONObject) }
+    /** What cannot be read is left out: it must not stop a push or a round. */
+    private fun list(text: String?) = runCatching { JSONArray(text ?: "[]") }.getOrDefault(JSONArray()).let { all -> (0 until all.length()).mapNotNull(all::optJSONObject) }
     private fun write(context: Context, key: String, items: List<JSONObject>) { prefs(context).edit().putString(key, JSONArray(items).toString()).commit() }
 
     /** ISO 8601 in UTC (java.time needs Android 8). */

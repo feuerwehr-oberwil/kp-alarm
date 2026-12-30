@@ -22,7 +22,13 @@
     <string name="crew_not_coming_short">Komme nicht</string>
     <string name="crew_you_come">Du kommst</string>
     <string name="crew_you_do_not">Du kommst nicht</string>
+    <!-- the page's words (web: crew.ts) -->
+    <string name="crew_you_come_unsent">Du kommst – noch nicht gesendet</string>
+    <string name="crew_you_do_not_unsent">Du kommst nicht – noch nicht gesendet</string>
     <string name="crew_refused">Die Feuerwehr hat deine Antwort nicht angenommen</string>
+    <string name="crew_ended">Beendet</string>
+    <string name="crew_out">%1$s klingelt hier nicht mehr</string>
+    <string name="crew_out_text">Bitte neu anmelden</string>
     <string name="crew_open">Noch keine Antwort</string>
     <string name="crew_quiet">Ton aus</string>
     <string name="crew_app">App öffnen</string>

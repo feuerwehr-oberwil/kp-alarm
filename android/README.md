@@ -1,7 +1,7 @@
 # The Android app
 
 One app, one variant. It holds the page of `web/` and a native part that rings: also when the app is closed, when
-the phone is locked, and after a restart before the first unlock.
+the phone is locked, and after a restart before the first unlock (not on Xiaomi, see the end).
 
 | Folder | Holds |
 | --- | --- |
@@ -13,6 +13,15 @@ the phone is locked, and after a restart before the first unlock.
 
 Name, app id and repository name come from `brand.json`, the sounds from `sounds/`, the plugins' code from
 `web/node_modules`. There is no `cap sync`: `src/main/assets/capacitor.plugins.json` lists the plugins.
+
+## When it rings
+
+`r` in the push alone says whether it is a new ring, `rev` alone which words are the newest. It counts calls in tens:
+1, 11, 21 … starts a call, the numbers behind it repeat it for somebody who did not look yet. Without `r` it rings.
+`push/cases.json` has the cases; both phones run them in their tests, and `push/push_vector.json` is the encrypted push that
+the server and both phones agree on (`node push/make.mjs` writes it).
+
+Once a day, after a restart, after an update and when the server asks (`check`), the phone tells the server whether it would ring.
 
 ## Build
 
@@ -49,7 +58,7 @@ APK, and the check stops.
 | `WAKE_LOCK`, `VIBRATE` | the ring |
 | `ACCESS_NOTIFICATION_POLICY` | the ring through «Do not disturb», when the member allows it |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | no delay on a phone that lies still at night |
-| `RECEIVE_BOOT_COMPLETED` | the areas of «Im Dorf» are gone after a restart |
+| `RECEIVE_BOOT_COMPLETED` | after a restart the areas of «Im Dorf» are gone, and the station hears how the phone is |
 | `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`, `ACCESS_BACKGROUND_LOCATION` | «Im Dorf»: in or out of the member's area. Off by default; the position never leaves the phone |
 
 The release check knows the same list and refuses anything a library adds.
@@ -73,3 +82,6 @@ They also take a server on your own machine as the station: `adb reverse tcp:810
 
 Loudness, «Do not disturb» of the makers, delivery through Google after hours of rest, battery apps of Samsung and Xiaomi, and the
 border of an area: Android watches a circle 150 m wider than the area and wakes the app only there.
+
+Xiaomi differs in two ways, and the app can change neither. Between a restart and the first unlock no push reaches it, also with
+«Autostart» on, so nothing rings there. And an updated app does not start by itself: its next push or round tells the station the new build.

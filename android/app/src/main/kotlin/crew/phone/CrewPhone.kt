@@ -23,6 +23,9 @@ import android.provider.Settings
 import androidx.activity.result.ActivityResult
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
+import androidx.core.content.PackageManagerCompat
+import androidx.core.content.UnusedAppRestrictionsConstants
 import androidx.core.location.LocationManagerCompat
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
@@ -71,8 +74,27 @@ object CrewChecks {
     fun background(context: Context) = Build.VERSION.SDK_INT < 29 || granted(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
     fun locationOn(context: Context) = LocationManagerCompat.isLocationEnabled(context.getSystemService(LocationManager::class.java))
 
+    /** Android does not put the app to sleep and take its permissions after months without a look at it. Null = not known. */
+    fun unused(context: Context): Boolean? {
+        fun read(status: Int) = when (status) {
+            UnusedAppRestrictionsConstants.ERROR -> null
+            UnusedAppRestrictionsConstants.DISABLED, UnusedAppRestrictionsConstants.FEATURE_NOT_AVAILABLE -> true
+            else -> false
+        }
+        val asked = PackageManagerCompat.getUnusedAppRestrictionsStatus(context)
+        if (asked.isDone) return runCatching { read(asked.get()) }.getOrNull()
+        // before Android 11 the Play Store has the switch, and answers later
+        asked.addListener({
+            val now = runCatching { read(asked.get()) }.getOrNull()
+            if (CrewStore.active(context) && CrewStore.unused(context) != now) { CrewStore.unused(context, now); CrewPhone.tell("state") }
+        }, ContextCompat.getMainExecutor(context))
+        return CrewStore.unused(context)
+    }
+
     fun all(context: Context): JSONObject = JSONObject().put("notifications", notifications(context)).put("loud", loud(context))
         .put("battery", battery(context)).put("location", location(context))
+        // absent while it is not known
+        .apply { unused(context)?.let { put("unused", it) } }
 
     private fun granted(context: Context, permission: String) = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
     /** Null where Android has no channels. */
@@ -110,8 +132,8 @@ class CrewPhone : Plugin() {
         .put("deviceId", CrewStore.device(context)).put("registered", CrewSync.registered(context))
         // without a member no channel is made, so nothing is looked at
         .put("checks", if (CrewStore.active(context)) CrewChecks.all(context) else JSONObject().put("notifications", false).put("loud", false).put("battery", false).put("location", false))
-        .put("xiaomi", Xiaomi.here).put("sound", CrewStore.sound(context)).put("muted", CrewStore.muted(context))
-        .put("area", JSObject().put("on", CrewStore.areas(context) != null).put("inside", CrewStore.inside(context) ?: JSONObject.NULL))
+        .put("xiaomi", Xiaomi.here).put("sound", CrewStore.sound(context)).put("muted", CrewStore.muted(context)).put("build", BuildConfig.VERSION_CODE)
+        .put("area", JSObject().put("on", CrewStore.areas(context) != null).put("inside", CrewStore.inside(context) ?: JSONObject.NULL).put("version", CrewStore.areaVersion(context) ?: JSONObject.NULL))
         .put("waiting", CrewStore.words(context).count { it.key.startsWith("answer:") }))
 
     /** After the sign-in and at each start. The first call makes the key: from then on the phone rings. */
@@ -121,8 +143,8 @@ class CrewPhone : Plugin() {
         if (!CrewSync.signIn(context)) return call.reject("Not signed in")
         CrewAlarms.channels(context)
         CrewAreas.arm(context)
-        CrewStore.say(context, "device:", JSONObject())
-        CrewSync.now(context) { call.resolve() }
+        CrewSync.daily(context)
+        CrewSync.register(context) { call.resolve() }
     }
 
     /** One step per call: the first thing that is missing. The page asks again while its check is still false. */
@@ -132,7 +154,7 @@ class CrewPhone : Plugin() {
                 !CrewChecks.mayShow(context) -> dialog(call, "notifications", if (Build.VERSION.SDK_INT >= 33) "notifications" else null)
                 CrewChecks.off(context) != null -> channel(call, CrewChecks.off(context)!!)
                 !CrewChecks.fullScreen(context) -> page(call, "android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT")
-                !Xiaomi.overLock(context) -> open(call, listOf(Xiaomi.permissions(context), Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))))
+                !Xiaomi.overLock(context) -> open(call, listOf(Xiaomi.permissions(context), details()))
                 else -> answerState(call)
             }
             "loud" -> when {
@@ -144,6 +166,8 @@ class CrewPhone : Plugin() {
                 else -> answerState(call)
             }
             "battery" -> if (CrewChecks.battery(context)) answerState(call) else page(call, "android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+            "unused" -> if (CrewChecks.unused(context) == true) answerState(call) else open(call,
+                listOfNotNull(runCatching { IntentCompat.createManageUnusedAppRestrictionsIntent(context, context.packageName) }.getOrNull(), details()))
             "location" -> when {
                 !CrewChecks.place(context) -> dialog(call, "location", "place")
                 // Android asks for this one only on its own, after the first
@@ -168,8 +192,8 @@ class CrewPhone : Plugin() {
         .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, id)))
     /** The app's own line of a settings page, or the page [list] where that is missing. */
     @SuppressLint("BatteryLife") private fun page(call: PluginCall, own: String?, list: String? = null) = open(call,
-        listOfNotNull(own?.let { Intent(it, Uri.parse("package:${context.packageName}")) }, list?.let(::Intent),
-            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))))
+        listOfNotNull(own?.let { Intent(it, Uri.parse("package:${context.packageName}")) }, list?.let(::Intent), details()))
+    private fun details() = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
     private fun open(call: PluginCall, pages: List<Intent>) {
         for (page in pages) if (runCatching { startActivityForResult(call, page, "returned") }.isSuccess) return
         answerState(call)
@@ -190,8 +214,14 @@ class CrewPhone : Plugin() {
     @PluginMethod fun alarms(call: PluginCall) = call.resolve(JSObject().put("alarms", JSArray(CrewStore.alarms(context).map {
         JSObject().put("id", it.id).put("rev", it.rev).put("kind", it.kind).put("title", it.title).put("address", it.address).put("text", it.text)
             .put("group", it.group).put("lat", it.lat ?: JSONObject.NULL).put("lng", it.lng ?: JSONObject.NULL)
-            .put("received_at", CrewStore.iso(it.receivedAt)).put("rang", it.rangAt != null).put("answer", it.answer).put("refused", it.refused)
+            .put("received_at", CrewStore.iso(it.receivedAt)).put("rang", it.rang).put("answer", it.answer).put("refused", it.refused)
     })))
+
+    /** The page shows this alarm. */
+    @PluginMethod fun opened(call: PluginCall) {
+        CrewAlarms.looked(context, call.getString("alarmId") ?: return call.reject("No alarm"))
+        call.resolve()
+    }
 
     @PluginMethod fun answer(call: PluginCall) {
         val id = call.getString("alarmId")
@@ -236,7 +266,7 @@ class CrewPhone : Plugin() {
         val shape = call.getObject("areas")
         val coordinates = shape?.optJSONArray("coordinates")?.toString()
         if (shape != null && (shape.optString("type") != "MultiPolygon" || coordinates == null || CrewArea.read(coordinates) == null)) return call.reject("Not an area")
-        CrewAreas.set(context, coordinates)
+        CrewAreas.set(context, coordinates, if (coordinates == null) null else call.getString("version"))
         call.resolve()
     }
 
@@ -249,12 +279,10 @@ class CrewPhone : Plugin() {
 
     /** A tap on a notice, also when it started the app: kept until the page listens. */
     override fun handleOnNewIntent(intent: Intent) {
-        val id = OwnTap.take(context, intent, CrewAlarms.OPEN) ?: return
-        if (id == CrewAlarms.MESSAGE) notifyListeners("message", JSObject(), true)
-        else {
-            // awake and in the app
-            CrewStore.ringing(context)?.takeIf { it.id == id }?.let { CrewAlarms.quiet(context, it.token) }
-            notifyListeners("alarm", JSObject().put("id", id), true)
+        OwnTap.take(context, intent, CrewAlarms.PAGE)?.let { notifyListeners("message", JSObject().put("page", it), true) }
+        OwnTap.take(context, intent, CrewAlarms.OPEN)?.let {
+            CrewAlarms.looked(context, it)
+            notifyListeners("alarm", JSObject().put("id", it), true)
         }
     }
 
@@ -270,17 +298,20 @@ class CrewPhone : Plugin() {
         /** the page, while the app lives */
         @SuppressLint("StaticFieldLeak") private var page: CrewPhone? = null
 
+        /** Somebody looks at the page. */
+        val looked get() = page?.open == true
         fun tell(event: String, id: String? = null) { page?.notifyListeners(event, JSObject().apply { if (id != null) put("id", id) }) }
         /** [refused]: the station does not take it, and nobody tries again. */
         fun answered(id: String, answer: String, sent: Boolean, refused: Boolean = false) { page?.notifyListeners("answer", JSObject().put("alarmId", id).put("answer", answer).put("sent", sent).put("refused", refused)) }
 
-        /** The member is out: key, alarms, queue, areas and fences go. Whether all of it is gone. */
+        /** The member is out: key, alarms, queue, areas, fences and shared files go. Whether all of it is gone. */
         fun clear(context: Context): Boolean = synchronized(CrewAlarms) {
             // not between two steps of a push that arrives now
             CrewAreas.clear(context)
             CrewAlarms.clear(context)
             WhenOnline.CREW.cancel(context)
-            CrewStore.clear(context)
+            CrewSync.clear(context)
+            context.clearCache() and CrewStore.clear(context)
         }
     }
 }
