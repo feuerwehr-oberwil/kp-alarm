@@ -1,23 +1,20 @@
-// «Abwesend …»: until the member is back, for a while, until a time, or planned ahead. A time is
-// picked with the app's own wheel. ⚠️ It never stops an alarm: the sheet says so.
+// «Abwesend …»: until the member is back, for a while, or planned ahead by days (./PlanAbsence).
+// ⚠️ It never stops an alarm: the sheet says so.
 import { useState } from 'react'
 import { Button, IconButton } from '../components/Button'
 import { ListCard, ListRow } from '../components/ListRow'
-import { DateTimeField } from '../components/TimeField'
 import { crewText } from '../config/copy'
-import { dayRange, fillTemplate } from '../lib/format'
+import { fillTemplate } from '../lib/format'
 import { Icon } from '../lib/icons'
 import { Sheet } from '../lib/overlays'
 import { serverNow } from '../lib/serverClock'
 import { toast } from '../lib/ui'
-import type { CrewStatus } from './types'
+import type { AbsenceIn, CrewStatus } from './types'
 import { backToAutomatic, goAway, iso } from './availability'
 import { attempt, useCrew } from './context'
-import { when } from './words'
+import { PlanAbsence } from './PlanAbsence'
+import { spanWords, when } from './words'
 import s from './Crew.module.css'
-
-/** How far ahead the wheels reach. */
-const DAYS_AHEAD = 180
 
 function tomorrowMorning(now: number): string {
   const d = new Date(now)
@@ -29,15 +26,12 @@ function tomorrowMorning(now: number): string {
 export function AwaySheet({ status, automatic, onClose }: { status: CrewStatus; automatic: boolean; onClose: () => void }) {
   const { api, store, state } = useCrew()
   const [now] = useState(serverNow)
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
   const [busy, setBusy] = useState(false)
   const A = crewText().away
   const C = crewText()
   // without the permission the phone never says that the member is back
   const area = state.phone?.checks.location && state.phone.area.on ? state.phone.area : undefined
   const watching = !!area
-  const days = dayRange(new Date(now), new Date(now + DAYS_AHEAD * 86_400_000))
 
   const change = async (act: () => Promise<CrewStatus>, close = true) => {
     setBusy(true)
@@ -48,13 +42,8 @@ export function AwaySheet({ status, automatic, onClose }: { status: CrewStatus; 
   }
   const twoHours = iso(now + 2 * 3_600_000)
   const morning = tomorrowMorning(now)
-  const wrong = !!from && !!to && to <= from
-  const plan = async () => {
-    if (await change(() => api.addAbsence({ from, to }), false)) {
-      setFrom('')
-      setTo('')
-      toast(A.saved, { tone: 'success' })
-    }
+  const plan = async (span: AbsenceIn) => {
+    if (await change(() => api.addAbsence(span))) toast(A.saved, { tone: 'success' })
   }
   return (
     <Sheet open onClose={onClose} title={A.title} fit>
@@ -64,25 +53,18 @@ export function AwaySheet({ status, automatic, onClose }: { status: CrewStatus; 
           <ListRow title={watching ? A.untilBack : A.untilSaid} sub={watching ? A.untilBackSub : undefined} disabled={busy} onClick={() => void change(() => goAway(api, null))} />
           <ListRow title={A.hours} sub={fillTemplate(A.until, { when: when(twoHours, now) })} disabled={busy} onClick={() => void change(() => goAway(api, twoHours))} />
           <ListRow title={A.tomorrow} sub={fillTemplate(A.until, { when: when(morning, now) })} disabled={busy} onClick={() => void change(() => goAway(api, morning))} />
-          <ListRow title={A.pick} chevron={false}
-            end={<DateTimeField ariaLabel={A.pick} days={days} opensOn={twoHours} onCommit={(until) => { if (until && Date.parse(until) > now) void change(() => goAway(api, until)) }} />} />
         </ListCard>
         <p className="ip-hint">{A.note}</p>
-        <h3 className="eyebrow">{A.plan}</h3>
-        <div className={s.span}>
-          <label>{A.from}<DateTimeField ariaLabel={`${A.plan}: ${A.from}`} days={days} value={from} opensOn={morning} onCommit={(v) => setFrom(v ?? '')} /></label>
-          <label>{A.to}<DateTimeField ariaLabel={`${A.plan}: ${A.to}`} days={days} value={to} opensOn={from || morning} onCommit={(v) => setTo(v ?? '')} /></label>
-          <Button disabled={busy || !from || !to || wrong} onClick={() => void plan()}>{A.add}</Button>
-        </div>
-        {wrong && <p className="form-warn" role="alert">{A.order}</p>}
+        <PlanAbsence planned={status.absences} now={now} busy={busy} onPlan={(span) => void plan(span)} />
         {status.absences.length > 0 && (
           <>
             <h3 className="eyebrow">{A.planned}</h3>
             <ListCard>
-              {status.absences.map((a) => (
-                <ListRow key={a.id} title={`${when(a.from, now)} – ${when(a.to, now)}`}
+              {status.absences.map((a) => {
+                const { from, to } = spanWords(a, now)
+                return <ListRow key={a.id} title={from === to ? from : `${from} – ${to}`}
                   end={<IconButton label={A.remove} disabled={busy} onClick={() => void change(() => api.dropAbsence(a.id), false)}><Icon id="trash" /></IconButton>} />
-              ))}
+              })}
             </ListCard>
           </>
         )}

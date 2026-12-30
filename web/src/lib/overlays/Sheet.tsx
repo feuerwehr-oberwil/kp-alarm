@@ -1,4 +1,4 @@
-import { useRef, type ReactNode, type RefObject } from 'react'
+import { createContext, use, useRef, type ReactNode, type RefObject } from 'react'
 import { Dialog } from '@base-ui/react/dialog'
 import { Icon } from '../icons'
 import { words } from '../../config/copy'
@@ -50,7 +50,12 @@ export interface SheetProps {
   modal?: boolean | 'trap-focus'
 }
 
-export function Sheet({ open, onClose, title, ariaLabel, children, footer, wide, fit, sheetClassName, swipeToClose = true, initialFocus, finalFocus, modal = 'trap-focus' }: SheetProps) {
+/** true around a screen that waits under another one: its sheets close with it, and come back as they were. */
+export const Covered = createContext(false)
+
+export function Sheet({ open: wanted, onClose, title, ariaLabel, children, footer, wide, fit, sheetClassName, swipeToClose = true, initialFocus, finalFocus, modal = 'trap-focus' }: SheetProps) {
+  const covered = use(Covered)
+  const open = wanted && !covered
   const kbInset = useKeyboardInset(open)
   const cls = ['ip-sheet', 'ui-dialog', wide && 'ip-wide', fit && 'ip-fit', sheetClassName, kbInset > 0 && 'is-kb'].filter(Boolean).join(' ')
   useMobileScrollLock(open)
@@ -81,7 +86,7 @@ export function Sheet({ open, onClose, title, ariaLabel, children, footer, wide,
         close()
       }}
     >
-      <Dialog.Portal>
+      <Dialog.Portal keepMounted={wanted}>
         <Dialog.Backdrop ref={backdropRef} className="ui-backdrop" />
         <Dialog.Popup ref={popupRef} {...kbFirst} className={cls} style={keyboardLift(kbInset)} initialFocus={initialFocus} finalFocus={finalFocus} aria-label={title == null ? ariaLabel : undefined} {...swipe}>
           {swipeToClose && <SheetGrab />}

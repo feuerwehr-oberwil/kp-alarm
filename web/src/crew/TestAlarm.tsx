@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Button } from '../components/Button'
 import { crewText } from '../config/copy'
 import { ApiError } from '../lib/api'
-import type { CrewPhoneState } from '../lib/native/crewPhone'
+import { onIphone, type CrewPhoneState } from '../lib/native/crewPhone'
 import { useLate } from '../lib/useLate'
 import { useCrew } from './context'
 import s from './Crew.module.css'
@@ -31,7 +31,7 @@ export function TestAlarm({ phone }: { phone: CrewPhoneState }) {
       setProblem(code === 'crew_sender_mode' ? T.notLive : status === 409 ? T.noToken : status === 503 ? T.off : status === 429 ? T.tooMany : crewText().offline)
     }
   }
-  const said = problem || (heard ? (heard.received?.rang ? T.arrived : T.arrivedSilent) : missing ? T.missing : before ? T.coming : T.text)
+  const said = problem || (heard ? (!heard.received?.rang ? T.arrivedSilent : onIphone() ? T.iphoneArrived : T.arrived) : missing ? T.missing : before ? T.coming : onIphone() ? T.iphoneText : T.text)
   return (
     <div className={s.stack}>
       <p className={s.lead} role="status">{said}</p>

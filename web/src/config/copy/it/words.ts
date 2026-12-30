@@ -18,15 +18,6 @@ export const words: Words = {
     hint: 'Controlla la rete e riprova.',
     reload: 'Riavvia',
   },
-  wheel: {
-    invalidTime: 'Ora nel formato HH:MM, ad es. 23:53',
-    skippedTime: 'Quest\'ora non esiste (cambio dell\'ora) – scegliere le 03:00 o più tardi.',
-    day: 'Giorno',
-    hour: 'Ora',
-    minute: 'Minuto',
-    now: 'Adesso',
-    ok: 'OK',
-  },
   map: {
     title: 'Mappa',
     sources: 'Mostra le fonti della mappa',

@@ -8,6 +8,8 @@ export interface PendingAnswer { alarmId: string; answer: CrewAnswer; at: string
 
 export interface CrewAlarm {
   id: string
+  /** of the station's word, null = it has not told yet: whoever ends the alarm names what they saw */
+  rev: number | null
   test: boolean
   title: string
   address: string
@@ -26,7 +28,7 @@ export interface CrewAlarm {
   /** the station did not take the last answer given here; `answer` is what it has instead */
   refused: boolean
   /** this phone's own receipt, null = the push did not reach it */
-  received: { rang: boolean } | null
+  received: { rang: boolean; at: string } | null
   /** null = the station has not told yet */
   counts: ServerAlarm['counts'] | null
   /** names, for an officer only */
@@ -45,6 +47,17 @@ export const isOpen = (a: CrewAlarm, now: number) => !a.closed && now < a.openUn
 /** The alarm that must be on the screen: open and without an answer, the newest first. */
 export const asking = (alarms: readonly CrewAlarm[], now: number) => alarms.filter((a) => isOpen(a, now) && !a.answer)
 
+/** So many answered alarms stand as one card. */
+const JOIN_FROM = 3
+
+/** The running alarms with an answer. ⚠️ One whose answer the station does not have yet always has its own card. A heard
+ *  test has nothing more to say. */
+export function answered(alarms: readonly CrewAlarm[], now: number): { single: CrewAlarm[]; joined: CrewAlarm[] } {
+  const all = alarms.filter((a) => isOpen(a, now) && a.answer && !a.test)
+  const sent = all.filter((a) => !a.unsent)
+  return sent.length < JOIN_FROM ? { single: all, joined: [] } : { single: all.filter((a) => a.unsent), joined: sent }
+}
+
 /** What the station said last, and when: its alarms, and the ids of those that still wait for an answer. */
 export interface StationWord { alarms: readonly ServerAlarm[]; open: ReadonlySet<string>; at: number }
 
@@ -53,7 +66,8 @@ export interface StationWord { alarms: readonly ServerAlarm[]; open: ReadonlySet
 export function mergeAlarms(station: StationWord, phone: readonly CrewPhoneAlarm[], pending: readonly PendingAnswer[], waiting: boolean, refused: readonly string[] = []): CrewAlarm[] {
   const one = (s: ServerAlarm | undefined, p: CrewPhoneAlarm | undefined): CrewAlarm | null => {
     // ⚠️ the texts and the end come from the higher `rev`: a push may be ahead of the station or behind it
-    const text = s && p ? (s.rev >= p.rev ? s : p) : s ?? p
+    const ahead = !!p && (!s || p.rev > s.rev)
+    const text = ahead ? p : s
     if (!text) return null
     const given = pending.find((a) => a.alarmId === text.id)?.answer
     const no = !given && (!!p?.refused || refused.includes(text.id))
@@ -61,20 +75,21 @@ export function mergeAlarms(station: StationWord, phone: readonly CrewPhoneAlarm
     const kept = given ?? (waiting && own !== s?.my_answer ? own : undefined)
     const test = s?.kind === 'test' || p?.kind === 'test'
     // the last word counts so long when the station is out of reach since
-    const from = s ? (station.open.has(s.id) ? station.at : null) : Date.parse(p?.received_at ?? '')
+    const from = s && station.open.has(s.id) ? station.at : ahead ? Date.parse(p.received_at) : null
     return {
       id: text.id,
+      rev: s?.rev ?? null,
       test,
       openUntil: from === null ? 0 : from + OPEN_MS[test ? 'test' : 'alarm'],
       title: text.title, address: text.address, text: text.text,
       groups: s?.groups ?? (p?.group ? [p.group] : []),
       place: text.lat !== null && text.lng !== null ? [text.lng, text.lat] : null,
       at: s?.dispatched_at ?? p?.received_at ?? '',
-      closed: text.kind === 'ended' || !!s?.closed_at,
+      closed: ahead ? p.kind === 'ended' : !!s?.closed_at,
       answer: kept ?? s?.my_answer ?? own ?? null,
       unsent: !!kept,
       refused: no,
-      received: p ? { rang: p.rang } : null,
+      received: p ? { rang: p.rang, at: p.received_at } : null,
       counts: s?.counts ?? null,
       coming: s?.coming ?? null,
       alarmGroups: s?.alarm_groups ?? null,

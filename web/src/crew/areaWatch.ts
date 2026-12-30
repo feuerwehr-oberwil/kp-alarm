@@ -4,7 +4,7 @@ import type { CrewPhonePlugin } from '../lib/native/crewPhone'
 import { withTimeout } from '../lib/withTimeout'
 import type { CrewApi } from './api'
 import type { Area } from './area'
-import { endArea, forgetArea, giveArea, keepOwn, ownArea, readArea, watchesOther } from './myArea'
+import { forgetArea, giveArea, givenArea, keepGiven, keepOwn, ownArea, readArea, type AreaState } from './myArea'
 import type { CrewState } from './store'
 
 /** What the member wants and the phone does not have yet. Absent = as it is. */
@@ -29,6 +29,16 @@ export function createAreaWatch({ api, phone: whole, limitMs, get, askPhone, ref
     setAreas: (o) => withTimeout(whole.setAreas(o), limitMs),
   }
   const homeVersion = () => get().me?.home_area_version ?? null
+  const give = async (known: AreaState) => {
+    const done = await giveArea(phone, known)
+    if (done) await keepGiven(known.own ? null : known.home?.version ?? null)
+    return done
+  }
+  const end = async () => { await phone.setAreas({ areas: null }); await keepGiven(null) }
+  /** The phone watches a boundary of the station, and another one than this version (null = the station has none). */
+  const watchesOther = async (version: string | null) =>
+    (get().phone?.area.version ?? await givenArea()) !== version && !await ownArea()
+
   /** moves with each tap and each sign-in or sign-out: whoever holds an older one writes nothing */
   let turn = 0
   let wish: Wish | null = null
@@ -42,19 +52,19 @@ export function createAreaWatch({ api, phone: whole, limitMs, get, askPhone, ref
     return next
   }
 
-  async function write(mine: number, { on, own }: Wish, known: { own: Area | null; home: Awaited<ReturnType<typeof readArea>>['home'] }): Promise<boolean> {
+  async function write(mine: number, { on, own }: Wish, known: AreaState): Promise<boolean> {
     if (mine !== turn) return false
     const watches = on ?? (await phone.state()).area.on
     if (mine !== turn) return false
     // the phone first: the page must not show a shape that the phone refused
-    if (on === false) await endArea(phone)
-    const watched = on === false || !watches || await giveArea(phone, known).catch((e: unknown) => {
+    if (on === false) await end()
+    const watched = on === false || !watches || await give(known).catch((e: unknown) => {
       // it may have taken the shape without saying so: back to what the page shows
-      if (own !== undefined) void (get().phone?.area.on ? restore() : alone(async () => { if (mine === turn) await endArea(phone) })).catch(() => undefined)
+      if (own !== undefined) void (get().phone?.area.on ? restore() : alone(async () => { if (mine === turn) await end() })).catch(() => undefined)
       throw e
     })
     // back to a boundary that the station removed meanwhile
-    if (!watched && on === undefined && !homeVersion()) await endArea(phone)
+    if (!watched && on === undefined && !homeVersion()) await end()
     if (mine !== turn) return false
     if (own !== undefined) await keepOwn(own)
     return watched
@@ -99,7 +109,7 @@ export function createAreaWatch({ api, phone: whole, limitMs, get, askPhone, ref
   async function restore() {
     const mine = turn
     const known = await readArea(api, homeVersion())
-    await alone(async () => { if (mine === turn) await giveArea(phone, known) })
+    await alone(async () => { if (mine === turn) await give(known) })
   }
 
   let following = false
@@ -120,8 +130,9 @@ export function createAreaWatch({ api, phone: whole, limitMs, get, askPhone, ref
           const other = await watchesOther(version)
           const now = get()
           if (!other || mine !== turn || !ours() || !now.phoneRead || !now.phone?.area.on || version !== homeVersion()) return
-          if (home) await giveArea(phone, { home, own: null })
-          else { await endArea(phone); await askPhone() }
+          if (home) await give({ home, own: null })
+          else await end()
+          await askPhone()
         })
       } while (mine !== turn || version !== homeVersion())
     } finally { following = false }

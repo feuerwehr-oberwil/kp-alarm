@@ -54,7 +54,11 @@
 .townAway { filter: saturate(.4); }
 .townHead, .townFoot { position: absolute; z-index: 1; left: var(--head-pad-x); right: var(--head-pad-x); display: flex; gap: var(--sp-2); }
 .townHead { top: calc(var(--safe-top) + var(--sp-3)); align-items: center; }
-.townFoot { bottom: var(--sp-4); align-items: flex-end; justify-content: space-between; }
+/* no map: as high as the words */
+.townBare { height: auto; padding: calc(var(--safe-top) + var(--sp-3)) var(--head-pad-x) var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-5); }
+.townBare::after { content: none; }
+.townBare > * { position: static; }
+.townFoot { flex-wrap: wrap; bottom: var(--sp-4); align-items: flex-end; justify-content: space-between; }
 .townFoot > button { flex: none; }
 .townFoot > div { flex: 1; min-width: 0; }
 .name { flex: 1; min-width: 0; font: var(--fw-bold) var(--fs-3)/1.3 var(--body); overflow: hidden;
@@ -62,22 +66,37 @@
 .pill { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; min-height: 32px; padding: 0 var(--sp-3); border-radius: var(--r-pill);
   background: var(--surface); font: var(--fw-bold) var(--fs-1) var(--body); }
 .pill svg { width: 16px; height: 16px; }
+button.pill { min-height: var(--tap); border: 0; }
+button.pill > :last-child { width: 14px; height: 14px; }
 .pillOk { color: var(--green-strong); }
 .pillWarn { color: var(--amber-strong); }
 .pillBad { background: var(--red-fill); color: var(--on-fill); }
 .status { margin: 0; font: var(--fw-heavy) var(--fs-6)/var(--lh-6) var(--body); }
+/* a planned absence, under the status */
+.ahead { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--ink); text-align: left; font: var(--fw-bold) var(--fs-2)/1.3 var(--body); }
+.ahead svg { flex: none; width: 18px; height: 18px; color: var(--ink-dim); }
+.ahead > :last-child { width: 14px; height: 14px; color: var(--ink-faint); }
 .cards { display: flex; flex-direction: column; gap: var(--sp-5); padding: var(--sp-4) var(--head-pad-x) calc(var(--sp-5) + env(safe-area-inset-bottom)); flex: 1 0 auto; }
 .age { display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--sp-2); margin: 0; font-size: var(--fs-1); color: var(--ink-dim); }
 .age svg { width: 16px; height: 16px; }
 
-.call, .other, .phoneCard { display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: 64px; padding: var(--sp-3) var(--sp-4); border: 0;
+.call, .other, .noteCard { display: flex; align-items: center; gap: var(--sp-3); width: 100%; min-height: 64px; padding: var(--sp-3) var(--sp-4); border: 0;
   border-radius: var(--r-sm); background: var(--surface); color: inherit; text-align: left; font: inherit; }
-.call > span, .other > span, .phoneCard > span { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: break-word; }
-.call > svg, .other > svg, .phoneCard > svg { flex: none; width: 22px; height: 22px; }
-.call strong, .phoneCard strong { font: var(--fw-bold) var(--fs-3)/1.3 var(--body); }
+.call > span, .other > span, .noteCard > span { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-wrap: break-word; }
+.call > svg, .other > svg, .noteCard > svg { flex: none; width: 22px; height: 22px; }
+.call strong, .noteCard strong { font: var(--fw-bold) var(--fs-3)/1.3 var(--body); }
 .callLive, .other { background: var(--red-fill); color: var(--on-fill); }
-.phoneWarn { box-shadow: inset 0 0 0 2px var(--amber); }
-.phoneBad { box-shadow: inset 0 0 0 2px var(--red); }
+.answered { display: flex; flex-direction: column; gap: var(--sp-2); }
+.call small { font-weight: var(--fw-bold); }
+.callComing > svg:first-child, .callComing small { color: var(--green-strong); }
+.callUnsent { box-shadow: inset 0 0 0 2px var(--amber); }
+.callUnsent > svg:first-child, .callUnsent small { color: var(--amber-strong); }
+/* the button goes under the words before they get narrow */
+.noteCard { flex-wrap: wrap; }
+.noteCard > span { flex: 1 1 160px; }
+.noteCard > :global(.ip-btn) { margin-left: auto; }
+.noteWarn { box-shadow: inset 0 0 0 2px var(--amber); }
+.noteBad { box-shadow: inset 0 0 0 2px var(--red); }
 
 /* a Termin's tile: weekday, day, the month if it is another one */
 .date, .tile { width: 48px; min-height: 48px; border-radius: var(--r-xs); display: grid; place-items: center; }
@@ -104,8 +123,8 @@
 .stack > .choices { margin: 0; }
 .unread { display: block; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); }
 
-.span { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-3); }
-.span label { display: flex; flex-direction: column; gap: var(--sp-1); font: var(--field-label); color: var(--ink-dim); }
+.quietLeft { align-self: flex-start; }
+.mailTitle { margin: var(--sp-4) 0 0; font: var(--fw-bold) var(--fs-3)/var(--lh-3) var(--body); color: var(--ink); }
 .url { overflow-wrap: anywhere; user-select: all; font: var(--fw-medium) var(--fs-1)/var(--lh-1) var(--mono); }
 
 /* ── the alarm ─────────────────────────────────────────────────────────────────────────────── */
@@ -125,6 +144,12 @@
 .place { position: relative; flex: 1 0 140px; border-radius: var(--r-sm); overflow: hidden; background: var(--map-bg); }
 /* no bar of the field app stands over these maps, so the ⓘ needs no room for one */
 .town :global(.maplibregl-ctrl-bottom-right), .place :global(.maplibregl-ctrl-bottom-right) { margin-bottom: 0; }
+/* over the station's whole area: nobody may take it for the place */
+.unknownPlace { position: absolute; z-index: 1; top: var(--sp-3); left: 50%; transform: translateX(-50%); white-space: nowrap; padding: var(--sp-2) var(--sp-4); border-radius: var(--r-pill); background: var(--surface);
+  box-shadow: var(--e1); font: var(--fw-bold) var(--fs-2) var(--body); }
+/* without a point the address is all there is */
+.noPlace:not(:has(.place)) { justify-content: safe center; }
+.noPlace .address { font-size: var(--fs-5); line-height: var(--lh-5); }
 .placeSmall { flex: 0 0 140px; }
 .pin { display: block; width: 28px; height: 28px; border-radius: 50%; background: color-mix(in srgb, var(--red-fill) 30%, transparent); border: 3px solid var(--red-fill); }
 .comes { min-height: var(--tap); }
@@ -152,6 +177,8 @@
 .said strong { font: var(--fw-heavy) var(--fs-4)/1.25 var(--body); }
 .saidComing { box-shadow: inset 0 0 0 2px var(--green); }
 .saidComing > svg, .saidComing strong { color: var(--green-strong); }
+.saidUnsent { box-shadow: inset 0 0 0 2px var(--amber); }
+.saidUnsent > svg, .saidUnsent strong { color: var(--amber-strong); }
 
 /* ── «Mein Gebiet» ─────────────────────────────────────────────────────────────────────────── */
 /* the map takes what the foot leaves; it owns every finger on it, so the page never scrolls */

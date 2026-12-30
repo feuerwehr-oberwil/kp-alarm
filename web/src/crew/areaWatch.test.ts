@@ -17,10 +17,10 @@ const never = () => new Promise<never>(() => undefined)
 /** A signed-in member whose phone watches the station's boundary (its corner is 9). */
 async function member() {
   const wrote: unknown[] = []
-  const said = { on: true }
+  const said = { on: true, version: undefined as string | null | undefined }
   const part = {
-    state: vi.fn(async () => ({ deviceId: 'd', registered: true, checks: { location: true }, sound: 'pager', area: { on: said.on, inside: null }, waiting: 0, muted: false })),
-    setAreas: vi.fn(async ({ areas }: { areas: Parameters<typeof corner>[0] }) => { said.on = !!areas; wrote.push(corner(areas)) }),
+    state: vi.fn(async () => ({ deviceId: 'd', registered: true, checks: { location: true }, sound: 'pager', area: { on: said.on, inside: null, version: said.version }, waiting: 0, muted: false })),
+    setAreas: vi.fn(async ({ areas, version }: { areas: Parameters<typeof corner>[0]; version?: string | null }) => { Object.assign(said, { on: !!areas, version }); wrote.push(corner(areas)) }),
     stop: vi.fn(async () => { said.on = false; wrote.push('stop') }),
     alarms: async () => ({ alarms: [] }), register: async () => undefined, addListener: async () => ({ remove: async () => undefined }),
   }
@@ -92,7 +92,7 @@ it.each(['before the write', 'in the middle of it'])('a sign-out is the last wor
   await Promise.all([out, saved])
   await pause()
   expect(wrote.at(-1)).toBe('stop')
-  expect(await Promise.all(['crew.ownArea', 'crew.areaGiven'].map((key) => idbGet(key)))).toEqual([null, null])
+  expect(await idbGet('crew.ownArea')).toBeNull()
 })
 
 it('a tap of the member before writes nothing for the next one', async () => {
@@ -148,4 +148,13 @@ it('a shape that a phone without a watch did not confirm leaves it without one',
   await pause()
   expect(await idbGet('crew.ownArea')).toBeNull()
   expect(wrote.at(-1)).toBeNull()
+})
+
+it('believes the phone about the boundary that it watches', async () => {
+  const { store, part, wrote } = await member()
+  // it lost the station's new one, for example to an older copy of its data
+  part.state.mockImplementation(async () => ({ deviceId: 'd', registered: true, checks: { location: true }, sound: 'pager', area: { on: true, inside: null, version: 'old' }, waiting: 0, muted: false }))
+  await store.refresh()
+  await pause()
+  expect(wrote).toEqual([9])
 })
