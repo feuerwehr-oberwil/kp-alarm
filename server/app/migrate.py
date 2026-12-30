@@ -14,17 +14,21 @@ from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import Connection, inspect, pool, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import command
 
 from . import models  # noqa: F401 – registers the tables
 from .db import Base
-from .restore import LOCK
 from .settings import settings
 
 logger = logging.getLogger(__name__)
 SERVER = Path(__file__).parents[1]
+#: Names the lock of the tables in Postgres.
+LOCK = 0x4B50414D
+#: How long a start waits for a lock, its own and those of a migration. Then it ends, and the host starts it again.
+WAIT_S = 60
 
 
 def _missing(connection: Connection) -> list[str]:
@@ -40,8 +44,9 @@ def _missing(connection: Connection) -> list[str]:
 
 
 def bring_up(connection: Connection) -> None:
-    """The look and the migration are one transaction under one lock: a second server that starts at the same time, and
-    a restore, wait for it."""
+    """The look and the migration are one transaction under one lock: a second server that starts at the same time
+    waits for it."""
+    connection.execute(text(f"SET LOCAL lock_timeout = '{WAIT_S}s'"))
     connection.execute(text("SELECT pg_advisory_xact_lock(:lock)"), {"lock": LOCK})
     config = Config(SERVER / "alembic.ini")
     config.set_main_option("script_location", str(SERVER / "alembic"))
@@ -64,6 +69,10 @@ async def main() -> None:
     try:
         async with engine.begin() as connection:
             await connection.run_sync(bring_up)
+    except DBAPIError as e:
+        if getattr(e.orig, "sqlstate", None) == "55P03":  # lock_not_available
+            sys.exit(f"Somebody else held the tables for {WAIT_S} seconds: nothing was changed, start again")
+        raise
     finally:
         await engine.dispose()
 

@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
+from app import migrate as migrate_module
 from tests.conftest import SERVER, _admin
 
 FOLDER = Path(__file__).parents[1]
@@ -52,6 +53,15 @@ async def test_it_starts_on_the_tables_of_a_newer_version_and_on_no_other(empty,
 async def test_several_servers_start_at_once(empty, migrate):
     done = await asyncio.gather(*(asyncio.to_thread(migrate) for _ in range(3)))
     assert [d.returncode for d in done] == [0, 0, 0]
+
+
+async def test_a_start_does_not_wait_for_ever(empty, monkeypatch):
+    engine = create_async_engine(empty.engine.url)
+    await empty.execute(text(f"select pg_advisory_lock({migrate_module.LOCK})"))
+    monkeypatch.setattr(migrate_module, "WAIT_S", 1)
+    monkeypatch.setattr(migrate_module, "create_async_engine", lambda *_a, **_k: engine)
+    with pytest.raises(SystemExit, match="nothing was changed, start again"):
+        await migrate_module.main()
 
 
 async def test_known_and_unknown_revisions_at_once_stop_the_start(empty, migrate):
