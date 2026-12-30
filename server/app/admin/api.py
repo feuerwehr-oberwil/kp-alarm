@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Path, Query, Request, Response, status
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,6 +22,7 @@ from ..crew.schemas import (
     InviteOut,
     MemberIn,
     MemberOut,
+    RingAllOut,
     StationAlarm,
     TargetGroup,
 )
@@ -79,7 +80,9 @@ async def close_session(admin: CurrentAdmin, response: Response, db: Db) -> None
 
 @router.get("/me", response_model=AdminOut)
 async def me(admin: CurrentAdmin) -> AdminOut:
-    return AdminOut(person_id=admin.person.id, name=admin.person.display_name, mode=settings.push_mode)
+    return AdminOut(
+        person_id=admin.person.id, name=admin.person.display_name, mode=settings.push_mode, trial=settings.trial
+    )
 
 
 # --- people and phones ------------------------------------------------------------------------
@@ -116,6 +119,8 @@ async def list_people(_admin: CurrentAdmin, db: Db) -> list[MemberOut]:
         .group_by(Invite.person_id)
     )
     invited = dict(open_links.all())
+    deciders = select(Person.id, Person.display_name).where(cast(Person.id, String).in_({p.rings_by for p in roster}))
+    names = {str(person_id): name for person_id, name in await db.execute(deciders)}
     return [
         MemberOut(
             person_id=p.id,
@@ -123,6 +128,9 @@ async def list_people(_admin: CurrentAdmin, db: Db) -> list[MemberOut]:
             rank=p.rank,
             groups=in_groups[p.id],
             rings=p.rings,
+            rings_set_by=names.get(p.rings_by or ""),
+            off_on_purpose=not p.rings and p.rings_by is not None,
+            phone_but_off=not p.rings and any(d.push_token for d in phones[p.id]),
             admin=p.admin,
             has_email=p.id in addresses,
             phone_ready=any(people.phone_rings(d) for d in phones[p.id]),
@@ -153,9 +161,27 @@ async def put_person(person_id: uuid.UUID, body: MemberIn, admin: CurrentAdmin, 
     await _lock_person(db, person_id)
     person = await db.get_one(Person, person_id, populate_existing=True)
     if body.rings is not None:
-        person.rings = body.rings
+        person.rings, person.rings_by = body.rings, str(admin.person.id)
     if body.admin is not None:
         person.admin = body.admin
+
+
+@router.post("/people/ring-all", response_model=RingAllOut)
+async def ring_all(admin: CurrentAdmin, db: Db) -> RingAllOut:
+    """After the trial: switch on everybody but whom an admin switched off. 409 while ``TRIAL`` is on."""
+    if settings.trial:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Der Probebetrieb läuft noch (TRIAL)")
+    on_roster = select(Person).where(Person.is_active.is_(True))
+    await people.lock(db, await db.scalars(on_roster.with_only_columns(Person.id)))
+    off = on_roster.where(Person.rings.is_(False)).order_by(Person.display_name)
+    left_off, switched_on = [], 0
+    for person in await db.scalars(off.execution_options(populate_existing=True)):
+        if person.rings_by is None:
+            person.rings, person.rings_by = True, str(admin.person.id)
+            switched_on += 1
+        else:
+            left_off.append(person.display_name)
+    return RingAllOut(switched_on=switched_on, left_off=left_off)
 
 
 @router.delete("/people/{person_id}/phones", status_code=status.HTTP_204_NO_CONTENT)

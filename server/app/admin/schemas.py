@@ -28,6 +28,8 @@ class AdminOut(BaseModel):
     name: str
     #: the server's present mode; only its environment changes it
     mode: PushMode
+    #: ``TRIAL``: who is new does not ring until an admin switches them on
+    trial: bool = True
 
 
 class ReadProblem(BaseModel):

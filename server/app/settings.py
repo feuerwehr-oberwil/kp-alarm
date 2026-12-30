@@ -77,6 +77,9 @@ class Settings(BaseSettings):
     #: gets a POST with one line of German text when an alarm did not reach everybody; no names
     notice_url: SecretStr = SecretStr("")
 
+    #: True: who is new rings only once an admin switches them on. False, after the trial: they ring by themselves
+    trial: bool = True
+
     # --- mail out ---
     mail_url: str = ""
     mail_key: SecretStr = SecretStr("")

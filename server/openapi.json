@@ -2337,6 +2337,56 @@
         }
       }
     },
+    "/api/admin/people/ring-all": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Ring All",
+        "description": "After the trial: switch on everybody but whom an admin switched off. 409 while ``TRIAL`` is on.",
+        "operationId": "ring_all_api_admin_people_ring_all_post",
+        "parameters": [
+          {
+            "name": "admin_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Admin Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RingAllOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/people/{person_id}/phones": {
       "delete": {
         "tags": [
@@ -3038,6 +3088,11 @@
               "live"
             ],
             "title": "Mode"
+          },
+          "trial": {
+            "type": "boolean",
+            "title": "Trial",
+            "default": true
           }
         },
         "type": "object",
@@ -5230,6 +5285,27 @@
             "type": "boolean",
             "title": "Rings"
           },
+          "rings_set_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rings Set By"
+          },
+          "off_on_purpose": {
+            "type": "boolean",
+            "title": "Off On Purpose",
+            "default": false
+          },
+          "phone_but_off": {
+            "type": "boolean",
+            "title": "Phone But Off",
+            "default": false
+          },
           "has_email": {
             "type": "boolean",
             "title": "Has Email"
@@ -6061,6 +6137,27 @@
         ],
         "title": "Release",
         "description": "The held file an admin looked at. A newer one of the same kind is held again."
+      },
+      "RingAllOut": {
+        "properties": {
+          "switched_on": {
+            "type": "integer",
+            "title": "Switched On"
+          },
+          "left_off": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Left Off"
+          }
+        },
+        "type": "object",
+        "required": [
+          "switched_on",
+          "left_off"
+        ],
+        "title": "RingAllOut"
       },
       "SessionIn": {
         "properties": {

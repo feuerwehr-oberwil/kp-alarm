@@ -21,6 +21,7 @@ from sqlalchemy import and_, delete, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import Identity, Person
+from ..settings import settings
 from .index import Provider
 
 
@@ -241,7 +242,7 @@ async def _give_ids(db: AsyncSession, person: Person, pairs: list[tuple[str, str
 
 
 def _new(entry: Entry) -> Person:
-    return Person(display_name=entry.display_name, rank=entry.rank, is_active=entry.active)
+    return Person(display_name=entry.display_name, rank=entry.rank, is_active=entry.active, rings=not settings.trial)
 
 
 async def decide(db: AsyncSession, file: RosterSnapshot, decision: Decision) -> None:
@@ -273,6 +274,8 @@ async def apply(db: AsyncSession, file: RosterSnapshot, todo: Plan) -> None:
             await db.flush()
         else:
             person.display_name, person.rank = entry.display_name, entry.rank or person.rank
+            if entry.active and not person.is_active and person.rings_by is None and not settings.trial:
+                person.rings = True  # back after the trial, and no admin ever switched them off
             person.is_active = entry.active
         if new := [pair for pair in file.ids(entry) if pair not in ids[person.id].items()]:
             await _give_ids(db, person, new)

@@ -166,6 +166,12 @@ class MemberOut(BaseModel):
     name: str
     groups: list[str]
     rings: bool
+    #: Name of the admin who last decided ``rings``. None = nobody did, or that person is gone.
+    rings_set_by: str | None = None
+    #: An admin decided that this person does not ring. «Switch everybody on» leaves them out.
+    off_on_purpose: bool = False
+    #: ⚠️ They have a phone that an alarm could reach, and the station does not ring them.
+    phone_but_off: bool = False
     has_email: bool
     rank: str | None
     #: may open the admin page
@@ -185,6 +191,12 @@ class MemberOut(BaseModel):
     devices: list[DeviceOut]
     #: signed in without a phone
     browsers: list[BrowserOut] = []
+
+
+class RingAllOut(BaseModel):
+    switched_on: int
+    #: people whom an admin switched off, by name: they stay off
+    left_off: list[str]
 
 
 class MemberIn(BaseModel):

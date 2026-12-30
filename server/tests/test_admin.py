@@ -18,6 +18,7 @@ from tests.support import (
     bearer,
     browser,
     configure,
+    give_phone,
     person,
     publish,
     read_files,
@@ -148,6 +149,35 @@ async def test_signed_out_everywhere_is_also_out_of_the_admin_page(db):
     assert (await page.delete(f"/api/admin/people/{anna.id}/phones")).status_code == 204
     assert (await lost.get("/api/admin/me")).status_code == 401
     assert (await browser().post("/api/admin/session", json={"secret": unused})).status_code == 401
+
+
+async def test_after_the_trial_everybody_rings_but_who_was_switched_off(db, monkeypatch, tmp_path):
+    anna, beat = await person(db, "Muster Anna", "1"), await person(db, "Muster Beat", "2")
+    await person(db, "Muster Carla", "3")
+    await give_phone(db, beat, "beat")
+    page = await admin_browser(db, anna)
+    # also somebody who was off already: from now on it is a decision
+    assert (await page.put(f"/api/admin/people/{beat.id}", json={"rings": False})).status_code == 204
+    assert (await page.post("/api/admin/people/ring-all")).status_code == 409
+
+    configure(monkeypatch, trial=False)
+    assert (await page.get("/api/admin/me")).json()["trial"] is False
+    r = await page.post("/api/admin/people/ring-all")
+    assert r.json() == {"switched_on": 2, "left_off": ["Muster Beat"]}
+    crew = [{"external_id": str(n), "display_name": f"Muster {n}"} for n in ("Anna", "Beat", "Carla", "Dora")]
+    crew = [{**c, "external_id": str(n)} for n, c in enumerate(crew, 1)]
+    configure(monkeypatch, station_index_url=publish(tmp_path, roster=crew))
+    await read_files(db)
+    rows = {m["name"]: m for m in (await page.get("/api/admin/people")).json()}
+    assert {name: m["rings"] for name, m in rows.items()} == {
+        "Muster Anna": True,
+        "Muster Beat": False,
+        "Muster Carla": True,
+        "Muster Dora": True,  # new since
+    }
+    off = rows["Muster Beat"]
+    assert (off["rings_set_by"], off["off_on_purpose"], off["phone_but_off"]) == ("Muster Anna", True, True)
+    assert not any(m["phone_but_off"] for name, m in rows.items() if name != "Muster Beat")
 
 
 async def test_there_is_always_an_admin(db):
