@@ -38,6 +38,7 @@ export const crewCopy: Localizable<CrewCopy> = {
       allow: 'Consenti',
       later: 'Più tardi',
       done: 'Fatto',
+      xiaomi: { notifications: 'Su Xiaomi servono due passi: prima accetta la domanda, poi tocca di nuovo «Consenti» e attiva «Mostra nella schermata di blocco».', battery: 'Su Xiaomi: scegli «Nessuna restrizione».' },
       steps: {
         notifications: { title: 'Mostrare gli allarmi', text: 'L’allarme appare sulla schermata di blocco. Puoi rispondere subito da lì.', why: 'Senza questo noti un allarme solo quando apri l’app.' },
         loud: { title: 'Forte, anche in silenzioso', text: 'L’allarme suona anche quando il telefono è in silenzioso o in «Non disturbare».', why: 'Di notte il telefono è quasi sempre in silenzioso.' },

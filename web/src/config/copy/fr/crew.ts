@@ -38,6 +38,7 @@ export const crewCopy: Localizable<CrewCopy> = {
       allow: 'Autoriser',
       later: 'Plus tard',
       done: 'Terminé',
+      xiaomi: { notifications: 'Sur Xiaomi, il faut deux étapes: accepte d’abord la question, puis touche encore «Autoriser» et active «Afficher sur l’écran de verrouillage».', battery: 'Sur Xiaomi: choisis «Aucune restriction».' },
       steps: {
         notifications: { title: 'Afficher les alarmes', text: 'L’alarme apparaît sur l’écran verrouillé. Tu peux y répondre directement.', why: 'Sinon tu ne remarques une alarme qu’en ouvrant l’app.' },
         loud: { title: 'Fort, même en silencieux', text: 'L’alarme sonne aussi quand le téléphone est en silencieux ou en «Ne pas déranger».', why: 'La nuit, le téléphone est souvent en silencieux.' },

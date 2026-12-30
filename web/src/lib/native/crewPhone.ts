@@ -14,6 +14,8 @@ export interface CrewPhoneState {
   registered: boolean
   /** `true` = in order, and for what this platform does not have */
   checks: Record<CrewCheck, boolean>
+  /** a Xiaomi phone: it has switches of its own, and the set-up names them */
+  xiaomi?: boolean
   /** id of the chosen sound (`sounds()`) */
   sound: string
   /** `inside` null = not known yet; the answer for ANY of the areas */

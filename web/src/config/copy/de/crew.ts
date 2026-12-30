@@ -37,6 +37,7 @@ export const crewCopy = {
       allow: 'Erlauben',
       later: 'Später',
       done: 'Fertig',
+      xiaomi: { notifications: 'Auf Xiaomi braucht es zwei Schritte: zuerst die Frage erlauben, dann nochmals «Erlauben» tippen und «Auf Sperrbildschirm anzeigen» einschalten.', battery: 'Auf Xiaomi: Wähle «Keine Beschränkungen».' },
       steps: {
         notifications: { title: 'Alarme anzeigen', text: 'Der Alarm erscheint auf dem Sperrbildschirm. Dort kannst du gleich antworten.', why: 'Ohne das merkst du einen Alarm erst, wenn du die App öffnest.' },
         loud: { title: 'Laut, auch auf stumm', text: 'Der Alarm klingelt auch, wenn das Telefon stumm ist oder «Nicht stören» läuft.', why: 'Nachts liegt das Telefon meist auf stumm.' },

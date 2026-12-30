@@ -2,6 +2,7 @@ package crew.phone
 
 import android.app.Activity
 import android.app.AlarmManager
+import android.app.AppOpsManager
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
@@ -12,6 +13,7 @@ import android.content.IntentFilter
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Process
 import android.os.UserManager
 import android.provider.Settings
 import android.util.Base64
@@ -38,6 +40,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowAlarmManager
+import org.robolectric.shadows.ShadowBuild
 import org.robolectric.shadows.ShadowMediaPlayer
 import org.robolectric.util.ReflectionHelpers
 
@@ -909,6 +912,16 @@ class CrewTest {
         ShadowAlarmManager.setCanScheduleExactAlarms(false)
         assertTrue("a permission taken away", CrewSync.outdated(context))
         assertFalse(CrewChecks.loud(context))
+    }
+
+    @Test fun `a Xiaomi phone says when its own switch keeps the alarm off the lock screen`() {
+        val ops = shadowOf(context.getSystemService(AppOpsManager::class.java))
+        assertTrue(Xiaomi.overLock(context))
+        ShadowBuild.setManufacturer("Xiaomi")
+        ops.setMode(10020, Process.myUid(), context.packageName, AppOpsManager.MODE_IGNORED)
+        assertFalse(Xiaomi.overLock(context))
+        ops.setMode(10020, Process.myUid(), context.packageName, AppOpsManager.MODE_ALLOWED)
+        assertTrue(Xiaomi.overLock(context))
     }
 
     // --- «Im Dorf»: a square of about 1.1 km with a hole, and a small one far away

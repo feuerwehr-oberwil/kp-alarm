@@ -16,6 +16,8 @@ import android.location.LocationManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.result.ActivityResult
@@ -45,7 +47,8 @@ object CrewChecks {
     fun off(context: Context) = CrewAlarms.channels(context).let {
         listOf(CrewAlarms.ringChannel(context), CrewAlarms.SCREEN).firstOrNull { NotificationManagerCompat.from(context).getNotificationChannelCompat(it)?.importance == NotificationManagerCompat.IMPORTANCE_NONE }
     }
-    fun overLock(context: Context) = Build.VERSION.SDK_INT < 34 || context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+    fun overLock(context: Context) = fullScreen(context) && Xiaomi.overLock(context)
+    fun fullScreen(context: Context) = Build.VERSION.SDK_INT < 34 || context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
 
     /** It would be heard on silent and in «Bitte nicht stören». */
     fun loud(context: Context) = channelLoud(context) && mayRing(context) && passes(context) && !silenced(context)
@@ -107,7 +110,7 @@ class CrewPhone : Plugin() {
         .put("deviceId", CrewStore.device(context)).put("registered", CrewSync.registered(context))
         // without a member no channel is made, so nothing is looked at
         .put("checks", if (CrewStore.active(context)) CrewChecks.all(context) else JSONObject().put("notifications", false).put("loud", false).put("battery", false).put("location", false))
-        .put("sound", CrewStore.sound(context)).put("muted", CrewStore.muted(context))
+        .put("xiaomi", Xiaomi.here).put("sound", CrewStore.sound(context)).put("muted", CrewStore.muted(context))
         .put("area", JSObject().put("on", CrewStore.areas(context) != null).put("inside", CrewStore.inside(context) ?: JSONObject.NULL))
         .put("waiting", CrewStore.words(context).count { it.key.startsWith("answer:") }))
 
@@ -127,8 +130,9 @@ class CrewPhone : Plugin() {
         when (call.getString("what")) {
             "notifications" -> when {
                 !CrewChecks.mayShow(context) -> dialog(call, "notifications", if (Build.VERSION.SDK_INT >= 33) "notifications" else null)
-                !CrewChecks.overLock(context) && CrewChecks.off(context) == null -> page(call, "android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT")
                 CrewChecks.off(context) != null -> channel(call, CrewChecks.off(context)!!)
+                !CrewChecks.fullScreen(context) -> page(call, "android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT")
+                !Xiaomi.overLock(context) -> open(call, listOf(Xiaomi.permissions(context), Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))))
                 else -> answerState(call)
             }
             "loud" -> when {
@@ -170,7 +174,12 @@ class CrewPhone : Plugin() {
         for (page in pages) if (runCatching { startActivityForResult(call, page, "returned") }.isSuccess) return
         answerState(call)
     }
-    @ActivityCallback private fun returned(call: PluginCall?, @Suppress("UNUSED_PARAMETER") result: ActivityResult) { call?.let(::settled) }
+    @ActivityCallback private fun returned(call: PluginCall?, @Suppress("UNUSED_PARAMETER") result: ActivityResult) {
+        call ?: return
+        // Xiaomi writes its battery choice only after its page has closed
+        if (Xiaomi.here && call.getString("what") == "battery" && !CrewChecks.battery(context)) Handler(Looper.getMainLooper()).postDelayed({ settled(call) }, 1_000)
+        else settled(call)
+    }
 
     private fun settled(call: PluginCall) {
         CrewAreas.arm(context)

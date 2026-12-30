@@ -38,6 +38,7 @@ export const crewCopy: Localizable<CrewCopy> = {
       allow: 'Allow',
       later: 'Later',
       done: 'Done',
+      xiaomi: { notifications: 'On a Xiaomi it takes two steps: first accept the question, then tap “Allow” again and switch on “Show on Lock screen”.', battery: 'On a Xiaomi: choose “No restrictions”.' },
       steps: {
         notifications: { title: 'Show alarms', text: 'The alarm appears on the lock screen. You can answer right there.', why: 'Without it you notice an alarm only when you open the app.' },
         loud: { title: 'Loud, even on silent', text: 'The alarm rings even when the phone is on silent or Do Not Disturb is on.', why: 'At night the phone is mostly on silent.' },

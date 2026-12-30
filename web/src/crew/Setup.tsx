@@ -24,6 +24,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
   const total = steps.length + 1
   // nothing to allow there, so no button that says so
   const withSound = step?.id === 'loud' && onIphone()
+  const hint = state.phone.xiaomi && (step?.id === 'notifications' || step?.id === 'battery') ? C.setup.xiaomi[step.id] : null
 
   const allow = async (what: CrewCheck) => {
     let noArea = false
@@ -53,6 +54,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
           <h1 className={s.pageTitle}>{C.setup.steps[step.id].title}</h1>
           <p className={s.lead}>{C.setup.steps[step.id].text}</p>
           <p className={s.why}>{C.setup.steps[step.id].why}</p>
+          {hint && <p className={s.lead}>{hint}</p>}
           <div className={s.foot}>
             <Button variant="primary" size="lg" block onClick={() => void allow(step.id)}>{C.setup.allow}</Button>
             <Button size="lg" block onClick={() => setAt(at + 1)}>{C.setup.later}</Button>
