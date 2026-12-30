@@ -10,7 +10,7 @@ from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import Select, delete, func, literal, or_, select
+from sqlalchemy import Select, delete, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -51,7 +51,7 @@ not_found = HTTPException(status.HTTP_404_NOT_FOUND, "Alarm nicht gefunden")
 
 async def keep(db: AsyncSession, copy: Copy) -> None:
     """Store the alarm at this revision, in the step of sending that made it. An older one changes nothing, and one that
-    ``failed`` only says so and adds its people."""
+    ``failed`` only says so and adds its people. A test that becomes real asks everybody again: «Gehört» is no «Ich komme»."""
     values = {
         "number": copy.number,
         "rev": copy.rev,
@@ -74,6 +74,12 @@ async def keep(db: AsyncSession, copy: Copy) -> None:
     alarm.revs = sorted({*alarm.revs, copy.rev, *copy.revs})
     alarm.failed = alarm.failed or copy.failed
     if copy.rev > alarm.rev and not copy.failed:
+        if (alarm.kind, copy.kind) == ("test", "alarm"):
+            await db.execute(
+                update(AlarmPerson)
+                .where(AlarmPerson.alarm_id == alarm.id)
+                .values(answer=None, answered_at=None, early=[])
+            )
         for name, value in values.items():
             setattr(alarm, name, value)
     await db.flush()
