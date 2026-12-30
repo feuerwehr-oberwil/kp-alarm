@@ -1058,6 +1058,13 @@ class CrewTest {
         assertFalse("nothing of it is left on the disk", context.getSharedPreferences("crew", Context.MODE_PRIVATE).all.toString().contains("47.0"))
     }
 
+    @Test fun `in or out goes with the station's time, whatever the phone's clock says`() {
+        clock = { System.currentTimeMillis() - 3600_000 }
+        CrewStore.say(context, "status:", CrewStore.stamped(context, JSONObject().put("available", false).put("source", "location")))
+        assertTrue(CrewSync.round(context))
+        assertTrue(asked.last { it.second == "status" }.body().getString("at") < CrewStore.iso(now - 1800_000))
+    }
+
     @Test fun `the same areas again keep the answer`() {
         CrewAreas.set(context, square)
         CrewAreas.seen(context, 47.002, 7.002, 20.0)

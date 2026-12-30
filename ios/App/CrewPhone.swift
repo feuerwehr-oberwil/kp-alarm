@@ -332,7 +332,8 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
 
     @objc func answer(_ call: CAPPluginCall) {
         guard let alarm = call.getString("alarmId"), let answer = call.getString("answer"), CrewBox.answers.contains(answer) else { return call.reject("No answer", "failed") }
-        let at = call.getString("at").flatMap(CrewTime.date) ?? Date()
+        // the phone's own moment: only that is by the station's time and after the press before
+        let at = Date()
         Task { @MainActor in
             guard let now = await Self.answer(alarm, answer, at: at) else { return call.reject("Not kept", "failed") }
             call.resolve(["answer": now.answer, "sent": now.sent, "refused": now.refused])

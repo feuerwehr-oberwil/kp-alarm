@@ -169,7 +169,7 @@ object CrewAreas {
     }
 
     private fun say(context: Context, inside: Boolean) {
-        CrewStore.say(context, "status:", JSONObject().put("available", inside).put("source", "location").put("at", CrewStore.iso(System.currentTimeMillis())))
+        CrewStore.say(context, "status:", CrewStore.stamped(context, JSONObject().put("available", inside).put("source", "location")))
         CrewSync.now(context)
     }
 

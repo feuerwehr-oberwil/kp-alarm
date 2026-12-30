@@ -140,11 +140,15 @@ object CrewSync {
             synchronized(CrewAlarms) { if (ours()) { CrewPhone.clear(context); CrewPhone.tell("state") } }
             return CrewReply(NOT_OURS)
         }
-        fun press(word: CrewWord): CrewReply {
+        /** Something that has a moment, at `at`. */
+        fun timed(word: CrewWord, path: String, body: JSONObject): CrewReply {
             // any reply of the station tells its time
             if (CrewStore.serverTime(context) == null) ask("GET", "me", "").let { if (it.status == 0 || it.status == NOT_OURS) return it }
             val at = synchronized(CrewAlarms) { if (ours()) CrewStore.moment(context, word) else return CrewReply(NOT_OURS) }
-            val reply = ask("PUT", "alarms/${URLEncoder.encode(word.alarm, "UTF-8").replace("+", "%20")}/answer", JSONObject().put("answer", word.body.getString("answer")).put("at", at).toString())
+            return ask("PUT", path, body.put("at", at).toString())
+        }
+        fun press(word: CrewWord): CrewReply {
+            val reply = timed(word, "alarms/${URLEncoder.encode(word.alarm, "UTF-8").replace("+", "%20")}/answer", JSONObject().put("answer", word.body.getString("answer")))
             return if (reply.status in 200..299 && holds(reply) == null) CrewReply(0) else reply
         }
         // Somebody presses a button and waits: the answers first. The phone itself last: it may wait for Google.
@@ -153,7 +157,7 @@ object CrewSync {
         for (word in words) {
             val reply = when (word.key.substringBefore(':')) {
                 "answer" -> press(word)
-                "status" -> ask("PUT", "status", word.body.toString())
+                "status" -> timed(word, "status", JSONObject().put("available", word.body.getBoolean("available")).put("source", word.body.getString("source")))
                 else -> continue
             }
             if (reply.status == NOT_OURS) return true

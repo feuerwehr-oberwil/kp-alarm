@@ -116,12 +116,14 @@ object CrewStore {
     }
     fun boot(context: Context) = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
 
-    /** An answer as it waits. `up` and `boot` say when it was pressed without the phone's clock. */
-    fun press(context: Context, answer: String): JSONObject = JSONObject().put("answer", answer).put("at", iso(System.currentTimeMillis()))
+    /** An answer as it waits. */
+    fun press(context: Context, answer: String) = stamped(context, JSONObject().put("answer", answer))
+    /** A word that happens now. `up` and `boot` say when that was without the phone's clock. */
+    fun stamped(context: Context, body: JSONObject): JSONObject = body.put("at", iso(System.currentTimeMillis()))
         .put("up", SystemClock.elapsedRealtime()).put("boot", boot(context))
     /**
-     * When [word], an answer, was pressed, for the station: by its time, where the phone can tell. Sent again it keeps its moment,
-     * and the next press for the same alarm is always later.
+     * When [word], an answer or a status, happened, for the station: by its time, where the phone can tell. Sent again it keeps its
+     * moment, and the next one of the same alarm, or the next status, is always later.
      */
     @Synchronized fun moment(context: Context, word: CrewWord): String {
         val all = JSONObject(prefs(context).getString("pressed", null) ?: "{}")

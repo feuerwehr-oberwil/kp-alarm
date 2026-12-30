@@ -62,8 +62,9 @@ export interface CrewPhonePlugin {
   /** Everything this phone received and still keeps, newest first. */
   alarms(): Promise<{ alarms: CrewPhoneAlarm[] }>
   /** Through the phone's queue, like the buttons on the lock screen, and it stops the ringing.
-   *  `sent` false = kept, and tried again until the station has it, unless it `refused`. `at` is ISO 8601. */
-  answer(o: { alarmId: string; answer: CrewAnswer; at: string }): Promise<{ sent: boolean; refused?: boolean }>
+   *  `sent` false = kept, and tried again until the station has it, unless it `refused`. The phone
+   *  stamps the answer itself, by the station's clock; an `at` counts for nothing. */
+  answer(o: { alarmId: string; answer: CrewAnswer; at?: string }): Promise<{ sent: boolean; refused?: boolean }>
   sounds(): Promise<{ sounds: { id: string; name: string }[] }>
   /** At the alarm's volume, until its end or `stopSound`. Playing another one ends the first. */
   playSound(o: { id: string }): Promise<void>
