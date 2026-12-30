@@ -129,7 +129,7 @@ export const admin: AdminTexts = {
     unheardSince: 'nothing heard since: {when}',
     since: 'signed in since {when}',
     howToFix: 'The member opens the app and taps “{fix}”.',
-    inviteAgain: 'Send link again',
+    inviteAgain: 'New link',
     endBrowserAsk: '{name} is signed out in this browser. An open invitation and the calendar address end too.',
     // who an entry of the roster file is
     unclear: { same: 'Is {name}', new: 'New person', left: '{name} has left', gone: 'has left', why: { name: 'Only the name fits.', ids: 'The number does not surely belong to this person.' }, take: 'Take' },

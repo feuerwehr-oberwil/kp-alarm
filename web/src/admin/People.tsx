@@ -61,6 +61,8 @@ export function People({ quiet, onQuiet }: { quiet: boolean; onQuiet: (quiet: bo
   const C = adminText().people
   const fits = finder(useDeferredValue(typed))
   const groupName = (key: string) => groups.find((g) => g.key === key)?.name ?? key
+  /** a row holds nine of them: the short names, where the station has some */
+  const groupShort = (key: string) => groups.find((g) => g.key === key)?.short ?? groupName(key)
   const shown = people.filter((m) => (!quiet || !isReached(m)) && [m.name, ...m.groups.map(groupName)].some(fits))
   // the server leaves out who has an open link
   const without = people.filter((m) => !m.devices.length && !m.invite_open_until).length
@@ -91,7 +93,7 @@ export function People({ quiet, onQuiet }: { quiet: boolean; onQuiet: (quiet: bo
           {shown.map((m) => (
             <li key={m.person_id}>
               <button type="button" onClick={() => openPerson(m.person_id)}>
-                <span><strong>{m.name}</strong><small>{m.groups.map(groupName).join(' · ')}</small></span>
+                <span><strong>{m.name}</strong><small>{m.groups.map(groupShort).join(' · ')}</small></span>
                 <PhoneState member={m} now={at} />
                 <small className={s.wide}>{m.last_contact_at && fillTemplate(C.contact, { when: ago(m.last_contact_at, at) })}</small>
               </button>

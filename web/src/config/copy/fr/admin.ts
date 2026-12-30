@@ -129,7 +129,7 @@ export const admin: AdminTexts = {
     unheardSince: 'pas de nouvelles depuis : {when}',
     since: 'connecté depuis le {when}',
     howToFix: 'Le membre ouvre l’app et touche « {fix} ».',
-    inviteAgain: 'Renvoyer le lien',
+    inviteAgain: 'Nouveau lien',
     endBrowserAsk: '{name} est déconnecté dans ce navigateur. Une invitation ouverte et l’adresse du calendrier prennent aussi fin.',
     // who an entry of the roster file is
     unclear: { same: 'C’est {name}', new: 'Nouvelle personne', left: '{name} est parti', gone: 'parti', why: { name: 'Seul le nom correspond.', ids: 'Le numéro n’appartient pas sûrement à cette personne.' }, take: 'Reprendre' },

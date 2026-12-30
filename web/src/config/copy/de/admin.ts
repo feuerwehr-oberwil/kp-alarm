@@ -128,7 +128,7 @@ export const admin = {
     unheardSince: 'nichts gehört seit: {when}',
     since: 'angemeldet seit {when}',
     howToFix: 'Das Mitglied öffnet die App und tippt auf «{fix}».',
-    inviteAgain: 'Link nochmals schicken',
+    inviteAgain: 'Neuer Link',
     endBrowserAsk: '{name} wird in diesem Browser abgemeldet. Eine offene Einladung und die Kalenderadresse enden auch.',
     // who an entry of the roster file is
     unclear: { same: 'Ist {name}', new: 'Neue Person', left: '{name} ist ausgetreten', gone: 'ausgetreten', why: { name: 'Nur der Name passt.', ids: 'Die Nummer gehört nicht sicher zu dieser Person.' }, take: 'Übernehmen' },
