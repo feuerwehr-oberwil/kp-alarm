@@ -67,7 +67,8 @@ async def test_a_start_does_not_wait_for_ever(empty, monkeypatch):
 async def test_known_and_unknown_revisions_at_once_stop_the_start(empty, migrate):
     assert migrate().returncode == 0
     await empty.execute(text("insert into alembic_version values ('ffff')"))
-    assert "known and unknown" in migrate().stderr
+    mixed = migrate()
+    assert mixed.returncode != 0 and "known and unknown" in mixed.stderr
 
 
 async def test_a_migration_that_fails_stops_the_start(empty, migrate):
