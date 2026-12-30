@@ -25,17 +25,20 @@ import s from './Admin.module.css'
 const TONE = { off: 'faint', muted: 'faint', ready: 'ok', shown_only: 'warn', unknown: 'warn', silent: 'err', invited: 'warn', noPhone: 'faint' } as const
 const PLATFORM = { android: 'Android', ios: 'iPhone', web: 'Browser' } as const
 
-type Target = Pick<Wire<'InviteIn'>, 'person_id' | 'all_without_phone' | 'replaces'>
+/** `again`: the person has an open link, which this page knows only by its last day; it ends for the new one. */
+type Target = Pick<Wire<'InviteIn'>, 'person_id' | 'all_without_phone' | 'replaces'> & { again?: boolean }
 
 /** ⚠️ One id per wish, kept until the server answered: the same tap again after a lost answer must not send a
  *  second mail. */
 function useInvite() {
   const { run, addInvites } = useAdmin()
-  const waiting = useRef<{ key: string; id: string } | null>(null)
-  return (target: Target) => run(async () => {
+  const waiting = useRef<{ key: string; id: string; second: string } | null>(null)
+  return ({ again, ...target }: Target) => run(async () => {
     const key = JSON.stringify(target)
-    if (waiting.current?.key !== key) waiting.current = { key, id: newId() }
-    const made = await adminApi.invite({ all_without_phone: false, ...target, operation_id: waiting.current.id })
+    if (waiting.current?.key !== key) waiting.current = { key, id: newId(), second: newId() }
+    let made = await adminApi.invite({ all_without_phone: false, ...target, operation_id: waiting.current.id })
+    // a link of the last minute stays until it is named; «ended»: the answer to the second request was lost
+    if (again && (made[0]?.state === 'open' || made[0]?.state === 'ended')) made = await adminApi.invite({ all_without_phone: false, ...target, replaces: made[0].invite_id, operation_id: waiting.current.second })
     waiting.current = null
     addInvites(made)
   })
@@ -149,7 +152,7 @@ export function PersonSheet({ member: m, onClose }: { member: Member; onClose: (
         </ListGroup>
         {m.devices.some((d) => !d.muted && phoneLacks(d).length) && <p className="ip-hint">{fillTemplate(C.howToFix, { fix: crewText().phone.fix })}</p>}
         {mine.length > 0 ? <InviteList open invites={mine} onNew={(i) => void invite({ person_id: i.person_id, replaces: i.invite_id })} />
-          : <Button size="lg" block icon={<Icon id="qr" />} disabled={busy} onClick={() => void invite({ person_id: m.person_id })}>{m.invite_open_until ? C.inviteAgain : C.invite}</Button>}
+          : <Button size="lg" block icon={<Icon id="qr" />} disabled={busy} onClick={() => void invite({ person_id: m.person_id, again: !!m.invite_open_until })}>{m.invite_open_until ? C.inviteAgain : C.invite}</Button>}
         {m.devices.length + browsers.length > 1 && <Button variant="danger" block onClick={() => void end(fillTemplate(C.endAllAsk, { name: m.name }), () => adminApi.endPhones(m.person_id, null))}>{C.endAll}</Button>}
         {/* an admin cannot take their own mark: so there is always one */}
         <ListGroup label={C.admin}><ListRow title={C.adminSub} end={m.person_id === me.person_id ? <Icon id="check" /> : <OnOff ariaLabel={C.adminSub} value={m.admin} onChange={(on) => void setAdmin(on)} />} /></ListGroup>
