@@ -67,6 +67,8 @@ export interface Admin {
   ring: (test?: boolean) => void
   /** opens who comes to this alarm */
   show: (alarm: Shown) => void
+  /** opens this person, also over an alarm */
+  openPerson: (id: string) => void
   /** the links made since the page opened, newest first; they stand nowhere else */
   invites: Invite[]
   addInvites: (made: Invite[]) => void

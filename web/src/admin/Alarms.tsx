@@ -2,11 +2,12 @@ import { useEffect } from 'react'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
 import { ListCard, ListRow } from '../components/ListRow'
+import { when } from '../crew/words'
 import { fillTemplate } from '../lib/format'
 import { Icon } from '../lib/icons'
 import { useAdmin } from './state'
 import { adminText } from './text'
-import { ago, originName } from './way'
+import { originName } from './way'
 import s from './Admin.module.css'
 
 /** The alarms of the last months, those of a trial too; a tap shows who came. */
@@ -27,7 +28,7 @@ export function Alarms() {
         <ListCard>
           {alarms.map((a) => (
             <ListRow key={a.id} title={[a.title, a.address].filter(Boolean).join(', ')} onClick={() => show(a)}
-              sub={[ago(a.dispatched_at, at), originName(a.origin), a.mode === 'shadow' && T.ring.shadow, a.kind === 'test' ? C.test : fillTemplate(T.ring.counts, { coming: a.counts.coming, no: a.counts.not_coming, open: a.counts.open })].filter(Boolean).join(' · ')} />
+              sub={[when(a.dispatched_at, at), originName(a.origin), a.mode === 'shadow' && T.ring.shadow, a.kind === 'test' ? C.test : fillTemplate(T.ring.counts, { coming: a.counts.coming, no: a.counts.not_coming, open: a.counts.open })].filter(Boolean).join(' · ')} />
           ))}
         </ListCard>
       )}

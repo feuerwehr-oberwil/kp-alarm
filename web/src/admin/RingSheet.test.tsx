@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ApiError, apiGet, apiPost } from '../lib/api'
 import { confirmDialog } from '../lib/ui'
 import type { Mode } from './ring'
-import { RingSheet, WhoComes } from './RingSheet'
+import { RingSheet, WhoComes, type Shown } from './RingSheet'
 import { AdminContext, type Admin } from './state'
 
 vi.mock('../lib/api', async (original) => ({ ...await original<typeof import('../lib/api')>(), apiGet: vi.fn(), apiPost: vi.fn() }))
@@ -40,6 +40,10 @@ function compose(address: string, mode: Mode = 'live') {
   fireEvent.change(screen.getByLabelText('Adresse'), { target: { value: address } })
   return unmount
 }
+
+const FIRE: Shown = { id: 'x1', title: 'Brand', kind: 'alarm', address: 'Lindenweg 1', dispatched_at: new Date().toISOString() }
+const openPerson = vi.fn()
+const whoComes = (alarm = FIRE) => render(<AdminContext value={{ data, openPerson } as unknown as Admin}><WhoComes alarm={alarm} onAnother={() => undefined} onClose={() => undefined} /></AdminContext>)
 
 it('says who is left out before the order, and hands on how it went', async () => {
   vi.mocked(apiPost).mockResolvedValue(said)
@@ -85,8 +89,8 @@ it('sends a test as a test, and tells where it arrived instead of who comes', as
   expect(sent()[0]).toMatchObject({ kind: 'test', group_keys: ['g1'] })
   unmount()
   const person = { answer: null, received: true, rang: true }
-  vi.mocked(apiGet).mockResolvedValue({ counts: { coming: 1, not_coming: 0, open: 1 }, comparisons: [], people: [{ ...person, person_id: 'a', name: 'Muster Anna', answer: 'coming' }, { ...person, person_id: 'b', name: 'Beispiel Beat', rang: false }] })
-  render(<WhoComes alarm={vi.mocked(onShow).mock.calls[0][0]} onAnother={() => undefined} onClose={() => undefined} />)
+  vi.mocked(apiGet).mockResolvedValue({ counts: { coming: 1, not_coming: 0, open: 1 }, comparisons: [], not_rung: [], mode: 'live', people: [{ ...person, person_id: 'a', name: 'Muster Anna', answer: 'coming' }, { ...person, person_id: 'b', name: 'Beispiel Beat', rang: false }] })
+  whoComes(vi.mocked(onShow).mock.calls[0][0])
   expect(await screen.findByText('1 gehört · 1 klingelten · 2 von 2 angekommen')).toBeTruthy()
   expect(screen.queryByText(/Wer kommt|kommen ·/)).toBeNull()
 })
@@ -148,8 +152,8 @@ it('asks again with the new mode when the server runs differently than shown, an
 })
 
 it('says how old the answers are as soon as the server does not answer, and stops when it does', async () => {
-  vi.mocked(apiGet).mockResolvedValue({ counts: { coming: 3, not_coming: 0, open: 1 }, comparisons: [], people: [] })
-  render(<WhoComes alarm={{ id: 'x1', title: 'Brand', kind: 'alarm' }} onAnother={() => undefined} onClose={() => undefined} />)
+  vi.mocked(apiGet).mockResolvedValue({ counts: { coming: 3, not_coming: 0, open: 1 }, comparisons: [], not_rung: [], mode: 'live', people: [] })
+  whoComes()
   await screen.findByText('3 kommen · 0 nicht · 1 offen')
   expect(screen.queryByText(/Keine Verbindung/)).toBeNull()
   const later = Date.now() + 10_000
@@ -165,7 +169,45 @@ it('says how old the answers are as soon as the server does not answer, and stop
 
 it('does not promise answers while the server was never reached', async () => {
   vi.mocked(apiGet).mockRejectedValue(new ApiError(0, ''))
-  render(<WhoComes alarm={{ id: 'x1', title: 'Brand', kind: 'alarm' }} onAnother={() => undefined} onClose={() => undefined} />)
+  whoComes()
   await screen.findByText('Server nicht erreichbar')
   expect(screen.queryByText('Die Antworten erscheinen hier.')).toBeNull()
+})
+
+it('asks with the names of the groups, the number of phones and who is left out', async () => {
+  vi.mocked(apiPost).mockResolvedValue(said)
+  compose('Lindenweg 10')
+  await ring()
+  expect(vi.mocked(confirmDialog).mock.calls[0][0]).toMatchObject({ title: 'Gruppe 1 alarmieren?', lead: '1 Telefon · 1 ohne Telefon' })
+  await waitFor(() => expect(onShow).toHaveBeenCalled())
+})
+
+it('keeps the words of a closed form for ten minutes, until they are dropped', () => {
+  const close = compose('Lindenweg 11')
+  const reopen = (after: number) => {
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    const at = Date.now() + after
+    vi.spyOn(Date, 'now').mockReturnValue(at)
+    cleanup()
+    render(<AdminContext value={{ data } as unknown as Admin}><RingSheet test={false} onShow={onShow} onClose={() => undefined} /></AdminContext>)
+    return (screen.getByLabelText('Adresse') as HTMLInputElement).value
+  }
+  expect(reopen(9 * 60_000)).toBe('Lindenweg 11')
+  expect(reopen(11 * 60_000)).toBe('')
+  close()
+  cleanup()
+  compose('Lindenweg 12')
+  expect(reopen(0)).toBe('Lindenweg 12')
+  fireEvent.click(screen.getByRole('button', { name: 'Verwerfen' }))
+  expect((screen.getByLabelText('Adresse') as HTMLInputElement).value).toBe('')
+  expect(reopen(0)).toBe('')
+})
+
+it('names first whom the alarm did not reach, with the reason, and opens the person', async () => {
+  const person = { answer: null, received: false, rang: false }
+  vi.mocked(apiGet).mockResolvedValue({ mode: 'live', counts: { coming: 0, not_coming: 0, open: 2 }, comparisons: [], not_rung: [{ person_id: 'b', name: 'Beispiel Beat', reason: 'no_phone' }], people: [{ ...person, person_id: 'b', name: 'Beispiel Beat' }, { ...person, person_id: 'a', name: 'Muster Anna', received: true }] })
+  whoComes()
+  fireEvent.click(await screen.findByRole('button', { name: '1 nicht erreicht' }))
+  fireEvent.click(screen.getByRole('button', { name: /Beispiel Beat.*kein Telefon/ }))
+  expect(openPerson).toHaveBeenCalledWith('b')
 })

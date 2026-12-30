@@ -1,17 +1,22 @@
 // Short messages and questions over the page: `toast()` and `await confirmDialog()`, from anywhere. One
 // `<Overlays />` per page draws them.
 import { useSyncExternalStore } from 'react'
+import { Button } from '../components/Button'
 import { words } from '../config/copy'
 import { cx } from './cx'
 import { Icon, type IconId } from './icons'
 import { ConfirmCard, type ConfirmSpec } from './overlays/ConfirmCard'
 
+/** A word in the message that a tap runs, like «Rückgängig». */
+interface Action { label: string; run: () => void }
 export type Tone = 'default' | 'success' | 'warn' | 'fail'
-interface Toast { id: number; text: string; tone: Tone; leaving?: boolean }
+interface Toast { id: number; text: string; tone: Tone; action?: Action; leaving?: boolean }
 interface Question extends ConfirmSpec { id: number; resolve: (yes: boolean) => void }
 
 /** As long as `.toast.out` runs. */
 const LEAVE_MS = 160
+/** Time to read, to think and to tap. */
+const ACTION_MS = 8_000
 /** Longer texts stay longer. */
 const readingTime = (text: string) => Math.min(10_000, Math.max(2_800, 1_800 + text.length * 45))
 const ICON: Partial<Record<Tone, IconId>> = { success: 'check', warn: 'warn', fail: 'warn' }
@@ -23,11 +28,11 @@ const set = (patch: Partial<typeof state>) => { state = { ...state, ...patch }; 
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
 
 /** What somebody has to know now and does not see where they look. */
-export function toast(text: string, { tone = 'default' }: { tone?: Tone } = {}): void {
+export function toast(text: string, { tone = 'default', action }: { tone?: Tone; action?: Action } = {}): void {
   const id = next++
   // the same words again only start anew
-  set({ toasts: [...state.toasts.filter((t) => t.text !== text), { id, text, tone }].slice(-3) })
-  setTimeout(() => dismissToast(id), readingTime(text))
+  set({ toasts: [...state.toasts.filter((t) => t.text !== text), { id, text, tone, action }].slice(-3) })
+  setTimeout(() => dismissToast(id), action ? ACTION_MS : readingTime(text))
 }
 function dismissToast(id: number) {
   set({ toasts: state.toasts.map((t) => (t.id === id ? { ...t, leaving: true } : t)) })
@@ -61,6 +66,7 @@ export function Overlays() {
           return <div key={t.id} className={cx('toast', t.tone !== 'default' && t.tone, t.leaving && 'out')} onClick={() => dismissToast(t.id)}>
             {icon && <Icon id={icon} />}
             <span className="toast-text">{t.text}</span>
+            {t.action && <Button variant="quiet" onClick={t.action.run}>{t.action.label}</Button>}
           </div>
         })}
       </div>

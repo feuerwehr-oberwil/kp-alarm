@@ -223,6 +223,8 @@ export const crewCopy = {
       choices: ['Ja', 'Nein'],
       send: 'Senden',
       sent: 'Gesendet an {n} Personen',
+      left: '{names}: nicht mehr dabei.',
+      push: { no_phone: 'kein Telefon', switched_off: 'Alarme ausgeschaltet', failed: 'kam nicht an', unsure: 'vielleicht nicht angekommen', expired: 'kam nicht an' },
       answers: 'Antworten',
       open: 'offen',
     },

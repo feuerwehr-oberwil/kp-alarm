@@ -222,6 +222,8 @@ export const crewCopy: Localizable<CrewCopy> = {
       choices: ['Yes', 'No'],
       send: 'Send',
       sent: 'Sent to {n} people',
+      left: '{names}: no longer with you.',
+      push: { no_phone: 'no phone', switched_off: 'alarms switched off', failed: 'did not arrive', unsure: 'perhaps did not arrive', expired: 'did not arrive' },
       answers: 'Answers',
       open: 'open',
     },

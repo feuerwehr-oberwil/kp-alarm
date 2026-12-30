@@ -88,8 +88,8 @@ function WriteSheet({ onClose, onSent }: { onClose: () => void; onSent: () => Pr
   const send = async () => {
     setBusy(true)
     const ok = await attempt(async () => {
-      const { recipients } = await api.send({ title: title.trim(), text: text.trim(), group_keys: [...to], choices: question ? C.choices : [] })
-      toast(fillTemplate(C.sent, { n: recipients }), { tone: 'success' })
+      const { recipients, left = [] } = await api.send({ title: title.trim(), text: text.trim(), group_keys: [...to], choices: question ? C.choices : [] })
+      toast([fillTemplate(C.sent, { n: recipients }), left.length > 0 && fillTemplate(C.left, { names: left.join(', ') })].filter(Boolean).join('. '), { tone: 'success' })
     })
     setBusy(false)
     if (!ok) return
@@ -126,7 +126,7 @@ function AnswersSheet({ id, onClose }: { id: string; onClose: () => void }) {
       {data && (
         <div className={s.stack}>
           <p className={s.counts}>{data.choices.map((c) => `${c} ${data.people.filter((p) => p.choice === c).length}`).join(' · ')}</p>
-          <ListCard>{data.people.map((p) => <ListRow key={p.person_id} title={p.name} end={p.choice ?? C.open} />)}</ListCard>
+          <ListCard>{data.people.map((p) => <ListRow key={p.person_id} title={p.name} sub={p.push && p.push in C.push && C.push[p.push as keyof typeof C.push]} end={p.choice ?? C.open} />)}</ListCard>
         </div>
       )}
     </Sheet>
