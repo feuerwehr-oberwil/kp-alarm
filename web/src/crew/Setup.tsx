@@ -9,7 +9,7 @@ import { Icon } from '../lib/icons'
 import { onIphone, type CrewCheck, type CrewExtraCheck } from '../lib/native/crewPhone'
 import { checksOf } from './phoneReady'
 import { attempt, useCrew } from './context'
-import { TestAlarm } from './TestAlarm'
+import { useTestAlarm } from './TestAlarm'
 import { readArea } from './myArea'
 import { useFetched } from './useFetched'
 import s from './Crew.module.css'
@@ -26,6 +26,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
   const [before] = useState(() => new Set(state.alarms.map((a) => a.id)))
   const tested = state.alarms.some((a) => a.test && a.received && !before.has(a.id))
   const area = useFetched(() => readArea(api, state.me?.home_area_version ?? null))
+  const test = useTestAlarm(state.phone?.deviceId)
   const C = crewText()
   if (!phone || !state.phone) return null
   const step = steps[at]
@@ -48,37 +49,46 @@ export function Setup({ onDone }: { onDone: () => void }) {
     if (ok && (noArea || store.get().phone?.checks[what])) setAt((n) => n + 1)
   }
   return (
-    <main className={s.door}>
-      <div className={s.progress} role="progressbar" aria-valuemin={1} aria-valuemax={total} aria-valuenow={at + 1} aria-valuetext={fillTemplate(C.setup.step, { n: at + 1, total })}>
+    <main className={cx(s.door, s.setup)}>
+      <div className={s.progress} role="progressbar" aria-label={C.setup.progress} aria-valuemin={1} aria-valuemax={total} aria-valuenow={at + 1} aria-valuetext={fillTemplate(C.setup.step, { n: at + 1, total })}>
         {Array.from({ length: total }, (_, i) => <i key={i} className={cx(i <= at && s.past)} />)}
       </div>
       <p className="eyebrow">{fillTemplate(C.setup.step, { n: at + 1, total })}</p>
-      <div className={cx(s.hero, withSound && s.heroWarn)}><span><Icon id={step?.icon ?? 'bell'} /></span></div>
-      {withSound ? (
-        <>
-          <h1 className={s.pageTitle}>{C.phone.withSoundTitle}</h1>
-          <p className={s.lead}>{C.phone.withSoundText}</p>
-          <div className={s.foot}><Button variant="primary" size="lg" block onClick={() => setAt(at + 1)}>{C.setup.next}</Button></div>
-        </>
-      ) : step ? (
-        <>
-          <h1 className={s.pageTitle}>{C.setup.steps[step.id].title}</h1>
-          <p className={s.lead}>{step.id === 'notifications' && onIphone() ? C.setup.iphoneAnswer : C.setup.steps[step.id].text}</p>
-          <p className={s.why}>{C.setup.steps[step.id].why}</p>
-          {hint && <p className={s.lead}>{hint}</p>}
-          <div className={s.foot}>
+      <div key={at} className={s.setupBody}>
+        <div className={cx(s.hero, withSound && s.heroWarn)}><span><Icon id={step?.icon ?? 'bell'} /></span></div>
+        {withSound ? (
+          <>
+            <h1 className={s.pageTitle}>{C.phone.withSoundTitle}</h1>
+            <p className={s.lead}>{C.phone.withSoundText}</p>
+          </>
+        ) : step ? (
+          <>
+            <h1 className={s.pageTitle}>{C.setup.steps[step.id].title}</h1>
+            <p className={s.lead}>{step.id === 'notifications' && onIphone() ? C.setup.iphoneAnswer : C.setup.steps[step.id].text}</p>
+            <p className={s.why}>{C.setup.steps[step.id].why}</p>
+            {hint && <p className={s.lead}>{hint}</p>}
+          </>
+        ) : (
+          <>
+            <h1 className={s.pageTitle}>{C.test.title}</h1>
+            <p className={s.why}>{C.test.why}</p>
+            {test.said}
+          </>
+        )}
+      </div>
+      <div className={s.foot}>
+        {withSound ? <Button variant="primary" size="lg" block onClick={() => setAt(at + 1)}>{C.setup.next}</Button> : step ? (
+          <>
             <Button variant="primary" size="lg" block onClick={() => void allow(step.id)}>{allowed ? C.phone.unmute : C.setup.allow}</Button>
             <Button size="lg" block onClick={() => setAt(at + 1)}>{C.setup.later}</Button>
-          </div>
-        </>
-      ) : (
-        <>
-          <h1 className={s.pageTitle}>{C.test.title}</h1>
-          <p className={s.why}>{C.test.why}</p>
-          <TestAlarm phone={state.phone} />
-          <div className={s.foot}><Button size="lg" block variant={tested ? 'primary' : 'secondary'} onClick={onDone}>{tested ? C.setup.done : C.setup.withoutTest}</Button></div>
-        </>
-      )}
+          </>
+        ) : (
+          <>
+            {test.button}
+            <Button size="lg" block variant={tested ? 'primary' : 'secondary'} onClick={onDone}>{tested ? C.setup.done : C.setup.withoutTest}</Button>
+          </>
+        )}
+      </div>
     </main>
   )
 }

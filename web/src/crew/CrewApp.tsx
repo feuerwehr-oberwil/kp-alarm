@@ -116,7 +116,7 @@ function Screens() {
         {Screen && <Screen onBack={() => setPage('home')} />}
       </div></Covered>
       {page === 'home' && !alarm && <Home onOpen={setPage} onAlarm={look} onPhone={() => setPhoneOpen(true)} />}
-      <PhoneSheet open={phoneOpen && page === 'home' && !alarm} onClose={() => setPhoneOpen(false)} />
+      {phoneOpen && <PhoneSheet open={page === 'home' && !alarm} onClose={() => setPhoneOpen(false)} />}
     </>
   )
 }

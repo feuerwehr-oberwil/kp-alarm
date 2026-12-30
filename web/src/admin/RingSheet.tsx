@@ -185,7 +185,7 @@ export function WhoComes({ alarm, onAnother, onClose }: { alarm: Shown; onAnothe
   const E = crewText().alarm
   const canEnd = answers?.mode === 'live' && !test && !answers.closed_at && serverNow() - Date.parse(alarm.dispatched_at) < ENDS_MS
   const end = async (rev: number) => {
-    if (!await confirmDialog({ message: E.endAsk, confirmLabel: E.end, danger: true })) return
+    if (!await confirmDialog({ title: E.endTitle, message: E.endAsk, confirmLabel: E.end, danger: true })) return
     await adminApi.endAlarm(alarm.id, rev).catch((e: unknown) => toast(e instanceof ApiError && e.code !== 'alarm_reopened' ? e.detail : E.reopened, { tone: 'warn' }))
     await load()
   }

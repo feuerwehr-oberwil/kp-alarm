@@ -12,7 +12,7 @@ import { toast } from '../lib/ui'
 import type { AbsenceIn, CrewStatus } from './types'
 import { backToAutomatic, goAway, iso } from './availability'
 import { attempt, useCrew } from './context'
-import { PlanAbsence } from './PlanAbsence'
+import { usePlanAbsence } from './PlanAbsence'
 import { spanWords, when } from './words'
 import s from './Crew.module.css'
 
@@ -42,11 +42,12 @@ export function AwaySheet({ status, automatic, onClose }: { status: CrewStatus; 
   }
   const twoHours = iso(now + 2 * 3_600_000)
   const morning = tomorrowMorning(now)
-  const plan = async (span: AbsenceIn) => {
+  const add = async (span: AbsenceIn) => {
     if (await change(() => api.addAbsence(span))) toast(A.saved, { tone: 'success' })
   }
+  const plan = usePlanAbsence({ planned: status.absences, now, busy, onPlan: (span) => void add(span) })
   return (
-    <Sheet open onClose={onClose} title={A.title} fit>
+    <Sheet open onClose={onClose} title={A.title} fit footer={plan.button}>
       <div className={s.stack}>
         {!automatic && <Button variant="go" size="lg" block disabled={busy} onClick={() => void change(() => backToAutomatic(api, status, area))}>{watching ? A.automatic : C.status.again}</Button>}
         <ListCard>
@@ -55,7 +56,7 @@ export function AwaySheet({ status, automatic, onClose }: { status: CrewStatus; 
           <ListRow title={A.tomorrow} sub={fillTemplate(A.until, { when: when(morning, now) })} disabled={busy} onClick={() => void change(() => goAway(api, morning))} />
         </ListCard>
         <p className="ip-hint">{A.note}</p>
-        <PlanAbsence planned={status.absences} now={now} busy={busy} onPlan={(span) => void plan(span)} />
+        {plan.fields}
         {status.absences.length > 0 && (
           <>
             <h3 className="eyebrow">{A.planned}</h3>

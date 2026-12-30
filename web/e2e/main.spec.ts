@@ -57,6 +57,11 @@ test('from the first admin to an alarm that is answered', async ({ page: admin, 
   await admin.getByRole('button', { name: 'Alarmieren', exact: true }).click()
   await expect(admin.locator('[data-outcome=partial]')).toBeVisible()
   await member.reload()
+  // both answers stand at the thumb, also on a very small phone and on one lying on its side
+  for (const size of [{ width: 320, height: 480 }, { width: 640, height: 320 }, { width: 393, height: 852 }]) {
+    await member.setViewportSize(size)
+    for (const name of [/Ich komme(?! nicht)/, /Ich komme nicht/]) await expect(member.getByRole('button', { name })).toBeInViewport({ ratio: 1 })
+  }
   await member.getByRole('button', { name: /Ich komme(?! nicht)/ }).click()
   await expect(admin.getByRole('dialog').getByText('kommt', { exact: true })).toBeVisible({ timeout: 12_000 })
   await admin.keyboard.press('Escape')

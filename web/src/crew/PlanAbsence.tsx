@@ -21,7 +21,8 @@ const instant = (day: string, clock: string) => {
 /** The absence touches this day. */
 const covers = ({ from, to }: AbsenceIn, day: string) => Date.parse(from) < Date.parse(instant(day, DAY_END)) && Date.parse(to) > Date.parse(instant(day, DAY_START))
 
-export function PlanAbsence({ planned, now, busy, onPlan }: { planned: CrewStatus['absences']; now: number; busy: boolean; onPlan: (span: AbsenceIn) => void }) {
+/** The fields and their button apart: the button stands in the foot of the sheet, whatever the month needs. */
+export function usePlanAbsence({ planned, now, busy, onPlan }: { planned: CrewStatus['absences']; now: number; busy: boolean; onPlan: (span: AbsenceIn) => void }) {
   const [days, setDays] = useState<{ first: string; last: string | null } | null>(null)
   const [clocks, setClocks] = useState<{ from: string; to: string } | null>(null)
   const A = crewText().away
@@ -32,7 +33,7 @@ export function PlanAbsence({ planned, now, busy, onPlan }: { planned: CrewStatu
   const clock = (label: string, value: string, all: string[], set: (v: string) => void) => (
     <label className="ip-field"><span>{label}</span><select value={value} onChange={(e) => set(e.target.value)}>{all.map((c) => <option key={c}>{c}</option>)}</select></label>
   )
-  return (
+  const fields = (
     <>
       <h3 className="eyebrow">{A.plan}</h3>
       <MonthCalendar today={new Date(now)} first={days?.first ?? null} last={days?.last ?? null} taken={(day) => planned.some((a) => covers(a, day))} onDay={tap}
@@ -44,9 +45,12 @@ export function PlanAbsence({ planned, now, busy, onPlan }: { planned: CrewStatu
         </div>
       ) : <Button variant="quiet" className={s.quietLeft} icon={<Icon id="clock" />} disabled={!days} onClick={() => setClocks({ from: DAY_START, to: DAY_END })}>{A.times}</Button>}
       {wrong && <p className="form-warn" role="alert">{A.order}</p>}
-      <Button variant="primary" size="lg" block disabled={busy || !said} onClick={() => { if (span) onPlan(span) }}>
-        {!said ? A.pickDays : said.from === said.to ? fillTemplate(A.planDay, said) : fillTemplate(A.planSpan, said)}
-      </Button>
     </>
   )
+  const button = (
+    <Button variant="primary" size="lg" block disabled={busy || !said} onClick={() => { if (span) onPlan(span) }}>
+      {!said ? A.pickDays : said.from === said.to ? fillTemplate(A.planDay, said) : fillTemplate(A.planSpan, said)}
+    </Button>
+  )
+  return { fields, button }
 }

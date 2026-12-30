@@ -36,7 +36,7 @@ export function StationDoor() {
     if (!answer.ok) problem(answer.reason, host(url))
   }
 
-  if (step.at === 'scan') return <><IconSprite /><StationScan accepts={(text) => !!stationAddress(text)} onCode={(text) => void search(text)} onBack={() => setStep({ at: 'doors' })} /></>
+  if (step.at === 'scan') return <><IconSprite /><StationScan accepts={(text) => !!stationAddress(text)} onCode={(text) => void search(text)} onBack={() => setStep({ at: 'doors' })} onPaste={() => setStep({ at: 'type', text: '' })} /></>
   return (
     <div className="login">
       <IconSprite />

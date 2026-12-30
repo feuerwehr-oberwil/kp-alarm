@@ -10,8 +10,9 @@ import s from './Crew.module.css'
 /** The station rings this phone after 10 s. One that hears nothing for this long says so. */
 const SILENT_MS = 30_000
 
-/** The proof that this phone rings: the alarm goes the whole way through the station. */
-export function TestAlarm({ phone }: { phone: CrewPhoneState }) {
+/** The proof that this phone rings: the alarm goes the whole way through the station. What it says and its button come
+ *  apart, so that the button can stand in the foot of a sheet. */
+export function useTestAlarm(deviceId: string | undefined) {
   const { api, state } = useCrew()
   /** the tests this phone had before; null = none was started here */
   const [before, setBefore] = useState<readonly string[] | null>(null)
@@ -23,19 +24,23 @@ export function TestAlarm({ phone }: { phone: CrewPhoneState }) {
   const missing = useLate(!!before && !heard, SILENT_MS)
 
   const start = async () => {
+    if (!deviceId) return
     setProblem('')
     setBefore(here.map((a) => a.id))
-    try { await api.testAlarm(phone.deviceId) } catch (e) {
+    try { await api.testAlarm(deviceId) } catch (e) {
       const { status, code } = e instanceof ApiError ? e : { status: 0, code: undefined }
       setBefore(null)
       setProblem(code === 'crew_sender_mode' ? T.notLive : status === 409 ? T.noToken : status === 503 ? T.off : status === 429 ? T.tooMany : crewText().offline)
     }
   }
   const said = problem || (heard ? (!heard.received?.rang ? T.arrivedSilent : onIphone() ? T.iphoneArrived : T.arrived) : missing ? T.missing : before ? T.coming : onIphone() ? T.iphoneText : T.text)
-  return (
-    <div className={s.stack}>
-      <p className={s.lead} role="status">{said}</p>
-      <Button variant={heard ? 'secondary' : 'primary'} size="lg" block disabled={!!before && !heard && !missing} onClick={() => void start()}>{T.start}</Button>
-    </div>
-  )
+  return {
+    said: <p className={s.lead} role="status">{said}</p>,
+    button: <Button variant={heard ? 'secondary' : 'primary'} size="lg" block disabled={!!before && !heard && !missing} onClick={() => void start()}>{T.start}</Button>,
+  }
+}
+
+export function TestAlarm({ phone }: { phone: CrewPhoneState }) {
+  const { said, button } = useTestAlarm(phone.deviceId)
+  return <div className={s.stack}>{said}{button}</div>
 }

@@ -25,43 +25,44 @@
 .progress { display: flex; gap: var(--sp-1); margin-bottom: calc(-1 * var(--sp-2)); }
 .progress i { flex: 1; height: 6px; border-radius: var(--r-pill); background: var(--ink-tint); }
 .progress .past { background: var(--green); }
-.hero { flex: 1 0 200px; display: grid; place-items: center; }
-.hero span { width: 152px; height: 152px; border-radius: 50%; display: grid; place-items: center; color: var(--green-strong); background: var(--green-12);
-  box-shadow: 0 0 0 28px color-mix(in srgb, var(--green) 6%, transparent); }
-.hero svg { width: 72px; height: 72px; }
-.heroWarn span { color: var(--amber-strong); background: var(--amber-12); box-shadow: 0 0 0 28px var(--amber-8); }
-/* both buttons stay on the screen of a small phone */
-@media (max-height: 700px) {
-  .hero { flex-basis: 128px; }
-  .hero span { width: 88px; height: 88px; box-shadow: 0 0 0 16px color-mix(in srgb, var(--green) 6%, transparent); }
-  .hero svg { width: 44px; height: 44px; }
-  .heroWarn span { box-shadow: 0 0 0 16px var(--amber-8); }
-}
+/* the head and the buttons stand, the words between them scroll; the picture is the first to give way */
+.setup { overflow: hidden; }
+.setupBody { flex: 1; min-height: 0; overflow: hidden auto; display: flex; flex-direction: column; gap: var(--sp-4); }
+.setupBody > * { flex: none; }
+.setupBody > .hero { flex: 1 1 0; min-height: 0; container-type: size; display: grid; place-items: center; overflow: hidden; }
+.hero span { height: min(152px, 72cqh); aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; color: var(--green-strong); background: var(--green-12);
+  box-shadow: 0 0 0 min(28px, 13cqh) color-mix(in srgb, var(--green) 6%, transparent); }
+.hero svg { width: 47%; height: 47%; }
+@container (max-height: 72px) { .hero span { display: none; } }
+.heroWarn span { color: var(--amber-strong); background: var(--amber-12); box-shadow: 0 0 0 min(28px, 13cqh) var(--amber-8); }
 .why { margin: 0; padding-left: var(--sp-3); border-left: 3px solid var(--green); font-size: var(--fs-2); line-height: var(--lh-2); }
 /* the sheet lays its foot out in a row: this one takes all of it */
-.ringFoot { flex: 1; min-width: 0; }
-.foot { margin-top: auto; display: flex; flex-direction: column; gap: var(--sp-3); }
+.sheetFoot { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.foot { flex: none; display: flex; flex-direction: column; gap: var(--sp-3); }
 
 /* ── «Meine Seite» ─────────────────────────────────────────────────────────────────────────── */
 /* one ground under the map's veil, its wash and the cards: no seam where the map ends */
 .home { background: var(--map-bg); }
 /* the town with the status over it; the wash keeps the words readable on any map */
-.town { position: relative; flex: none; height: clamp(300px, 46dvh, 400px); overflow: hidden; background: var(--map-bg); }
+.town { position: relative; flex: none; min-height: clamp(300px, 46dvh, 400px); box-sizing: border-box; padding: calc(var(--safe-top) + var(--sp-3)) var(--head-pad-x) var(--sp-4);
+  display: flex; flex-direction: column; overflow: hidden; background: var(--map-bg); }
 .town::after {
   content: ''; position: absolute; inset: 0; pointer-events: none;
   background: linear-gradient(color-mix(in srgb, var(--map-bg) 82%, transparent), transparent 34%, transparent 46%, var(--map-bg) 90%);
 }
 .townAway { filter: saturate(.4); }
-.townHead, .townFoot { position: absolute; z-index: 1; left: var(--head-pad-x); right: var(--head-pad-x); display: flex; gap: var(--sp-2); }
-.townHead { top: calc(var(--safe-top) + var(--sp-3)); align-items: center; }
+.townHead, .townFoot { position: relative; z-index: 1; display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-2); }
+.townHead { align-items: center; }
+/* between the words: the member's area lies in here */
+.townFree { flex: 1 0 120px; margin: var(--sp-3) 0; }
+.townTools { display: flex; align-items: center; gap: var(--sp-2); margin-left: auto; }
 /* no map: as high as the words */
-.townBare { height: auto; padding: calc(var(--safe-top) + var(--sp-3)) var(--head-pad-x) var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-5); }
+.townBare { min-height: 0; gap: var(--sp-5); }
 .townBare::after { content: none; }
-.townBare > * { position: static; }
-.townFoot { flex-wrap: wrap; bottom: var(--sp-4); align-items: flex-end; justify-content: space-between; }
+.townFoot { align-items: flex-end; }
 .townFoot > button { flex: none; }
-.townFoot > div { flex: 1; min-width: 0; }
-.name { flex: 1; min-width: 0; font: var(--fw-bold) var(--fs-3)/1.3 var(--body); overflow: hidden;
+.townFoot > div { flex: 1 1 8.5em; min-width: 0; }
+.name { flex: 1 1 40%; min-width: 0; font: var(--fw-bold) var(--fs-3)/1.3 var(--body); overflow: hidden;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .pill { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; min-height: 32px; padding: 0 var(--sp-3); border-radius: var(--r-pill);
   background: var(--surface); font: var(--fw-bold) var(--fs-1) var(--body); }
@@ -105,9 +106,11 @@ button.pill > :last-child { width: 14px; height: 14px; }
 .date b { font: var(--fw-heavy) var(--fs-5)/1.05 var(--body); }
 .tile { background: var(--fill-soft); }
 .tile svg { width: 22px; height: 22px; }
-.mine { display: block; color: var(--amber-strong); font-weight: var(--fw-bold); }
-.cancelled { opacity: .8; }
+.mine { overflow-wrap: break-word; color: var(--amber-strong); font-weight: var(--fw-bold); }
+.cancelled :global(.list-row-title), .cancelled .date b { color: var(--ink-dim); }
+.twoLines { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .more { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); padding: 0 var(--sp-4) var(--sp-3); }
+.more > * { max-width: 100%; }
 .more p { margin: 0; white-space: pre-line; overflow-wrap: break-word; }
 
 .message + .message { box-shadow: inset 0 1px 0 var(--border-soft); }
@@ -120,7 +123,7 @@ button.pill > :last-child { width: 14px; height: 14px; }
 .message .choices { margin-top: var(--sp-2); }
 .message .choices > * { flex: 1 1 40%; justify-content: center; }
 .answersDoor { margin-top: var(--sp-2); }
-.stack > .choices { margin: 0; }
+.stack .choices { margin: 0; }
 .unread { display: block; width: 8px; height: 8px; border-radius: 50%; background: var(--blue); }
 
 .quietLeft { align-self: flex-start; }
@@ -131,11 +134,11 @@ button.pill > :last-child { width: 14px; height: 14px; }
 /* head and foot stand, the middle scrolls: the two answers are at the thumb on every phone */
 .alarm { overflow: hidden; background: var(--app-bg); padding-top: var(--safe-top); }
 .alarmLive { box-shadow: inset 0 6px 0 var(--red-fill); }
-.alarmHead { flex: none; display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4) var(--sp-1) var(--sp-1); }
+.alarmHead { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4) var(--sp-1) var(--sp-1); }
 .tag { flex: none; padding: var(--sp-1) var(--sp-2); border-radius: var(--r-xs); background: var(--fill-soft); font: var(--fw-heavy) var(--fs-1)/1.3 var(--body); text-transform: uppercase; }
 .tagLive { background: var(--red-fill); color: var(--on-fill); }
-.groups { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--ink-dim); font-weight: var(--fw-bold); }
-.clock { flex: none; font: var(--fw-heavy) var(--fs-3) var(--body); font-variant-numeric: tabular-nums; }
+.groups { margin: 0 0 var(--sp-1); overflow-wrap: anywhere; color: var(--ink-dim); font-weight: var(--fw-bold); }
+.clock { flex: none; margin-left: auto; font: var(--fw-heavy) var(--fs-3) var(--body); font-variant-numeric: tabular-nums; }
 .other { flex: none; width: auto; margin: 0 var(--sp-4) var(--sp-2); }
 .alarmBody { flex: 1; min-height: 0; overflow: hidden auto; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-1) var(--sp-4) var(--sp-3); }
 .alarmTitle { margin: 0; font: var(--fw-heavy) var(--fs-6)/var(--lh-6) var(--body); overflow-wrap: break-word; hyphens: auto; }
@@ -169,6 +172,13 @@ button.pill > :last-child { width: 14px; height: 14px; }
 .answer { width: 100%; min-height: 64px; border: 0; border-radius: var(--r-sm); font: var(--fw-heavy) var(--fs-4)/1.25 var(--body); touch-action: manipulation; }
 .answer small { display: block; font: var(--fw-medium) var(--fs-2)/1.3 var(--body); }
 .answer:active { background-image: linear-gradient(var(--press), var(--press)); }
+/* a phone on its side: the two answers side by side */
+@media (max-height: 480px) {
+  .alarmFoot { flex-flow: row wrap; gap: var(--sp-2); }
+  .alarmFoot > :global(.form-warn) { padding: var(--sp-1) var(--sp-3); font-size: var(--fs-1); }
+  .alarmFoot > * { flex: 1 1 100%; }
+  .alarmFoot > .answer { flex: 1 1 40%; width: auto; min-height: 64px; }
+}
 .coming { min-height: 92px; background: var(--green-fill); color: var(--on-fill); font-size: var(--fs-5); }
 .notComing { background: var(--surface); color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink-tint-strong); }
 .said { display: flex; align-items: center; gap: var(--sp-3); min-height: 72px; padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-4); border-radius: var(--r-sm); background: var(--surface); box-shadow: inset 0 0 0 2px var(--ink-tint-strong); }
@@ -189,7 +199,7 @@ button.pill > :last-child { width: 14px; height: 14px; }
 .editorUndo { position: absolute; top: var(--sp-3); right: var(--sp-3); }
 .editorFoot { flex: none; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4) var(--head-pad-x) calc(var(--sp-4) + env(safe-area-inset-bottom)); }
 .editorTitle { margin: 0; font: var(--fw-heavy) var(--fs-4)/var(--lh-4) var(--body); }
-.pair { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.pair { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-2); }
 .pair > * { flex: 1 1 40%; }
 /* a finger's target around a dot it does not hide */
 .grip { width: var(--tap); height: var(--tap); padding: 0; border: 0; background: none; display: grid; place-items: center; color: var(--green-strong); touch-action: none; cursor: grab; }

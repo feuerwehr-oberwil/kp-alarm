@@ -140,7 +140,7 @@ function Editor({ known, onSaved, onDrawn }: Props & { known: AreaState }) {
       </div>
       <div className={s.editorFoot}>
         <h1 className={s.editorTitle}>{crewText().settings.area}</h1>
-        <p className={s.lead}>{area.length ? C.hint : C.empty}</p>
+        <p className={s.lead}>{!area.length ? C.empty : boundary && JSON.stringify(area) !== JSON.stringify(station) ? `${C.hint} ${C.hintStation}` : C.hint}</p>
         <p className={s.why}>{crewText().setup.steps.location.why}</p>
         <div className={s.pair}>
           {chosen

@@ -85,6 +85,7 @@ function WriteSheet({ onClose, onSent }: { onClose: () => void; onSent: () => Pr
   const [question, setQuestion] = useState(false)
   const [busy, setBusy] = useState(false)
   const C = crewText().messages
+  const missing = !to.length ? C.needTo : !title.trim() ? C.needTitle : ''
   const send = async () => {
     setBusy(true)
     const ok = await attempt(async () => {
@@ -98,14 +99,22 @@ function WriteSheet({ onClose, onSent }: { onClose: () => void; onSent: () => Pr
   }
   return (
     <Sheet open onClose={onClose} title={C.write} fit
-      footer={<Button variant="primary" size="lg" block disabled={busy || !to.length || !title.trim()} onClick={() => void send()}>{C.send}</Button>}>
+      footer={(
+        <div className={s.sheetFoot}>
+          {missing && <p className="ip-hint">{missing}</p>}
+          <Button variant="primary" size="lg" block disabled={busy || !!missing} onClick={() => void send()}>{C.send}</Button>
+        </div>
+      )}>
       <div className={s.stack}>
-        <div role="group" aria-label={C.to} className={s.choices}>
-          {!groups.data && !groups.failed && <ShellLoader />}
-          {groups.failed && <p className="form-warn" role="alert">{crewText().offline}</p>}
-          {groups.data?.map((g) => (
-            <Chip key={g.key} selected={to.includes(g.key)} onClick={() => setTo(to.includes(g.key) ? to.filter((k) => k !== g.key) : [...to, g.key])}>{g.name} · {g.people}</Chip>
-          ))}
+        <div role="group" aria-label={C.to} className="ip-field">
+          <span aria-hidden>{C.to}</span>
+          <div className={s.choices}>
+            {!groups.data && !groups.failed && <ShellLoader />}
+            {groups.failed && <p className="form-warn" role="alert">{crewText().offline}</p>}
+            {groups.data?.map((g) => (
+              <Chip key={g.key} selected={to.includes(g.key)} onClick={() => setTo(to.includes(g.key) ? to.filter((k) => k !== g.key) : [...to, g.key])}>{g.name} · {g.people}</Chip>
+            ))}
+          </div>
         </div>
         <label className="ip-field"><span>{C.subject}</span><input value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} /></label>
         <label className="ip-field"><span>{C.text}</span><textarea className="ip-textarea" rows={4} value={text} maxLength={4000} onChange={(e) => setText(e.target.value)} /></label>

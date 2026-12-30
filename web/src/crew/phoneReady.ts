@@ -5,7 +5,7 @@ import type { CrewState } from './store'
 
 /** What the phone must allow, in the order the set-up asks for it. */
 const CHECKS: { id: CrewCheck | CrewExtraCheck; icon: IconId }[] = [
-  { id: 'notifications', icon: 'bell' }, { id: 'loud', icon: 'phone' }, { id: 'time_sensitive', icon: 'clock' }, { id: 'battery', icon: 'play' }, { id: 'unused', icon: 'device' }, { id: 'location', icon: 'locate' },
+  { id: 'notifications', icon: 'bell' }, { id: 'loud', icon: 'speaker' }, { id: 'time_sensitive', icon: 'clock' }, { id: 'battery', icon: 'battery' }, { id: 'unused', icon: 'device' }, { id: 'location', icon: 'locate' },
 ]
 /** Those that this phone has: an iPhone has no switch for the background, and an older app does not know every one. */
 export const checksOf = (phone: CrewPhoneState, iphone: boolean) => CHECKS.filter(({ id }) => phone.checks[id] !== undefined && !(iphone && id === 'battery'))

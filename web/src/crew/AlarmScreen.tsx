@@ -26,6 +26,8 @@ const AreaMap = lazy(() => import('./CrewMaps').then((m) => ({ default: m.AreaMa
 
 /** The answers take no tap for so long after they appear: the second half of a double tap on «Ändern» would hit one. */
 const SETTLE_MS = 600
+/** From so many letters a title is set one step smaller, so that the address and the map stay on the screen. */
+const LONG_TITLE = 60
 
 export function AlarmScreen({ alarm, other, onOther, onSeen, onBack, onAnswer }: {
   alarm: CrewAlarm
@@ -52,7 +54,7 @@ export function AlarmScreen({ alarm, other, onOther, onSeen, onBack, onAnswer }:
   }
   const { rev } = alarm
   const end = async (seen: number) => {
-    if (!await confirmDialog({ message: C.endAsk, confirmLabel: C.end, danger: true })) return
+    if (!await confirmDialog({ title: C.endTitle, message: C.endAsk, confirmLabel: C.end, danger: true })) return
     await attempt(async () => {
       await api.endAlarm(alarm.id, seen).catch((e: unknown) => {
         if (!(e instanceof ApiError) || e.code !== 'alarm_reopened') throw e
@@ -68,24 +70,23 @@ export function AlarmScreen({ alarm, other, onOther, onSeen, onBack, onAnswer }:
       <header className={s.alarmHead}>
         <IconButton label={crewText().back} onClick={onBack}><Icon id="chevron-left" /></IconButton>
         <span className={cx(s.tag, open && !alarm.test && s.tagLive)}>{alarm.closed ? C.cancelled : !open ? C.over : alarm.test ? C.test : C.alarm}</span>
-        <span className={s.groups}>{alarm.groups.join(', ')}</span>
         <time className={s.clock}>{when(alarm.at, now)}</time>
       </header>
       {other && (
         // a touch of this one says nothing about the alarm under it
         <button type="button" className={s.other} onPointerDown={(e) => e.stopPropagation()} onClick={() => onOther(other.id)}>
-          <Icon id="bell" /><span><strong>{C.another}</strong>{[other.title, other.address].filter(Boolean).join(', ')}</span><Icon id="chevron" />
+          <Icon id="bell" /><span><strong>{C.another}</strong><span className={s.twoLines}>{[other.title, other.address].filter(Boolean).join(', ')}</span></span><Icon id="chevron" />
         </button>
       )}
       <div className={cx(s.alarmBody, !alarm.place && s.noPlace)}>
         <div>
-          <h1 className={ask ? s.alarmTitle : s.pageTitle}>{alarm.title}</h1>
+          {alarm.groups.length > 0 && <p className={cx(s.groups, ask && s.twoLines)}>{alarm.groups.join(', ')}</p>}
+          <h1 className={ask && !other && alarm.title.length <= LONG_TITLE ? s.alarmTitle : s.pageTitle}>{alarm.title}</h1>
           <p className={s.address}>{alarm.address}</p>
           {alarm.text && alarm.text !== C.testText && <p className={s.lead}>{alarm.text}</p>}
           {alarm.test && open && <p className={s.lead}>{C.testText}</p>}
         </div>
         {!open && <p className={s.note} role="status">{alarm.closed ? C.closedText : C.overText}</p>}
-        {alarm.refused && <p className={cx(s.note, 'form-warn')} role="alert">{open ? C.refused : C.refusedOver}</p>}
         {alarm.place ? (
           <div className={cx(s.place, names && s.placeSmall)}>
             <Suspense><PlaceMap at={alarm.place} /></Suspense>
@@ -100,7 +101,7 @@ export function AlarmScreen({ alarm, other, onOther, onSeen, onBack, onAnswer }:
         {state.me?.officer && open && !ask && !alarm.test && rev !== null && <Button variant="danger" onClick={() => void end(rev)}>{C.end}</Button>}
       </div>
       <footer className={s.alarmFoot}>
-        {!alarm.test && comes && (
+        {alarm.refused ? <p className="form-warn" role="alert">{open ? C.refused : C.refusedOver}</p> : !alarm.test && comes && (
           <div role="status">
             <p className={s.counts}><strong>{comes}</strong> {rest}</p>
             {!state.reached && <p className={s.age}><Icon id="cloud-off" />{fillTemplate(state.unknown ? crewText().age.now : crewText().age.offline, { when: when(new Date(state.at).toISOString(), now) })}</p>}

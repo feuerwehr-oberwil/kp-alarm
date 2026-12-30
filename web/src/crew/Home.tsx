@@ -1,7 +1,7 @@
 // «Meine Seite»: the town with the member's status on top, then what needs them (an alarm without an answer, a
 // phone that does not ring), the answered alarms, the next Termine, the Mitteilungen, the last alarms. All of it stands
 // from the kept state at once; the line at the foot says how old it is.
-import { lazy, Suspense, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useRef, useState, type ReactNode } from 'react'
 import { Button, IconButton } from '../components/Button'
 import { ListCard, ListGroup, ListRow } from '../components/ListRow'
 import { crewText } from '../config/copy'
@@ -37,6 +37,7 @@ export function Home({ onOpen, onAlarm, onPhone }: { onOpen: (page: Page) => voi
   const { me, alarms, now } = state
   const area = useFetched(() => readArea(api, me?.home_area_version ?? null))
   const [away, setAway] = useState(false)
+  const free = useRef<HTMLDivElement>(null)
   const C = crewText()
   if (!me) return null
   const { status } = me
@@ -45,6 +46,7 @@ export function Home({ onOpen, onAlarm, onPhone }: { onOpen: (page: Page) => voi
   const einsatz = me.einsatz_url
   const waiting = alarms.filter((a) => isOpen(a, now) && !a.answer)
   const done = answered(alarms, now)
+  const unsent = done.single.filter((a) => a.unsent), sent = done.single.filter((a) => !a.unsent)
   const above = new Set([...waiting, ...done.single, ...done.joined])
   const older = alarms.filter((a) => !above.has(a))
   const soon = status.absences.find((a) => Date.parse(a.from) > now && Date.parse(a.from) < now + SOON_MS)
@@ -56,14 +58,17 @@ export function Home({ onOpen, onAlarm, onPhone }: { onOpen: (page: Page) => voi
   return (
     <main className={s.home}>
       <section className={cx(s.town, bare && s.townBare, !status.available && s.townAway)} aria-label={C.status[status.available ? 'available' : 'away']}>
-        {shape && <Suspense><TownMap area={shape} available={status.available} /></Suspense>}
+        {shape && <Suspense><TownMap area={shape} available={status.available} free={free} /></Suspense>}
         <header className={s.townHead}>
           <strong className={s.name}>{me.person.name}</strong>
-          {phone
-            ? <button type="button" className={cx(s.pill, PILL[ready.is])} onClick={onPhone}>{word}<Icon id="chevron" /></button>
-            : <span className={cx(s.pill, PILL[ready.is])}>{word}</span>}
-          <IconButton label={C.settings.title} variant="secondary" onClick={() => onOpen('settings')}><Icon id="gear" /></IconButton>
+          <div className={s.townTools}>
+            {phone
+              ? <button type="button" className={cx(s.pill, PILL[ready.is])} onClick={onPhone}>{word}<Icon id="chevron" /></button>
+              : <span className={cx(s.pill, PILL[ready.is])}>{word}</span>}
+            <IconButton label={C.settings.title} variant="secondary" onClick={() => onOpen('settings')}><Icon id="gear" /></IconButton>
+          </div>
         </header>
+        {!bare && <div ref={free} className={s.townFree} />}
         <div className={s.townFoot}>
           <div>
             <h1 className={s.status}>{status.available ? C.status.available : C.status.away}</h1>
@@ -75,11 +80,12 @@ export function Home({ onOpen, onAlarm, onPhone }: { onOpen: (page: Page) => voi
       </section>
       <div className={s.cards}>
         {waiting.map((a) => <AlarmCard key={a.id} alarm={a} onOpen={() => onAlarm(a.id)} />)}
+        {unsent.length > 0 && <div className={s.answered}>{unsent.map((a) => <AlarmCard key={a.id} alarm={a} onOpen={() => onAlarm(a.id)} />)}</div>}
         {state.unknown && <NoteCard tone="warn" icon="warn" title={C.door.againTitle} text={C.door.againText} action={<Button variant="primary" onClick={() => onOpen('door')}>{C.door.signIn}</Button>} />}
         {ready.is !== 'rings' && ready.is !== 'untested' && !(state.unknown && ready.is === 'unchecked')
           && <PhoneCard ready={ready} onFix={() => onOpen('setup')} onUnmute={() => void setMuted(crew, false)} onAgain={() => void attempt(async () => { await phone?.register(); await store.refresh() })} />}
         {old && <UpdateCard />}
-        {done.single.length > 0 && <div className={s.answered}>{done.single.map((a) => <AlarmCard key={a.id} alarm={a} onOpen={() => onAlarm(a.id)} />)}</div>}
+        {sent.length > 0 && <div className={s.answered}>{sent.map((a) => <AlarmCard key={a.id} alarm={a} onOpen={() => onAlarm(a.id)} />)}</div>}
         {done.joined.length > 0 && <JoinedCard alarms={done.joined} more={waiting.length + done.single.length > 0} onOpen={() => onOpen('alarms')} />}
         <ListGroup label={C.events.next}>
           {me.next_events.length === 0 && <ListRow lead={<Icon id="clock" />} title={C.events.none} sub={C.events.noneSub} />}
@@ -94,8 +100,8 @@ export function Home({ onOpen, onAlarm, onPhone }: { onOpen: (page: Page) => voi
         {(older.length > 0 || alarms.length === 0) && <ListGroup label={C.alarm.list}>
           {alarms.length === 0 && <ListRow lead={<Icon id="bell" />} title={C.alarm.none} />}
           {older.slice(0, 5).map((a) => (
-            <ListRow key={a.id} lead={<Icon id="bell" />} title={a.test ? C.alarm.test : a.title} sub={[when(a.at, now), !a.test && a.address].filter(Boolean).join(' · ')}
-              end={a.test ? undefined : a.answer ? answerLook(a).text : C.alarm.noAnswer} endInTitle={false} onClick={() => onAlarm(a.id)} />
+            <ListRow key={a.id} lead={<Icon id="bell" />} title={a.test ? C.alarm.test : a.title}
+              sub={[!a.test && (a.answer ? answerLook(a).text : C.alarm.noAnswer), when(a.at, now), !a.test && a.address].filter(Boolean).join(' · ')} onClick={() => onAlarm(a.id)} />
           ))}
         </ListGroup>}
         <ListCard>
@@ -148,7 +154,7 @@ function AlarmCard({ alarm, onOpen }: { alarm: CrewAlarm; onOpen: () => void }) 
   return (
     <button type="button" className={cx(s.call, !alarm.answer ? !alarm.test && s.callLive : alarm.unsent ? s.callUnsent : alarm.answer === 'coming' && s.callComing)} onClick={onOpen}>
       <Icon id={look.icon} />
-      <span><small>{look.text}</small><strong>{alarm.title}</strong>{alarm.address}</span>
+      <span><small>{look.text}</small><strong className={s.twoLines}>{alarm.title}</strong><span className={s.twoLines}>{alarm.address}</span></span>
       <Icon id="chevron" />
     </button>
   )

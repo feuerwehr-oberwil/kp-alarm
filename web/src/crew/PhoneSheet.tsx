@@ -9,7 +9,7 @@ import { Sheet } from '../lib/overlays'
 import { CheckRows } from './CheckRows'
 import { useCrew } from './context'
 import { setMuted } from './mute'
-import { TestAlarm } from './TestAlarm'
+import { useTestAlarm } from './TestAlarm'
 import { when } from './words'
 import s from './Crew.module.css'
 
@@ -20,13 +20,16 @@ export function PhoneSheet({ open, onClose }: { open: boolean; onClose: () => vo
   const crew = useCrew()
   const { me, phone, alarms, now } = crew.state
   const C = crewText()
+  const test = useTestAlarm(phone?.deviceId)
   if (!phone) return null
   const known = me?.devices.find((d) => d.id === phone.deviceId)
   const last = known?.last_rang_at
   const alarm = last && alarms.find((a) => a.received?.rang && Math.abs(Date.parse(a.received.at) - Date.parse(last)) < SAME_MS)
   const registered = phone.registered && !!known?.registered
   return (
-    <Sheet open={open} onClose={onClose} title={C.settings.phone} fit>
+    <Sheet open={open} onClose={onClose} title={C.settings.phone} fit
+      // a phone that is switched off gets no test alarm either
+      footer={phone.muted ? <Button variant="primary" size="lg" block onClick={() => void setMuted(crew, false)}>{C.phone.unmute}</Button> : test.button}>
       <div className={s.stack}>
         <ListCard>
           {last
@@ -37,10 +40,7 @@ export function PhoneSheet({ open, onClose }: { open: boolean; onClose: () => vo
           <CheckRows phone={phone} ringing />
           <ListRow lead={<Icon id={registered ? 'check' : 'link'} className={cx(registered && s.good)} />} title={C.phone.atStation} end={<span className={registered ? s.good : s.bad}>{registered ? C.settings.ok : C.settings.missing}</span>} />
         </ListGroup>
-        {/* a phone that is switched off gets no test alarm either */}
-        {phone.muted
-          ? <><p className={s.lead}>{C.phone.mutedText}</p><Button variant="primary" size="lg" block onClick={() => void setMuted(crew, false)}>{C.phone.unmute}</Button></>
-          : <TestAlarm phone={phone} />}
+        {phone.muted ? <p className={s.lead}>{C.phone.mutedText}</p> : test.said}
       </div>
     </Sheet>
   )

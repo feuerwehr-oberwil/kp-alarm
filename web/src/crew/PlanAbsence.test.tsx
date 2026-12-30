@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { PlanAbsence } from './PlanAbsence'
+import { usePlanAbsence } from './PlanAbsence'
 
 const now = new Date(2030, 0, 2, 12).getTime()
 const day = (n: number) => screen.getByRole('button', { name: new RegExp(`, ${n}\\. Januar`) })
+
+function PlanAbsence(props: Parameters<typeof usePlanAbsence>[0]) {
+  const { fields, button } = usePlanAbsence(props)
+  return <>{fields}{button}</>
+}
 
 afterEach(cleanup)
 
