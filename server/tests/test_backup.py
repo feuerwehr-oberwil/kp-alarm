@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, make_url, select, text
 
-from app import backup, restore, ringing
+from app import backup, migrate, restore, ringing
 from app.models import AdminLink, AdminSession, DoorState, Invite, PhoneSession
 from app.sending.sender import _event
 from app.settings import settings
@@ -136,6 +136,33 @@ def test_a_target_without_a_name_is_refused_and_no_other_is_taken(monkeypatch):
         assert "secret" not in str(refused.value)
 
 
+def test_only_a_statement_that_failed_says_that_nothing_happened(tmp_path, monkeypatch):
+    """A connection that is lost while the database commits, and a stop from outside, leave it open."""
+    ends: list[BaseException] = []
+
+    def run(program: str, *_: str, **__: object) -> str:
+        if program == "psql":
+            raise ends.pop()
+        return ""
+
+    monkeypatch.setattr(restore, "run", run)
+    monkeypatch.setattr(restore, "ask", lambda *_: "0")
+    copy = tmp_path / copy_of("2026-01-02")
+    for end in (restore.BackupError("psql failed"), SystemExit("Interrupted")):
+        ends.append(end)
+        with pytest.raises(SystemExit, match="door_states WHERE door = 'restored'"):
+            restore.restore(copy, tmp_path, "postgresql://db/x")
+    undone = restore.BackupError("psql failed")
+    undone.code = restore.SCRIPT_FAILED
+    ends.append(undone)
+    with pytest.raises(restore.BackupError):
+        restore.restore(copy, tmp_path, "postgresql://db/x")
+
+
+def test_a_start_and_a_restore_wait_for_each_other():
+    assert restore.LOCK == migrate.LOCK
+
+
 def test_whom_the_copy_is_wrong_about():
     def who(name: str, *phones: str, active: bool = True):
         return {"name": name, "active": active, "phones": list(phones)}
@@ -162,7 +189,7 @@ def key(tmp_path, monkeypatch) -> Path:
 
 
 @pytest.mark.skipif("IN_IMAGE" not in os.environ, reason="needs age and pg_dump of the image")
-async def test_a_copy_comes_back_into_an_empty_database(folder, key, db, monkeypatch):
+async def test_a_copy_comes_back_into_an_empty_database(folder, key, db, monkeypatch, capsys):
     anna, beat = await person(db, "Muster Anna", "1", rings=True), await person(db, "Muster Beat", "2")
     await sign_in(db, anna)
     await admin_browser(db, beat)
@@ -178,10 +205,12 @@ async def test_a_copy_comes_back_into_an_empty_database(folder, key, db, monkeyp
     old, new = (server.set(database=n).render_as_string(hide_password=False) for n in (server.database, target))
     restore.ask(old, f'create database "{target}"')
     try:
-        assert "can be read" in restore.restore(folder.root / name, key, "", check_only=True)
+        restore.restore(folder.root / name, key, "", check_only=True)
+        assert "can be read" in capsys.readouterr().out
         nowhere = server.set(database="nowhere").render_as_string(hide_password=False)
-        told = restore.restore(folder.root / name, key, new, nowhere)
-        assert told.startswith("Restored") and "could not be compared (psql failed: does not exist)" in told
+        restore.restore(folder.root / name, key, new)
+        assert capsys.readouterr().out.startswith("Restored")
+        assert "could not be compared (psql failed: does not exist)" in restore.comparison(new, nowhere)
         restore.ask(new, "drop schema public cascade; create schema public")
         # Another program was faster: the check of the transaction itself holds.
         restore.ask(new, "create table others (id int)")
@@ -189,7 +218,8 @@ async def test_a_copy_comes_back_into_an_empty_database(folder, key, db, monkeyp
             m.setattr(restore, "ask", lambda *_: "0")
             restore.restore(folder.root / name, key, new)
         restore.ask(new, "drop table others")
-        told = restore.restore(folder.root / name, key, new, old)
+        restore.restore(folder.root / name, key, new)
+        told = restore.comparison(new, old)
         assert "does NOT ring until its owner signs in again. Send a new link: Muster Beat" in told
         people = "select json_agg(array[display_name, rings::text] order by display_name) from persons"
         assert json.loads(restore.ask(new, people)) == [["Muster Anna", "true"], ["Muster Beat", "false"]]

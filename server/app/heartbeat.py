@@ -1,8 +1,9 @@
 """The dead-man ping: a GET each minute to an address outside, which raises the alarm when the pings stop.
 
-A server cannot report its own end, so silence is the signal. A ping says «an alarm would do what the mode says»: the
-loop of sending runs and the database takes a write. In live mode also: Google signs us in, and somebody has a phone
-that rings. With ``PUSH_MODE=off`` there is no ping: a mode that got lost is a fault like the others."""
+A server cannot report its own end, so silence is the signal. A ping says that the loop of sending runs and the
+database takes a write; in live mode also that Google signs us in and somebody has a phone that rings. Whether Google
+takes a push shows only when one is sent. ``PUSH_MODE=off``, and ``shadow`` after the trial, get no ping: a mode that
+got lost is a fault like the others."""
 
 import asyncio
 import logging
@@ -20,6 +21,8 @@ logger = logging.getLogger(__name__)
 #: its row in ``door_states``
 DOOR = "heartbeat"
 LIMIT_S = 3
+#: for the whole request, however slowly the monitor answers
+PING_LIMIT_S = 10
 #: How long a server that starts has to read its phones before the first ping.
 START_S = 60
 
@@ -30,6 +33,8 @@ async def _hindered() -> str:
     """Why no ping goes out now; "" when all is well."""
     if settings.push_mode == "off":
         return "sending is off"
+    if settings.push_mode == "shadow" and not getattr(settings, "trial", True):
+        return "the trial is over, and sending only records"
     if why := ringing.sender().hindered():
         return why
     try:
@@ -56,9 +61,14 @@ async def ping(client: httpx.AsyncClient | None = None) -> bool:
         logger.info("Heartbeat again")
     _held = ""
     try:
-        async with client or httpx.AsyncClient(timeout=10) as http:
-            answer = await http.get(url)
-    except (httpx.HTTPError, httpx.InvalidURL) as e:
+        # The status is the answer: nobody reads the rest.
+        async with (
+            asyncio.timeout(PING_LIMIT_S),
+            client or httpx.AsyncClient() as http,
+            http.stream("GET", url) as answer,
+        ):
+            pass
+    except (httpx.HTTPError, httpx.InvalidURL, TimeoutError) as e:
         logger.warning("Heartbeat not sent: %s", type(e).__name__)
         return False
     if not answer.is_success:

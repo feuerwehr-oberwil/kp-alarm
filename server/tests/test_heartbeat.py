@@ -1,10 +1,13 @@
 """The ping to the watch outside goes out only while an alarm would."""
 
+import asyncio
 import logging
 import time
+from types import SimpleNamespace
 
 import httpx
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import select
 
 from app import heartbeat, ringing
@@ -80,3 +83,32 @@ async def test_an_address_that_fails_is_not_in_the_log(ping, caplog):
 
     assert not await heartbeat.ping(httpx.AsyncClient(transport=httpx.MockTransport(broken)))
     assert "ConnectError" in caplog.text and SECRET not in caplog.text
+
+
+async def test_a_monitor_that_never_ends_its_answer_holds_nothing_up(ping, monkeypatch):
+    await well()
+
+    class Trickle(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            raise AssertionError("nobody reads this")
+            yield b""
+
+    def slow(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, stream=Trickle())
+
+    assert await heartbeat.ping(httpx.AsyncClient(transport=httpx.MockTransport(slow)))
+
+    async def silent(_request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(3600)
+        raise AssertionError
+
+    monkeypatch.setattr(heartbeat, "PING_LIMIT_S", 0.1)
+    assert not await heartbeat.ping(httpx.AsyncClient(transport=httpx.MockTransport(silent)))
+
+
+async def test_a_server_that_only_records_is_well_during_the_trial_only(ping, monkeypatch):
+    await well()
+    for trial in (True, False):
+        now = SimpleNamespace(push_mode="shadow", trial=trial, heartbeat_url=SecretStr(SECRET))
+        monkeypatch.setattr(heartbeat, "settings", now)
+        assert await ping() is trial

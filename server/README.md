@@ -55,7 +55,7 @@ All from the environment. A wrong value stops the start. Lists and objects are J
 | `PUSH_MODE` | `off`, `shadow` (decides and records, rings nobody) or `live` | `off` |
 | `FCM_SERVICE_ACCOUNT` | the JSON of a Google service account | needed for `live` |
 | `NOTICE_URL` | gets the notices for IT | the log only |
-| `HEARTBEAT_URL` | a dead-man monitor that raises the alarm when the pings stop, with a period of 1 minute and 5 minutes of grace for a deploy. One check per server, and a new one when a trial ends. A secret | no ping |
+| `HEARTBEAT_URL` | a dead-man monitor that raises the alarm when the pings stop, with a period of 1 minute and 5 minutes of grace for a deploy. One check per server. A secret | no ping |
 | `OFFSITE_BACKUP` | `{"name", "tenant_id", "client_id", "client_secret", "drive_id", "folder_id", "age_recipient"}`, see below | no copy |
 | `MAIL_URL`, `MAIL_KEY` | gets `{purpose, external_ref, to, name, link, expires_at}` per mail; `purpose` is `invitation` or `admin` | links are shown only |
 | `PLAY_STORE_URL`, `APP_STORE_URL` | where members get the apps | no button |
@@ -141,9 +141,11 @@ that start at the same time migrate one after the other.
 
 What a ping to `HEARTBEAT_URL` says depends on `PUSH_MODE`:
 
-- `live`: an alarm would ring. The phones were read within three minutes (the loop of sending runs), no alarm waits to
+- `live`: sign-in and phones are ready. The phones were read within three minutes (the loop of sending runs), no alarm waits to
   be stored, the database takes a write, Google signs the server in, and somebody has a phone that rings.
-- `shadow`: an alarm would be recorded. The same without Google and the phones: ⚠️ it says nothing about ringing.
+  Whether Google takes a push shows only when one is sent; one that it refuses makes a notice.
+- `shadow`: the server records alarms. The same without Google and the phones, and only while `TRIAL` is true: after the
+  trial a server that only records is a fault.
 - `off`: no ping.
 
 [docs/run-book.md](../docs/run-book.md) says what to do when something is wrong.

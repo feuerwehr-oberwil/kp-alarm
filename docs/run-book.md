@@ -23,6 +23,7 @@ What to do when something is wrong. The settings are in [server/README.md](../se
 | The log says | Do |
 | --- | --- |
 | `ValidationError` with the name of a setting | correct that setting. The value is not printed, because it can be a secret |
+| `Somebody else held the tables for 60 seconds` | another start or a restore is at work. The host starts it again; if it comes again and again, look for what holds the database |
 | an error of `alembic` or a migration | nothing was changed. [Go back one release](#go-back-one-release) |
 | `The database is at the unknown revision` … `a wrong one?` | `DATABASE_URL` leads to another database |
 | connection refused, time-out | the database is down. The server starts by itself when it is back |
@@ -33,8 +34,8 @@ A server that runs without its database still rings from memory. Do not restart 
 
 ## Go back one release
 
-⚠️ Only to a release that has `server/app/migrate.py`. An older one refuses tables that a newer release changed, and
-does not start. When only such a one is left: repair forward, do not go back.
+⚠️ Only to the release that brought `server/app/migrate.py`, or a later one. An older one refuses tables that a newer
+release changed, and does not start. When only such a one is left: repair forward, do not go back.
 
 1. Deploy the release before again. Change nothing in the database, and never run a `downgrade`: it deletes data.
 2. When the tables are newer, the log says `started without migrating`. That is right: a migration only adds, and CI
@@ -66,8 +67,16 @@ Use it only when the database is gone or wrong.
      python -m app.restore /copy/kp-alarm_<name>_….dump.age --key /copy/key.txt
    ```
 
-   `Restore stopped`: nothing is in the new database. `Restored`: it is done, also when the comparison did not work.
-   Admins are signed out then, links to sign in are gone, and no alarm that waited in the copy goes out.
+   - `Restored`: it is done, whatever comes after this line. Admins are signed out, links to sign in are gone, and no
+     alarm that waited in the copy goes out.
+   - `Restore stopped`: nothing is in the new database.
+   - Neither, because it was interrupted: unknown. Wait a minute, then look for the marker:
+
+     ```bash
+     psql "$RESTORE_DATABASE_URL" -c "SELECT detail FROM door_states WHERE door = 'restored'"
+     ```
+
+     One row: it is restored. `relation … does not exist`: the database is empty, start again.
 4. Set `DATABASE_URL` to the new database and **`PUSH_MODE=off`**, and start the server. It takes no alarm and sends
    nothing, and the admin page works. The monitor of `HEARTBEAT_URL` reports: that is right.
 5. Make a link for the first admin: `python -m app.admin "<name>"`.
@@ -95,7 +104,7 @@ Change it at once, then look for traces. A changed setting needs a restart.
 | `MAIL_KEY`, `STATION_INDEX_TOKEN` | change it at the other service and here | nothing |
 | `HEARTBEAT_URL` | make a new check at the monitor. Whoever has the address can hide a dead server | nothing |
 | `client_secret` of `OFFSITE_BACKUP` | make a new secret in Microsoft Entra, delete the old one | nothing |
-| the private `age` key | make a new pair, set `age_recipient`, wait a night and [prove](#restore) the new copy with the new key. Only then delete the old copies, because whoever has the old key reads them, and the old key | the old copies |
+| the private `age` key | make a new pair, set `age_recipient`, wait a night, and [restore](#restore) the new copy with the new key into an empty database that you throw away afterwards (steps 1 to 3, the server goes on running). Only then delete the old copies, because whoever has the old key reads them, and the old key | the old copies |
 | a phone, or a link to sign in | end this person's phones on the admin page and send a new link | this person's sign-ins |
 | an admin's sign-in | another admin takes the admin mark away and gives it back | this person's sign-ins to the admin page |
 | a readable copy of the database | everything above that is stored in it: end the phones of all people and invite them again | all sign-ins |

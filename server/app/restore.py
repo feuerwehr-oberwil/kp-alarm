@@ -30,7 +30,7 @@ NAME = re.compile(rf"{re.escape(brand.REPO)}_[a-z0-9-]+_(\d{{4}}-\d\d-\d\dT\d{{6
 STAMP = "%Y-%m-%dT%H%M%SZ"
 #: the row in ``door_states``
 DOOR = "restored"
-#: Names the lock of the tables: a server that starts and a restore wait for each other (migrate.py).
+#: migrate.py · ``LOCK``: a server that starts and a restore wait for each other. That module needs the server's settings
 LOCK = 0x4B50414D
 LIMIT_S = 60
 
@@ -58,7 +58,9 @@ REASONS = (
 
 
 class BackupError(Exception):
-    """A copy or a restore that did not work. Its text has no address and no secret."""
+    """A copy or a restore that did not work. Its text has no address and no secret. ``code``: of the program."""
+
+    code = 0
 
 
 def copied_at(name: str) -> datetime:
@@ -108,7 +110,9 @@ def run(*command: str, url: str = "", limit_s: float | None = None) -> str:
     except subprocess.TimeoutExpired:
         raise BackupError(f"{command[0]} took too long") from None
     if done.returncode:
-        raise failed(command[0], done.stderr)
+        error = failed(command[0], done.stderr)
+        error.code = done.returncode
+        raise error
     return done.stdout.decode()
 
 
@@ -118,6 +122,7 @@ def ask(url: str, sql: str) -> str:
 
 #: Before the copy, in its transaction: nobody else fills this database meanwhile.
 BEFORE = f"""
+SET LOCAL lock_timeout = '{LIMIT_S}s';
 SELECT pg_advisory_xact_lock({LOCK});
 DO $$ BEGIN IF ({_TABLES}) > 0 THEN RAISE EXCEPTION 'the database has tables'; END IF; END $$;
 """
@@ -164,27 +169,31 @@ SAY = {
 ENDED = "Ended: every sign-in to the admin page, every link to it, every open invitation. No waiting push goes out."
 
 
-def report(copied: datetime, url: str, old_url: str) -> str:
-    """The restore is done here, whatever happens to the comparison."""
-    lines = [f"Restored: the database as it was on {copied:%d.%m.%Y %H:%M} UTC.", ENDED]
+UNKNOWN = """Unknown whether it is restored. Wait a minute, then look for the marker in the target:
+  psql "$RESTORE_DATABASE_URL" -c "SELECT detail FROM door_states WHERE door = 'restored'"
+One row: it is restored. «relation does not exist»: the database is empty, and nothing happened."""
+#: How ``psql`` ends when a statement fails: then the transaction is undone for sure. Not so when the connection is lost.
+SCRIPT_FAILED = 3
+
+
+def comparison(url: str, old_url: str) -> str:
+    """After the restore: whom the copy is wrong about."""
     why = "OLD_DATABASE_URL is not set"
     if old_url:
         try:
             found = differences(json.loads(ask(url, _PEOPLE)), json.loads(ask(old_url, _PEOPLE)))
-            return "\n".join(
-                [*lines, *(f"{SAY[what]}: {', '.join(names) or 'nobody'}" for what, names in found.items())]
-            )
+            return "\n".join(f"{SAY[what]}: {', '.join(names) or 'nobody'}" for what, names in found.items())
         except (BackupError, ValueError) as e:
             why = f"the old database could not be compared ({e if isinstance(e, BackupError) else 'no answer'})"
-    lines += [
-        f"Not known, because {why}: who left, signed out or signed in after that.",
-        "⚠️ A phone that signed in after that does NOT ring until its owner signs in again.",
-    ]
-    return "\n".join(lines)
+    return (
+        f"Not known, because {why}: who left, signed out or signed in after that.\n"
+        "⚠️ A phone that signed in after that does NOT ring until its owner signs in again."
+    )
 
 
-def restore(copy: Path, key: Path, url: str, old_url: str = "", *, check_only: bool = False) -> str:
-    """Returns what to tell the person who runs it. When it raises, the target is as it was."""
+def restore(copy: Path, key: Path, url: str, *, check_only: bool = False) -> None:
+    """Says that it is done as soon as it is. When it raises a BackupError, the target is as it was; SystemExit with
+    UNKNOWN when it was stopped while the database worked."""
     copied = copied_at(copy.name)
     if not check_only and ask(url, _TABLES) != "0":
         raise BackupError("refused: the target database already has tables")
@@ -193,12 +202,20 @@ def restore(copy: Path, key: Path, url: str, old_url: str = "", *, check_only: b
         run("age", "--decrypt", "--identity", str(key), "--output", str(dump), str(copy))
         run("pg_restore", "--no-owner", "--no-acl", f"--file={sql}", str(dump))
         if check_only:
-            return f"The copy of {copied:%d.%m.%Y %H:%M} UTC can be read. Nothing restored."
+            print(f"The copy of {copied:%d.%m.%Y %H:%M} UTC can be read. Nothing restored.")
+            return
         before.write_text(BEFORE)
         then.write_text(after(copied))
         once = ("--no-psqlrc", "-q", "-v", "ON_ERROR_STOP=1", "--single-transaction", "-o", os.devnull)
-        run("psql", *once, "-f", str(before), "-f", str(sql), "-f", str(then), url=url)
-    return report(copied, url, old_url)
+        try:
+            run("psql", *once, "-f", str(before), "-f", str(sql), "-f", str(then), url=url)
+            print(f"Restored: the database as it was on {copied:%d.%m.%Y %H:%M} UTC.\n{ENDED}", flush=True)
+        except BackupError as e:
+            if e.code == SCRIPT_FAILED:
+                raise
+            sys.exit(f"{e}\n{UNKNOWN}")
+        except SystemExit:
+            sys.exit(UNKNOWN)
 
 
 def main() -> None:
@@ -210,13 +227,16 @@ def main() -> None:
     url = os.environ.get("RESTORE_DATABASE_URL", "")
     if not url and not given.check:
         parser.error("set RESTORE_DATABASE_URL to the empty database")
-    # A container that is stopped removes the readable files too.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit("Restore stopped"))
+    # Whoever stops it, the readable files go too.
+    for stop in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(stop, lambda *_: sys.exit("Interrupted"))
     try:
         if not given.check:
             at = pg_environment(url)
             print(f"Into the database {at['PGDATABASE']} on {at['PGHOST']}", flush=True)
-        print(restore(given.copy, given.key, url, os.environ.get("OLD_DATABASE_URL", ""), check_only=given.check))
+        restore(given.copy, given.key, url, check_only=given.check)
+        if not given.check:
+            print(comparison(url, os.environ.get("OLD_DATABASE_URL", "")))
     except (BackupError, OSError) as e:
         sys.exit(f"Restore stopped: {e}")
 

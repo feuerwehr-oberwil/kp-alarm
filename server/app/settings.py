@@ -95,9 +95,9 @@ class Settings(BaseSettings):
     notice_url: SecretStr = SecretStr("")
 
     # --- watch and backup ---
-    #: Gets a GET each minute while all is well (heartbeat.py). ``live``: an alarm would ring somebody. ``shadow``: it
-    #: would be recorded; nobody rings. ``off``: never. ⚠️ So one check at the monitor per server, and a new one when a
-    #: trial ends. Whoever has the address can fake it
+    #: Gets a GET each minute while all is well (heartbeat.py). ``live``: the sign-in at Google and
+    #: the phones are ready. ``shadow``: the server records alarms; only while ``TRIAL`` is true. ``off``: never.
+    #: Whoever has the address can fake it
     heartbeat_url: SecretStr = SecretStr("")
     #: where the nightly copy of the database goes (backup.py); None = there is none
     offsite_backup: BackupFolder | None = None

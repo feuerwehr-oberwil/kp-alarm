@@ -147,6 +147,8 @@ previous-release ref="origin/main":
     docker exec $db createdb -U alarm started
     cd "$old/server" && uv sync -q --locked
     export DATABASE_URL=$TEST_DATABASE_URL/started PUSH_MODE=shadow
+    key=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+    export INTAKE_KEYS="{\"centre\": \"$key\"}"
     export PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
     # The start command of its image. One without app/migrate.py refuses newer tables: only the server itself is tried
     start='exec uvicorn app.main:app --port $PORT'
@@ -155,5 +157,22 @@ previous-release ref="origin/main":
     uv run sh -c "$start" &
     curl -fsS --max-time 5 --retry 60 --retry-all-errors --retry-delay 1 --retry-max-time 60 http://127.0.0.1:$PORT/api/health 2>/dev/null
     echo " ✓ {{ref}} starts on the new tables"
-    unset PUSH_MODE
+    # One person with a phone, and one alarm through the running server
+    uv run python - <<'PY'
+    import asyncio
+    from app.db import sessions
+    from tests import support
+    async def main():
+        async with sessions() as db:
+            anna = await support.person(db, "Muster Anna", "1", rings=True)
+            await support.give_phone(db, anna, "anna")
+            await support.set_groups(db, [support.group("g1", "1", codes=["RIC-1"])])
+    asyncio.run(main())
+    PY
+    said=$(curl -fsS --max-time 10 -X PUT http://127.0.0.1:$PORT/api/intake/alarms/A-1 \
+        -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
+        -d '{"title": "Brand", "address": "Beispielweg 1", "text": "", "codes": ["RIC-1"], "kind": "alarm", "dispatched_at": "2026-01-01T03:12:00+01:00"}')
+    echo "$said"
+    [[ $said == *'"phones":1,'* ]] || { echo "✗ the alarm would ring no phone"; exit 1; }
+    unset PUSH_MODE INTAKE_KEYS
     uv run pytest -q -n 4 tests/test_intake.py tests/test_sending.py tests/test_alarms.py
