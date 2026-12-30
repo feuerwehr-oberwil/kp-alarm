@@ -15,7 +15,7 @@ import asyncio
 import heapq
 import logging
 import time
-from collections.abc import AsyncGenerator, Coroutine, Sequence
+from collections.abc import AsyncGenerator, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager, nullcontext, suppress
 from dataclasses import replace
 from typing import Any
@@ -66,6 +66,8 @@ STEP_LIMIT_S = 2
 SAVE_GATHER_S = 0.2
 # A push that Google did not take in SEND_LIMIT_S is tried again after this, until the alarm is TTL_S old.
 RETRY_S = 3
+# One try of a quiet message takes no longer than this.
+TRY_LIMIT_S = 10
 # How often an update looks whether another process still sends the alarm.
 OTHER_PROCESS_S = 0.5
 # How long the end of an alarm waits for the alarm on its way to the same phone. Then it goes all the same.
@@ -598,6 +600,59 @@ class Sender:
             return outcome
 
         return dict(zip((d.device_id for d in devices), await asyncio.gather(*map(one, devices)), strict=True))
+
+    async def send_message(
+        self, person_id: str, ref: str, content: dict[str, Any], at: float, ends_at: float, begin: Callable[[], None]
+    ) -> str:
+        """A quiet push to the phones of one person, made `at` and worth nothing after `ends_at`. No part of the open
+        alarms: the caller keeps what became of it. `begin` is called right before Google is asked; from then on the
+        phone can have it. SENT when one phone got it. UNSURE: nobody knows, so never again. TIMEOUT: none has it, and it
+        can be tried again. NOT_ON_LIST, SWITCHED_OFF (by the station or the member), NO_PHONE and FAILED: none gets it.
+        WOULD_RING when no phone rings in this mode."""
+        await self._phone(person_id, None)  # reads the phones, when that is some time ago
+        directory = self.directory
+        if directory is None:
+            return rules.TIMEOUT
+        if person_id not in directory.people:
+            return rules.NOT_ON_LIST
+        if not directory.rings(person_id):
+            return rules.SWITCHED_OFF
+        devices = [d for d in directory.devices if d.person_id == person_id]
+        if not devices:
+            return rules.NO_PHONE
+        if self._fcm is None:
+            return rules.WOULD_RING
+        fcm, deadline, alarm_id = self._fcm, time.monotonic() + SEND_LIMIT_S, rules.dispatch_id(ref)
+        full = {"address": "", "lat": None, "lng": None, "group": "", **content}
+
+        async def one(device: rules.Device) -> str:
+            begun = False
+
+            async def message() -> dict[str, Any] | None:
+                nonlocal begun, device
+                now = await self._phone(person_id, device.device_id)
+                if now is None or not (self.directory and self.directory.rings(person_id)):
+                    return None
+                device, begun = now, True
+                begin()
+                data = rules.payload(device, alarm_id, int(at), rules.MESSAGE, int(at), full)
+                return rules.fcm_message(device, data, ends_at, time.time())
+
+            try:
+                # The deadline ends the tries; what hangs longer than one try can take ends here.
+                async with asyncio.timeout_at(deadline + TRY_LIMIT_S), self._places.one(rules.MESSAGE):
+                    outcome, _status = await fcm.send(message, deadline, once=True)
+            except TimeoutError:
+                return rules.UNSURE if begun else rules.TIMEOUT
+            except Exception as e:  # noqa: BLE001 — one phone stops no other
+                logger.error("Message failed: %s", type(e).__name__)
+                return rules.UNSURE if begun else rules.FAILED
+            if outcome == rules.DEAD_TOKEN:
+                await self._run("dead token", self.store.forget_token(device.device_id, device.push_token))
+            return outcome
+
+        outcomes = set(await asyncio.gather(*map(one, devices)))
+        return next((o for o in (rules.SENT, rules.UNSURE, rules.TIMEOUT) if o in outcomes), rules.FAILED)
 
     async def earlier(
         self, external_ref: str, kind: str, group_keys: Sequence[str], named: Sequence[str]

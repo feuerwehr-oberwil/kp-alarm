@@ -4196,6 +4196,29 @@
               }
             ],
             "title": "Answered At"
+          },
+          "push": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "waiting",
+                  "sending",
+                  "sent",
+                  "shadow",
+                  "unsure",
+                  "no_phone",
+                  "switched_off",
+                  "left",
+                  "failed",
+                  "expired"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Push"
           }
         },
         "type": "object",
@@ -6167,6 +6190,14 @@
             },
             "type": "array",
             "title": "Unknown"
+          },
+          "left": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Left",
+            "default": []
           }
         },
         "type": "object",

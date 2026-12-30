@@ -23,6 +23,8 @@ SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
 WARM_S = 20 * 60
 RETRY_FIRST_S = 0.5
 RETRY_MAX_S = 4.0
+# With these Google never saw the push.
+NOT_ASKED = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 
 
 class Fcm:
@@ -95,20 +97,23 @@ class Fcm:
         await asyncio.shield(self._fetching)
 
     async def send(
-        self, message: Callable[[], Awaitable[dict[str, Any] | None]], deadline: float
+        self, message: Callable[[], Awaitable[dict[str, Any] | None]], deadline: float, *, once: bool = False
     ) -> tuple[str, int | None]:
         """(outcome, HTTP status): `sent`, `dead_token` (the app is gone from the phone),
         `failed` or `timeout`. Tries again after 429, 5xx and network errors, but starts no try
         after `deadline` (time.monotonic). The caller ends a try that hangs. `message` is asked
-        right before each try, and None ends it: the phone is not this person's any more."""
+        right before each try, and None ends it: the phone is not this person's any more.
+        `once`: no try after one that Google can have taken; that is `unsure`."""
         delay = RETRY_FIRST_S
         while time.monotonic() < deadline:
+            asked = False
             try:
                 await self.warm(left_s=60)
                 if time.monotonic() >= deadline:
                     break
                 if (body := await message()) is None:
                     return "failed", None
+                asked = True
                 response = await self._client.post(
                     self._url, json=body, headers={"Authorization": f"Bearer {self._token}"}
                 )
@@ -121,8 +126,9 @@ class Fcm:
                     self._expires = 0.0
                 elif status != 429 and status < 500:
                     return "failed", status
-            except httpx.HTTPError:
-                pass
+            except httpx.HTTPError as e:
+                if once and asked and not isinstance(e, NOT_ASKED):
+                    return "unsure", None
             await asyncio.sleep(delay)
             delay = min(delay * 2, RETRY_MAX_S)
         return "timeout", None

@@ -15,6 +15,7 @@ from sqlalchemy import Result, delete, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .. import outbox
 from ..db import execute_dml
 from ..limits import Limiter
 from ..models import Identity, Message, MessagePerson, Person, Snapshot
@@ -27,6 +28,8 @@ from .schemas import ChosenPerson, MessageAnswersOut, MessageIn, MessageOut, Mes
 
 KEEP = timedelta(days=400)
 LIST_LIMIT = 50
+#: After this a push that nobody could send is not worth it: the message stands in the app.
+PUSH_FOR = timedelta(days=1)
 #: Per officer: ten at once, then one a minute.
 write_limiter = Limiter(10, 1 / 60)
 
@@ -75,8 +78,18 @@ async def _recipients(db: AsyncSession, body: MessageIn) -> tuple[set[uuid.UUID]
     return who | {found[e] for e in body.person_external_ids if e in found}, unknown
 
 
-async def write(db: AsyncSession, author: Member | Program, body: MessageIn) -> tuple[MessageSentOut, set[uuid.UUID]]:
-    """Store a message. Also returns whose phones are to tell it, none for a ``quiet`` one.
+async def _left(db: AsyncSession, group_keys: list[str]) -> list[str]:
+    """Names of who left the roster and still stands in one of these groups of the station's file."""
+    if not group_keys or (file := await files.stored(db, "groups")) is None:
+        return []
+    named = {m for g in file.doc["groups"] if g["key"] in group_keys for m in g["members"]}
+    ids = [uuid.UUID(p) for m in named if (p := file.people.get(m))]
+    gone = select(Person.display_name).where(Person.id.in_(ids), Person.is_active.is_(False))
+    return list(await db.scalars(gone.order_by(Person.display_name)))
+
+
+async def write(db: AsyncSession, author: Member | Program, body: MessageIn) -> MessageSentOut:
+    """Store a message with a push for each of its people (outbox.py), none for a ``quiet`` one.
     A program's ``external_ref`` again gives the message it already made, also for two calls at once."""
     program = author if isinstance(author, Program) else None
     writer = author.person.id if isinstance(author, Member) else None
@@ -90,7 +103,7 @@ async def write(db: AsyncSession, author: Member | Program, body: MessageIn) -> 
         if not body.external_ref:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "external_ref fehlt")
         if done := await _by_ref(db, program, body.external_ref):
-            return await _made_before(db, done), set()
+            return await _made_before(db, done)
     else:
         write_limiter.check(str(writer))
     who, unknown = await _recipients(db, body)
@@ -113,10 +126,17 @@ async def write(db: AsyncSession, author: Member | Program, body: MessageIn) -> 
         # A call with the same reference was faster. The insert waited for its end.
         done = await _by_ref(db, program, body.external_ref)
         assert done is not None  # noqa: S101 – nothing else can conflict
-        return await _made_before(db, done), set()
+        return await _made_before(db, done)
     await db.execute(insert(MessagePerson), [{"message_id": message_id, "person_id": p} for p in sorted(who)])
-    tell = set() if body.quiet else who - {writer}
-    return MessageSentOut(id=message_id, recipients=len(who), unknown=unknown), tell
+    if not body.quiet:
+        said = dict.fromkeys(who - {writer}, outbox.Words(body.title, body.text))
+        await outbox.add(db, _key(message_id), said, page="messages", until=datetime.now(UTC) + PUSH_FOR)
+    left = [] if program else await _left(db, body.group_keys)
+    return MessageSentOut(id=message_id, recipients=len(who), unknown=unknown, left=left)
+
+
+def _key(message_id: uuid.UUID) -> str:
+    return f"message:{message_id}"
 
 
 async def keep(db: AsyncSession, copy: Copy) -> None:
@@ -228,6 +248,7 @@ async def answers(db: AsyncSession, reader: Member | Program, ref: str) -> Messa
                     )
                 ).all()
             )
+    pushes = await outbox.states(db, _key(message.id))
     return MessageAnswersOut(
         id=message.id,
         external_ref=message.external_ref,
@@ -242,6 +263,7 @@ async def answers(db: AsyncSession, reader: Member | Program, ref: str) -> Messa
                 read=row.read_at is not None,
                 choice=row.choice,
                 answered_at=row.answered_at,
+                push=pushes.get(row.person_id),
             )
             for row, name in (await _rows(db, message.id))
         ],

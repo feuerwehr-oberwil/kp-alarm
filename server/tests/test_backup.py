@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, make_url, select, text
 
-from app import backup, migrate, restore, ringing
+from app import backup, migrate, outbox, restore, ringing
 from app.models import AdminLink, AdminSession, DoorState, Invite, PhoneSession
 from app.sending.sender import _event
 from app.settings import settings
@@ -184,7 +184,7 @@ def key(tmp_path, monkeypatch) -> Path:
     """The private key; the server gets the public one."""
     path = tmp_path / "key.txt"
     said = restore.run("sh", "-c", f"age-keygen -o {path} 2>&1")
-    configure(monkeypatch, offsite_backup={**AT, "age_recipient": said.split()[-1]})
+    configure(monkeypatch, push_mode="shadow", offsite_backup={**AT, "age_recipient": said.split()[-1]})
     return path
 
 
@@ -193,6 +193,8 @@ async def test_a_copy_comes_back_into_an_empty_database(folder, key, db, monkeyp
     anna, beat = await person(db, "Muster Anna", "1", rings=True), await person(db, "Muster Beat", "2")
     await sign_in(db, anna)
     await admin_browser(db, beat)
+    later = datetime.now(UTC) + timedelta(days=1)
+    await outbox.add(db, "message:1", {anna.id: outbox.Words("Sperrung", "Bachweg")}, page="messages", until=later)
     await db.commit()
     await backup.tick(folder.client())
     (name,) = folder.names()
@@ -226,6 +228,7 @@ async def test_a_copy_comes_back_into_an_empty_database(folder, key, db, monkeyp
         counts = [f"(select count(*) from {t.__tablename__})" for t in (PhoneSession, AdminSession)]  # noqa: S608
         assert restore.ask(new, f"select {', '.join(counts)}") == "1|0"
         assert restore.ask(new, "select door from door_states where door = 'restored'") == "restored"
+        assert restore.ask(new, "select state || title from outbox") == "expired"
         with pytest.raises(restore.BackupError, match="already has tables"):
             restore.restore(folder.root / name, key, new)
     finally:

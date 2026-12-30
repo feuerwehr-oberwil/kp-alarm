@@ -20,11 +20,13 @@ from ..keys import hash_secret
 from ..limits import Limiter, client_ip
 from ..models import Calendar, Person
 from ..refusals import Refusal
+from ..station.changes import local
 from ..station.files import last_day
 from .schemas import EventOut
 
 #: Wide: a big calendar service fetches for many members from a few addresses.
 limiter = Limiter(300, 5)
+REMIND_HOUR = 18
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
@@ -82,12 +84,25 @@ def _day(day: date) -> str:
     return day.strftime("%Y%m%d")
 
 
+def _reminder(event: EventOut) -> list[str]:
+    """The evening before, as a moment: before a whole day, or in another zone, a span would mean another hour."""
+    evening = local(event.start).replace(hour=REMIND_HOUR, minute=0, second=0, microsecond=0) - timedelta(days=1)
+    return [
+        "BEGIN:VALARM",
+        "ACTION:DISPLAY",
+        f"DESCRIPTION:{_text(event.title)}",
+        f"TRIGGER;VALUE=DATE-TIME:{_utc(evening)}",
+        "END:VALARM",
+    ]
+
+
 def _event(event: EventOut, stamp: datetime) -> list[str]:
     if event.all_day:
         # DTEND is the first day that is no longer part of it. The file ends at 23:59 of the last
         # day; one that ends at midnight means the same.
-        last = last_day(event.start, event.end)
-        times = [f"DTSTART;VALUE=DATE:{_day(event.start.date())}", f"DTEND;VALUE=DATE:{_day(last + timedelta(days=1))}"]
+        start = local(event.start)
+        last = last_day(start, local(event.end))
+        times = [f"DTSTART;VALUE=DATE:{_day(start.date())}", f"DTEND;VALUE=DATE:{_day(last + timedelta(days=1))}"]
     else:
         times = [f"DTSTART:{_utc(event.start)}", f"DTEND:{_utc(event.end)}"]
     about = "\n\n".join(part for part in (event.note, event.text) if part)
@@ -100,6 +115,7 @@ def _event(event: EventOut, stamp: datetime) -> list[str]:
         *([f"LOCATION:{_text(event.place)}"] if event.place else []),
         *([f"DESCRIPTION:{_text(about)}"] if about else []),
         f"STATUS:{'CANCELLED' if event.cancelled else 'CONFIRMED'}",
+        *([] if event.cancelled else _reminder(event)),
         "END:VEVENT",
     ]
 

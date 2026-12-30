@@ -5,15 +5,22 @@ never leaves with somebody else's event.
 """
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .. import outbox
+from ..models import Outbox
 from ..refusals import Refusal
-from ..station import files, index
+from ..settings import settings
+from ..station import changes, files, index
 from .schemas import EventOut
+
+#: Hours of the station in which the reminder goes out: at the first, or later when the server stood still.
+REMIND_HOURS = range(18, 21)
 
 
 async def _mine(db: AsyncSession, person_id: uuid.UUID) -> list[tuple[dict[str, Any], str]]:
@@ -52,6 +59,39 @@ def _out(event: dict[str, Any], note: str) -> EventOut:
     )
 
 
+async def remind(db: AsyncSession) -> None:
+    """In the evening one quiet push for each Termin of tomorrow, to who is invited then. Once for a Termin, whatever
+    becomes of it later. Not on the day of a restore: the lost server may have sent it. The caller commits."""
+    here = changes.local(datetime.now(UTC))
+    if (
+        settings.push_mode == "off"
+        or here.hour not in REMIND_HOURS
+        or (file := await files.stored(db, "agenda")) is None
+    ):
+        return
+    if (mark := await outbox.restored(db)) and changes.local(mark.last_attempt).date() == here.date():
+        return
+    tomorrow = here.date() + timedelta(days=1)
+    events = {
+        f"reminder:{e['uid']}": e
+        for e in file.doc["events"]
+        if not e["cancelled"] and changes.start_of(e).date() == tomorrow
+    }
+    done = set(await db.scalars(select(Outbox.key).where(Outbox.key.in_(events)).distinct()))
+    who = await files.on_roster(db, file.people)
+    until = here.replace(hour=REMIND_HOURS.stop, minute=0, second=0, microsecond=0)
+    for key, event in events.items():
+        if key in done:
+            continue
+        said = {}
+        for person_id in {who[e] for e in event["people"] if e in who}:
+            notes = [n["text"] for n in event["notes"] if who.get(n["external_id"]) == person_id]
+            said[person_id] = outbox.Words(
+                f"Morgen: {event['title']}", "\n".join([changes.when_and_where(event), *notes])
+            )
+        await outbox.add(db, key, said, page="events", until=until)
+
+
 async def of_person(db: AsyncSession, person_id: uuid.UUID) -> list[EventOut]:
     """Every event the station publishes for this person, past ones too."""
     return [_out(event, note) for event, note in await _mine(db, person_id)]
@@ -63,6 +103,8 @@ async def for_calendar(db: AsyncSession, person_id: uuid.UUID) -> list[EventOut]
     events = await of_person(db, person_id)
     listed = {e.uid for e in events}
     now = datetime.now(UTC)
+    # in the title too: many calendar programs do not show the status
+    events = [e.model_copy(update={"title": f"Abgesagt: {e.title}"}) if e.cancelled else e for e in events]
     everything = events + [e for e in await _removed(db, person_id) if e.uid not in listed]
     return [e for e in everything if not (e.cancelled and files.day_over(e.start, e.end, now))]
 

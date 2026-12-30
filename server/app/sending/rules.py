@@ -59,6 +59,7 @@ FAILED = "failed"
 TIMEOUT = "timeout"
 DEAD_TOKEN = "dead_token"  # noqa: S105
 EXPIRED = "expired"  # nobody sent it in time
+UNSURE = "unsure"  # of a quiet message: Google can have it, so nobody sends it again
 SUPERSEDED = "superseded"  # a newer order for the same phone counts
 NO_PHONE = "no_phone"
 NOT_ON_LIST = "not_on_list"
