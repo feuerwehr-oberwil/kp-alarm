@@ -75,7 +75,7 @@ async def me(member: CurrentMember, db: Db) -> MeOut:
         groups=[GroupOut(key=g.key, name=g.name, short=g.short, kind=g.kind) for g in mine],
         officer=officer,
         rings=member.person.rings,
-        devices=[devices.device_out(d) for d in await devices.of_person(db, member)],
+        devices=await devices.shown(db, await devices.of_person(db, member)),
         status=await availability.of_member(db, member),
         alarms_open=await alarms.open_of_member(db, member),
         next_events=await agenda.coming(db, member.person.id, ON_ONE_PAGE),
@@ -88,7 +88,8 @@ async def me(member: CurrentMember, db: Db) -> MeOut:
 
 @router.put("/devices/{device_id}", response_model=DeviceOut)
 async def put_device(device_id: DeviceId, body: DeviceIn, member: CurrentMember, db: Db) -> DeviceOut:
-    return devices.device_out(await devices.register(db, member, device_id, body))
+    (out,) = await devices.shown(db, [await devices.register(db, member, device_id, body)])
+    return out
 
 
 @router.delete("/devices/{device_id}", status_code=status.HTTP_204_NO_CONTENT)

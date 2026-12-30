@@ -111,6 +111,8 @@ async def get_member(
         # Nothing happens when the session ended meanwhile.
         stmt = update(PhoneSession).where(PhoneSession.id == member.session.id).values(**values)
         await execute_dml(db, stmt.execution_options(synchronize_session=False))
+        word = update(Device).where(Device.session_id == member.session.id).values(last_seen_at=now)
+        await execute_dml(db, word.execution_options(synchronize_session=False))
         # Done before the request's own work: that locks the person first (people.lock).
         await db.commit()
     return member

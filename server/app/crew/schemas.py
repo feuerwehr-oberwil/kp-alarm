@@ -104,7 +104,10 @@ class DeviceOut(BaseModel):
     muted: bool
     #: signed in on it since
     created_at: datetime | None = None
+    #: its last word of any kind
     last_seen_at: datetime
+    #: when it last said that it rang; on an iPhone that is not ``ready``, that it showed the alarm
+    last_rang_at: datetime | None = None
 
 
 class PersonOut(BaseModel):

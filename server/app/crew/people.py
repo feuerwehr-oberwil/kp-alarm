@@ -31,8 +31,11 @@ OFFICERS_KEY = "officers"
 #: Best first. ``ready``: it rings. ``shown_only``: an iPhone that shows the alarm, with a tone only while its ring
 #: switch is on. ``unknown``: it did not say, or long ago. ``silent``: no alarm is heard there.
 PhoneState = Literal["ready", "shown_only", "unknown", "silent"]
-#: How long the word of a phone about itself counts.
+#: How long the word of a phone about itself counts, when nobody asks it.
 CHECKED_FOR = timedelta(days=30)
+#: How long a phone that is asked every day may say nothing, and for how long it must have been asked by then.
+SILENT_AFTER = timedelta(days=3)
+ASKED_FOR = timedelta(days=1)
 #: How long a click on «Einladen» is remembered, so that its late repeat makes no new link.
 KEEP_CLICKS = timedelta(days=400)
 #: How long the server knows that a session was ended.
@@ -114,11 +117,22 @@ def phone_rings(device: Device) -> bool:
     return bool(device.push_token and not device.muted and all(device.checks.get(c) for c in _needed(device)))
 
 
-def phone_state(device: Device) -> PhoneState:
-    """The word for the pages. It decides nothing about an alarm: that is ``phone_rings``."""
-    if not device.push_token or device.muted or any(device.checks.get(c) is False for c in _needed(device)):
+def out_of_touch(device: Device, now: datetime) -> bool:
+    """So long without a word that nobody can say whether it still rings. A phone is only expected to speak up by
+    itself once it was asked (crew/watch.py), so a server that stood still for days calls nobody silent."""
+    asked = device.asked_since
+    waits = asked is not None and device.last_seen_at < asked < now - ASKED_FOR
+    # without a token the push service knows it no more: there is nothing to ask
+    quiet = SILENT_AFTER if waits or not device.push_token else CHECKED_FOR
+    return device.last_seen_at < now - quiet
+
+
+def phone_state(device: Device, *, missed: bool = False) -> PhoneState:
+    """The word for the pages. It decides nothing about an alarm: that is ``phone_rings``. ``missed``: it did not
+    confirm the last alarms (crew/devices.py)."""
+    if missed or not device.push_token or device.muted or any(device.checks.get(c) is False for c in _needed(device)):
         return "silent"
-    if not phone_rings(device) or device.last_seen_at < datetime.now(UTC) - CHECKED_FOR:
+    if not phone_rings(device) or out_of_touch(device, datetime.now(UTC)):
         return "unknown"
     return "ready" if device.checks.get("loud") else "shown_only"
 

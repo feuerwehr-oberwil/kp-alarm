@@ -1,4 +1,4 @@
-"""What runs by the clock: the station's files, and what is too old."""
+"""What runs by the clock: the station's files, the watch over the phones, and what is too old."""
 
 import asyncio
 import logging
@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .admin import auth as admin_auth
-from .crew import alarms, availability, messages, people
+from .crew import alarms, availability, messages, people, watch
 from .db import sessions
 from .sending import store
 from .station import files, index
@@ -15,16 +15,18 @@ from .station import files, index
 logger = logging.getLogger(__name__)
 
 TICK_S = 60
-#: old rows go at every so many ticks
-CLEAN_EVERY = 60
+#: what need not run with each tick, does so at every so many
+HOURLY = 60
 
-CLEAN: tuple[Callable[[AsyncSession], Awaitable[None]], ...] = (
+EACH_HOUR: tuple[Callable[[AsyncSession], Awaitable[None]], ...] = (
     people.clean_up,
     admin_auth.clean_up,
     alarms.prune,
     messages.prune,
     availability.prune,
     store.prune,
+    watch.tell_members,
+    watch.tell_admins,
 )
 
 
@@ -35,7 +37,7 @@ async def _files(db: AsyncSession) -> None:
 
 async def tick(number: int) -> None:
     """One failed job stops no other. Two processes at once do the same twice, which harms nothing."""
-    for job in (_files, *(CLEAN if number % CLEAN_EVERY == 0 else ())):
+    for job in (_files, watch.ask, *(EACH_HOUR if number % HOURLY == 0 else ())):
         try:
             async with sessions() as db:
                 await job(db)

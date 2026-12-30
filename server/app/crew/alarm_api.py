@@ -58,6 +58,7 @@ async def put_answer(alarm_id: AlarmId, body: AnswerIn, member: CurrentMember, d
 async def post_receipts(
     body: Annotated[list[ReceiptIn], Field(max_length=200)], member: CurrentMember, db: Db
 ) -> ReceiptsOut:
+    await devices.heard(db, member, body)
     return await alarms.receive(db, member, body)
 
 

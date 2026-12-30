@@ -61,7 +61,7 @@ All from the environment. A wrong value stops the start. Lists and objects are J
 | `FCM_SERVICE_ACCOUNT` | the JSON of a Google service account | needed for `live` |
 | `NOTICE_URL` | gets the notices for IT | the log only |
 | `TRIAL` | `true`: a new person rings only once an admin switches them on. `false`: they ring by themselves | `true` |
-| `MAIL_URL`, `MAIL_KEY` | gets `{purpose, external_ref, to, name, link, expires_at}` per mail; `purpose` is `invitation` or `admin` | links are shown only |
+| `MAIL_URL`, `MAIL_KEY` | gets one `POST` per mail (below) | links are shown only, and nobody hears of a silent phone |
 | `PLAY_STORE_URL`, `APP_STORE_URL` | where members get the apps | no button |
 | `STATION_NAME`, `LOCALE`, `LOGO_URL`, `ACCENT`, `CENTER` | what `GET /api/config` says about the station | neutral |
 | `EINSATZ_URL` | where officers open the incident | no button |
@@ -71,6 +71,23 @@ All from the environment. A wrong value stops the start. Lists and objects are J
 
 Rights of a consumer: `read` (alarms, counts), `names` (who answered, by name), `dispatch` (ring by hand), `messages`
 (write, ask, read the answers), `notices` (write only).
+
+### Mails
+
+`{purpose, external_ref, to, name, link}`, and by `purpose`:
+
+| `purpose` | To | More |
+| --- | --- | --- |
+| `invitation` | a member: the personal link, from an admin or asked for on the page | `expires_at` |
+| `admin` | an admin: the link to the admin page | `expires_at` |
+| `phone_silent` | a member whose phone said nothing for 3 days; again after 14 | |
+| `silent_phones` | each admin, once a week: how many phones are silent for 10 days | `count` |
+
+A second mail with the same `external_ref` is a second try: the service drops it. `to` is always an address of the
+contacts file.
+
+In `live` each phone gets one silent question a day and answers it with its checks. Nothing that comes of it takes
+anybody off a list. People whom the station does not ring get no mail about their phone.
 
 ## Alarm numbers
 

@@ -99,7 +99,9 @@ async def list_people(_admin: CurrentAdmin, db: Db) -> list[MemberOut]:
         for person_id in group.members:
             in_groups[person_id].append(group.key)
     phones: dict[uuid.UUID, list[Device]] = defaultdict(list)
-    for device in (await db.execute(people.live_phones())).scalars():
+    all_phones = (await db.scalars(people.live_phones())).all()
+    missed = await devices.missed_alarms(db, all_phones)
+    for device in all_phones:
         phones[device.person_id].append(device)
     seen_rows = await db.execute(
         select(PhoneSession.person_id, func.max(PhoneSession.last_seen_at)).group_by(PhoneSession.person_id)
@@ -134,14 +136,14 @@ async def list_people(_admin: CurrentAdmin, db: Db) -> list[MemberOut]:
             admin=p.admin,
             has_email=p.id in addresses,
             phone_ready=any(people.phone_rings(d) for d in phones[p.id]),
-            phone_state=people.best_state(map(people.phone_state, phones[p.id])),
+            phone_state=people.best_state(people.phone_state(d, missed=d.id in missed) for d in phones[p.id]),
             available=status_of[p.id].available,
             muted=people.all_muted(phones[p.id]),
             invite_open_until=invited.get(p.id),
             last_contact_at=max(
                 [*(d.last_seen_at for d in phones[p.id]), *filter(None, [seen.get(p.id)])], default=None
             ),
-            devices=[devices.device_out(d) for d in phones[p.id]],
+            devices=[devices.device_out(d, missed) for d in phones[p.id]],
             browsers=browsers[p.id],
         )
         for p in roster

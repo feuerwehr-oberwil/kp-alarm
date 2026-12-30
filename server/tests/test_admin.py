@@ -1,6 +1,7 @@
 """The admin page: who gets in and how, what an admin may change, and the state of the doors."""
 
 import json
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -33,7 +34,7 @@ async def mails(db, monkeypatch, tmp_path):
     got: list[dict] = []
 
     async def take(letters: list[mail.Mail]) -> set[str]:
-        got.extend(m._asdict() for m in letters)
+        got.extend(asdict(m) for m in letters)
         return {m.external_ref for m in letters}
 
     anna = await person(db, "Muster Anna", "1")

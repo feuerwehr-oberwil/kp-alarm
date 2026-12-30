@@ -4256,6 +4256,18 @@
             "type": "string",
             "format": "date-time",
             "title": "Last Seen At"
+          },
+          "last_rang_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Rang At"
           }
         },
         "type": "object",

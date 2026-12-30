@@ -1,9 +1,9 @@
-"""Handing links to the station's own mail service. This server sends no mail itself.
+"""Handing mails to the station's own mail service. This server sends none itself.
 
-``MAIL_URL`` is a service of the station: it gets one
-``POST {purpose, external_ref, to, name, link, expires_at}`` per person with the key ``MAIL_KEY``, and any 2xx means
-it took the mail over. It writes the text for each ``purpose``. ``external_ref`` names the link
-(``invite:…`` for a member, ``admin:…`` for the admin page), so a second try sends no second mail. ⚠️ ``to`` and
+``MAIL_URL`` is a service of the station: it gets one ``POST`` per person with the key ``MAIL_KEY``, and any 2xx means
+it took the mail over. It writes the text for each ``purpose``: ``invitation`` and ``admin`` carry a link that signs
+in, until ``expires_at``; ``phone_silent`` tells a member that nothing is heard of their phone, ``silent_phones`` an
+admin of how many people that is so (``count``). A second mail with the same ``external_ref`` is dropped there. ⚠️ ``to`` and
 ``link`` never go into a log or an error text: the link signs a person in.
 """
 
@@ -11,8 +11,9 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Coroutine, Sequence
+from dataclasses import asdict, dataclass
 from datetime import datetime
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal
 
 import httpx
 
@@ -27,13 +28,22 @@ AT_ONCE = 5
 ATTEMPTS = 2
 
 
-class Mail(NamedTuple):
-    purpose: Literal["invitation", "admin"]
+@dataclass(frozen=True)
+class Mail:
+    purpose: Literal["invitation", "admin", "phone_silent", "silent_phones"]
     external_ref: str
     to: str
     name: str
     link: str
-    expires_at: datetime
+    #: of a link that signs in
+    expires_at: datetime | None = None
+    #: ``silent_phones``: how many people
+    count: int | None = None
+
+    def body(self) -> dict[str, Any]:
+        """Without what this mail does not have."""
+        given = {k: v for k, v in asdict(self).items() if v is not None}
+        return {k: v.isoformat() if isinstance(v, datetime) else v for k, v in given.items()}
 
 
 def available() -> bool:
@@ -46,7 +56,7 @@ async def _send(client: httpx.AsyncClient, mail: Mail) -> bool:
         try:
             r = await client.post(
                 settings.mail_url,
-                json={**mail._asdict(), "expires_at": mail.expires_at.isoformat()},
+                json=mail.body(),
                 headers={"Authorization": f"Bearer {settings.mail_key.get_secret_value()}"},
             )
         except (httpx.HTTPError, httpx.InvalidURL) as e:
