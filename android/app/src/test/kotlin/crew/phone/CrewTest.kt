@@ -202,10 +202,69 @@ class CrewTest {
     }
 
     @Test fun `a tapped message opens the page it is about`() {
-        fun opens(push: Map<String, String>) = receive(push).let { shadowOf(shadowOf(manager).getNotification("m", 83).contentIntent).savedIntent.getStringExtra(CrewAlarms.OPEN) }
+        fun opens(push: Map<String, String>) = receive(push).let { shadowOf(shadowOf(manager).getNotification("m", 83).contentIntent).savedIntent.getStringExtra(CrewAlarms.PAGE) }
         assertEquals("messages", opens(push("message", id = "m")))
         assertEquals("events", opens(push("message", id = "m", page = "events")))
         assertEquals("messages", opens(push("message", id = "m", page = "elsewhere")))
+    }
+
+    @Test fun `an alarm whose id is the name of a page opens as an alarm`() {
+        receive(push("message", id = "m", page = "events"))
+        receive(push(id = "events"))
+        val tap = shadowOf(CrewAlarms.ringNote(context, CrewStore.ringing(context)!!).contentIntent).savedIntent
+        assertEquals("events" to null, tap.getStringExtra(CrewAlarms.OPEN) to tap.getStringExtra(CrewAlarms.PAGE))
+        assertEquals("events", shadowOf(shadowOf(manager).getNotification("m", 83).contentIntent).savedIntent.getStringExtra(CrewAlarms.PAGE))
+    }
+
+    @Test fun `that it rang stays true when the end comes before the receipt has left`() {
+        reply = { CrewReply(0) }
+        receive(push())
+        play()
+        receive(push("ended"))
+        assertTrue(CrewStore.words(context).single { it.key == "receipt:a:100:1" }.body.getBoolean("rang"))
+    }
+
+    // --- an update of the app: records of the build before `r`
+
+    private fun prefs() = context.getSharedPreferences("crew", Context.MODE_PRIVATE)
+    private fun ringOfBefore(boot: Int, until: Long) = context.createDeviceProtectedStorageContext().getSharedPreferences("crew-open", Context.MODE_PRIVATE).edit()
+        .putString("ring", """{"token":"t","id":"a","rev":10,"since":$now,"until":$until,"boot":$boot,"loud":false}""").commit()
+    private fun alarmOfBefore() = prefs().edit().putString("alarms", """[{"id":"a","rev":10,"kind":"alarm","title":"Alt","address":"","text":"","group":"","receivedAt":$now,"rangAt":$now,"rung":10,"refused":false}]""").commit()
+
+    @Test fun `after an update an old ring on the disk ends, and a real alarm rings as the first thing`() {
+        for (updated in listOf(true, false)) for (id in listOf("a", "b")) {
+            CrewPhone.clear(context)
+            CrewSync.signIn(context)
+            rang()
+            alarmOfBefore()
+            ringOfBefore(CrewStore.boot(context), android.os.SystemClock.elapsedRealtime() + 60_000)
+            if (updated) {
+                CrewReceiver().onReceive(context, Intent(Intent.ACTION_MY_PACKAGE_REPLACED))
+                assertNull(CrewStore.ring(context))
+            }
+            receive(push(id = id, rev = 20, r = 2))
+            assertTrue("$id, updated first: $updated", rang())
+            assertEquals(id, ringing())
+        }
+        // a broken one is none
+        context.createDeviceProtectedStorageContext().getSharedPreferences("crew-open", Context.MODE_PRIVATE).edit().putString("ring", "{}").commit()
+        assertNull(CrewStore.ring(context))
+    }
+
+    @Test fun `old words go out, and one that nobody can read stops nothing`() {
+        CrewStore.serverTime(context, now)
+        prefs().edit().putString("words", """[{"key":"status:","body":{"available":false,"source":"location","at":"2026-12-29T10:00:00.000Z"},"since":$now},
+            {"key":"answer:x","body":{},"since":$now}, {"key":"answer:y"}, 7,
+            {"key":"answer:a","body":{"answer":"coming","at":"2026-12-29T10:00:00.000Z","up":1,"boot":0},"since":$now},
+            {"key":"receipt:a:10","body":{"alarm_id":"a","rev":10,"device_id":"d","received_at":"2026-12-29T10:00:00.000Z","rang":true},"since":$now},
+            {"key":"device:","body":{},"since":$now}]""").commit()
+        assertTrue(CrewSync.round(context))
+        assertEquals(setOf("alarms/a/answer", "status", "receipts", "devices/${CrewStore.device(context)}"), asked.map { it.second }.toSet() - "me")
+        prefs().edit().putString("alarms", "no list").putString("words", "[").putString("pressed", "?").commit()
+        receive(push())
+        assertEquals("a", ringing())
+        CrewAlarms.answer(context, "a", CrewStore.COMING)
+        assertTrue(CrewSync.round(context))
     }
 
     @Test fun `a wrong clock of the phone does not silence an alarm`() {

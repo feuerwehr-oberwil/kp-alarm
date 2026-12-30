@@ -25,6 +25,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 
 /** [status] 0 = the station itself did not answer. [date]: its time, null = not said. */
@@ -93,8 +94,11 @@ object CrewSync {
     /** A push that made no sound. */
     fun receipt(context: Context, push: CrewPush, at: Long) = receipt(context, push.id, push.rev, push.r, at, false)
     private fun receipt(context: Context, id: String, rev: Long, r: Long?, at: Long, rang: Boolean) {
-        CrewStore.say(context, "receipt:$id:$rev:${r ?: 1}", JSONObject().put("alarm_id", id).put("rev", rev).put("r", r ?: 1)
-            .put("device_id", CrewStore.device(context)).put("received_at", CrewStore.iso(at)).put("rang", rang))
+        val key = "receipt:$id:$rev:${r ?: 1}"
+        // that it rang stays true, whatever comes after it under the same numbers
+        val sounded = rang || CrewStore.words(context).any { it.key == key && it.body.optBoolean("rang") }
+        CrewStore.say(context, key, JSONObject().put("alarm_id", id).put("rev", rev).put("r", r ?: 1)
+            .put("device_id", CrewStore.device(context)).put("received_at", CrewStore.iso(at)).put("rang", sounded))
         now(context)
     }
 
@@ -165,10 +169,14 @@ object CrewSync {
         val words = CrewStore.words(context).sortedBy { listOf("answer", "status", "receipt", "device").indexOf(it.key.substringBefore(':')) }
         val receipts = words.filter { it.key.startsWith("receipt:") }.take(200)
         for (word in words) {
-            val reply = when (word.key.substringBefore(':')) {
+            val reply = try { when (word.key.substringBefore(':')) {
                 "answer" -> press(word)
                 "status" -> timed(word, "status", JSONObject().put("available", word.body.getBoolean("available")).put("source", word.body.getString("source")))
                 else -> continue
+            } } catch (_: JSONException) {
+                // a word that nobody can read goes alone
+                CrewStore.done(context, word)
+                continue
             }
             if (reply.status == NOT_OURS) return true
             // whoever presses or signs in now waits: this is for the word that still stands

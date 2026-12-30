@@ -63,8 +63,10 @@ object CrewAlarms {
     /** the ring while the service makes the sound: it needs the whole screen, and no second sound */
     const val SCREEN = "crew-screen"
     private const val RINGS = "crew-alarm-"
-    /** extra of a tap: the alarm's id, or the page that a message opens */
+    /** extra of a tap on an alarm: its id */
     const val OPEN = "crew.phone.crew"
+    /** extra of a tap on a message: the page it opens */
+    const val PAGE = "crew.phone.page"
     const val MESSAGES = "messages"
     const val EVENTS = "events"
     /** extra of a button: the ring it ends */
@@ -81,6 +83,7 @@ object CrewAlarms {
         if (!CrewStore.active(context)) return true
         val muted = CrewStore.muted(context)
         if (push.content == null) {
+            if (push.kind == CrewPush.ENDED) return true
             // awake already: it stands beside the one that rings
             if (!muted) if (CrewStore.ringing(context) == null) ring(context, null, now) else show(context, general(context, now))
             return true
@@ -308,15 +311,17 @@ object CrewAlarms {
             .setSmallIcon(R.drawable.ic_stat_alarm).setColor(ContextCompat.getColor(context, R.color.alarm))
             .setContentTitle(push.content?.optString("title").orEmpty().ifBlank { context.getString(R.string.crew_message) })
             .setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE).setContentIntent(open(context, if (push.content?.optString("page") == EVENTS) EVENTS else MESSAGES)).setAutoCancel(true).build())
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE).setContentIntent(tap(context, openIntent(context, if (push.content?.optString("page") == EVENTS) EVENTS else MESSAGES, PAGE))).setAutoCancel(true).build())
     }
 
     /** The data makes one intent per alarm. */
-    private fun open(context: Context, id: String) = PendingIntent.getActivity(context, 0, openIntent(context, id), FIXED)
-    fun openIntent(context: Context, id: String): Intent {
-        val app = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(Uri.fromParts("crew", id, null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    private fun open(context: Context, id: String) = tap(context, openIntent(context, id))
+    private fun tap(context: Context, intent: Intent) = PendingIntent.getActivity(context, 0, intent, FIXED)
+    /** [what] is part of the data: a station's id for an alarm can be the name of a page. */
+    fun openIntent(context: Context, id: String, what: String = OPEN): Intent {
+        val app = Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(Uri.fromParts("crew", id, what)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         // the general alarm: the app opens and says itself what is there
-        return if (id.isEmpty()) app else OwnTap.sign(context, app.putExtra(OPEN, id))
+        return if (id.isEmpty()) app else OwnTap.sign(context, app.putExtra(what, id))
     }
     /** ⚠️ The sign-in is part of the address: extras do not tell two of these apart, and an old button would answer for the next member. */
     private fun act(context: Context, what: String, id: String) = PendingIntent.getBroadcast(context, 0, Intent(context, CrewReceiver::class.java)

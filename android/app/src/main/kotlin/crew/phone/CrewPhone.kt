@@ -217,6 +217,12 @@ class CrewPhone : Plugin() {
             .put("received_at", CrewStore.iso(it.receivedAt)).put("rang", it.rang).put("answer", it.answer).put("refused", it.refused)
     })))
 
+    /** The page shows this alarm. */
+    @PluginMethod fun opened(call: PluginCall) {
+        CrewAlarms.looked(context, call.getString("alarmId") ?: return call.reject("No alarm"))
+        call.resolve()
+    }
+
     @PluginMethod fun answer(call: PluginCall) {
         val id = call.getString("alarmId")
         val answer = call.getString("answer")
@@ -273,11 +279,10 @@ class CrewPhone : Plugin() {
 
     /** A tap on a notice, also when it started the app: kept until the page listens. */
     override fun handleOnNewIntent(intent: Intent) {
-        val id = OwnTap.take(context, intent, CrewAlarms.OPEN) ?: return
-        if (id == CrewAlarms.MESSAGES || id == CrewAlarms.EVENTS) notifyListeners("message", JSObject().put("page", id), true)
-        else {
-            CrewAlarms.looked(context, id)
-            notifyListeners("alarm", JSObject().put("id", id), true)
+        OwnTap.take(context, intent, CrewAlarms.PAGE)?.let { notifyListeners("message", JSObject().put("page", it), true) }
+        OwnTap.take(context, intent, CrewAlarms.OPEN)?.let {
+            CrewAlarms.looked(context, it)
+            notifyListeners("alarm", JSObject().put("id", it), true)
         }
     }
 

@@ -62,8 +62,8 @@
     { "name": "check", "steps": [
       { "k": "check", "rev": 10, "r": 1, "rings": false, "holds": null },
       { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] }] },
-    { "name": "a check with a text is none", "steps": [
-      { "k": "check", "rev": 10, "r": 1, "title": "A", "seal": "broken", "rings": true, "holds": null }] },
+    { "name": "a check with a text is a check", "steps": [
+      { "k": "check", "rev": 10, "r": 1, "title": "A", "seal": "broken", "rings": false, "holds": null }] },
     { "name": "unknown kind", "steps": [
       { "k": "evacuate", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] }] },
     { "name": "no key", "steps": [
@@ -72,7 +72,15 @@
     { "name": "broken content", "steps": [
       { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] },
       { "k": "alarm", "rev": 10, "r": 1, "title": "B", "seal": "broken", "rings": true, "holds": ["alarm", "A"] },
-      { "k": "ended", "rev": 12, "r": 1, "title": "B", "seal": "broken", "rings": true, "holds": ["alarm", "A"] }] },
+      { "k": "update", "rev": 11, "r": 1, "title": "B", "seal": "broken", "rings": true, "holds": ["alarm", "A"] }] },
+    { "name": "an end that does not open", "steps": [
+      { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] },
+      { "k": "ended", "rev": 12, "r": 1, "title": "B", "seal": "broken", "rings": false, "holds": ["alarm", "A"] },
+      { "k": "ended", "rev": 12, "r": 1, "title": "B", "seal": "no key", "rings": false, "holds": ["alarm", "A"] }] },
+    { "name": "an old end after the alarm went on", "steps": [
+      { "k": "ended", "rev": 12, "r": 1, "title": "A", "rings": false, "holds": ["ended", "A"] },
+      { "k": "alarm", "rev": 20, "r": 1, "title": "B", "rings": true, "holds": ["alarm", "B"] },
+      { "k": "ended", "rev": 12, "r": 1, "title": "A", "rings": false, "holds": ["alarm", "B"] }] },
     { "name": "reinstalled app", "steps": [
       { "k": "alarm", "rev": 10, "r": 1, "title": "A", "rings": true, "holds": ["alarm", "A"] },
       { "do": "reinstall" },

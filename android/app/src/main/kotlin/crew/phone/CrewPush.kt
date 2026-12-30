@@ -5,7 +5,8 @@
 // make yet. push/cases.json has the cases, the same for the iPhone.
 //
 // ⚠️ In doubt it rings: an unknown kind, no `r`, an update of an alarm that never sounded and nobody answered here, a time it cannot judge.
-// A push it cannot open rings with a general text, and none of its words counts: neither id, number nor kind.
+// A push it cannot open rings with a general text, and neither its id nor its numbers count. Only the end of an alarm and
+// a check stay silent then too: their kind stands in the open.
 package crew.phone
 
 import android.content.Context
@@ -55,8 +56,8 @@ data class CrewPush(val id: String, val rev: Long, val kind: String, val at: Lon
         const val LATE_MS = 10 * 60_000L
         const val ENDED = "ended"
 
-        /** The station only asks how this phone is: nothing to open, and nothing to see or hear. With a text it is no such question. */
-        fun asks(data: Map<String, String>) = "v" in data && data["k"] == "check" && "c" !in data && "n" !in data
+        /** The station only asks how this phone is: nothing to open, and nothing to see or hear. */
+        fun asks(data: Map<String, String>) = "v" in data && data["k"] == "check"
 
         /** Null = no push of an alarm or a message. */
         fun read(data: Map<String, String>, key: ByteArray?): CrewPush? {
