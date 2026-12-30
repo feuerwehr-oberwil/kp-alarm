@@ -7,9 +7,9 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from . import doors, notices, ringing
+from . import doors, notices, outbox, ringing
 from .admin import auth as admin_auth
-from .crew import alarms, availability, messages, people, watch
+from .crew import agenda, alarms, availability, messages, people, watch
 from .db import sessions
 from .models import DoorState
 from .sending import store
@@ -27,6 +27,7 @@ EACH_HOUR: tuple[Callable[[AsyncSession], Awaitable[None]], ...] = (
     admin_auth.clean_up,
     alarms.prune,
     messages.prune,
+    outbox.prune,
     availability.prune,
     store.prune,
     watch.tell_members,
@@ -82,7 +83,7 @@ async def _files_notice(db: AsyncSession) -> None:
 
 async def tick(number: int) -> None:
     """One failed job stops no other. Two processes at once do the same twice, which harms nothing."""
-    for job in (_files, _files_notice, watch.ask, *(EACH_HOUR if number % HOURLY == 0 else ())):
+    for job in (_files, agenda.remind, _files_notice, watch.ask, *(EACH_HOUR if number % HOURLY == 0 else ())):
         try:
             async with sessions() as db:
                 await job(db)

@@ -19,6 +19,7 @@ from pydantic import (
     model_validator,
 )
 
+from ..outbox import State as PushState
 from ..settings import PushMode
 from ..station.area import HomeArea
 from ..texts import CleanModel, titled
@@ -542,8 +543,10 @@ class MessageIn(CleanModel):
 class MessageSentOut(BaseModel):
     id: uuid.UUID
     recipients: int
-    #: ``person_external_ids`` that nobody on the roster has
+    #: ``person_external_ids`` that nobody on the roster has, also of who left it. They get nothing
     unknown: list[str]
+    #: For an officer: names in the chosen groups of who left the roster. They get nothing. A program finds none here
+    left: list[str] = []
 
 
 class MessageOut(BaseModel):
@@ -574,6 +577,8 @@ class ChosenPerson(BaseModel):
     read: bool
     choice: str | None
     answered_at: datetime | None
+    #: What became of the push (outbox.py); None = there was none, as for a quiet message
+    push: PushState | None = None
 
 
 class MessageAnswersOut(BaseModel):

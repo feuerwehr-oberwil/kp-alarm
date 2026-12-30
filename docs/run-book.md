@@ -68,7 +68,7 @@ Use it only when the database is gone or wrong.
    ```
 
    - `Restored`: it is done, whatever comes after this line. Admins are signed out, links to sign in are gone, and no
-     alarm that waited in the copy goes out.
+     alarm and no Mitteilung that waited in the copy goes out. On this day there is no reminder of a Termin.
    - `Restore stopped`: nothing is in the new database.
    - Neither, because it was interrupted: unknown. Wait a minute, then look for the marker:
 

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import uuid
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
 from app import migrate as migrate_module
+from app import restore
 from tests.conftest import SERVER, _admin
 
 FOLDER = Path(__file__).parents[1]
@@ -74,3 +76,13 @@ async def test_known_and_unknown_revisions_at_once_stop_the_start(empty, migrate
 async def test_a_migration_that_fails_stops_the_start(empty, migrate):
     await empty.execute(text("create table persons (id int)"))
     assert migrate().returncode != 0
+
+
+async def test_a_copy_of_the_first_release_is_restored_and_starts(empty, migrate):
+    """It has none of the tables and columns that came later."""
+    env = {**os.environ, "DATABASE_URL": empty.engine.url.render_as_string(hide_password=False)}
+    subprocess.run([sys.executable, "-m", "alembic", "upgrade", "0003"], cwd=FOLDER, env=env, check=True)  # noqa: ASYNC221
+    raw = await empty.get_raw_connection()
+    await raw.driver_connection.execute(restore.after(datetime.now(UTC)))
+    assert await empty.scalar(text("select count(*) from door_states where door like '%restored'")) == 2
+    assert migrate().returncode == 0

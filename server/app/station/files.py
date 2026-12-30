@@ -25,10 +25,10 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationErro
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import doors
+from .. import doors, outbox
 from ..models import DoorState, Identity, Person, Snapshot
 from ..settings import settings
-from . import index, roster
+from . import changes, index, roster
 from .index import FUTURE, Provider, RelativePath, Sha256
 
 logger = logging.getLogger(__name__)
@@ -446,6 +446,12 @@ async def _take(
         logger.warning("Station files: an admin released the %s file (%s)", kind, e.code)
     if old:
         KINDS[kind].carry(old.doc, old.people, doc, who, now)
+    if kind == "agenda":
+        try:
+            await changes.tell(db, old, new.provider, doc, who)
+        except Exception as e:  # noqa: BLE001 – the old file stays, so the next run finds the same changes
+            logger.error("Changes of Termine not stored: %s", type(e).__name__)
+            raise RefusedError("unreadable", "the changes of its Termine could not be stored") from None
     row = old or Snapshot(kind=kind)
     row.provider, row.generated_at, row.doc = new.provider, new.generated_at, doc
     row.people = {**who, **dict.fromkeys(unclear & KINDS[kind].ids(doc))}
@@ -626,6 +632,8 @@ async def run(
             if kind == "roster":
                 taken = detail[kind].get("state") in ("applied", "unchanged")
                 roster_state = {**detail[kind], "in_use": taken and detail[kind].get("used") == entry.sha256}
+        if detail["agenda"]["state"] in ("applied", "unchanged") and (mark := await outbox.restored(db)):
+            mark.detail = {}  # from here on a change is one that nobody told
         await complete(db)
     except ValueError as e:
         error = str(e)[:400]

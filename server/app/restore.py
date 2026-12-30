@@ -30,6 +30,8 @@ NAME = re.compile(rf"{re.escape(brand.REPO)}_[a-z0-9-]+_(\d{{4}}-\d\d-\d\dT\d{{6
 STAMP = "%Y-%m-%dT%H%M%SZ"
 #: the row in ``door_states``
 DOOR = "restored"
+#: outbox.py · ``RESTORED``
+OUTBOX = "outbox:restored"
 #: migrate.py · ``LOCK``: a server that starts and a restore wait for each other. That module needs the server's settings
 LOCK = 0x4B50414D
 LIMIT_S = 60
@@ -129,17 +131,23 @@ DO $$ BEGIN IF ({_TABLES}) > 0 THEN RAISE EXCEPTION 'the database has tables'; E
 
 
 def after(copied: datetime) -> str:
-    """What a restored database must not bring back, and the mark on it. No push of the copy goes out, no phone rings
-    again for its alarms, and no notice comes about them. ⚠️ Whole names: the dump clears the search path."""
+    """What a restored database must not bring back, and the mark on it. No push of the copy goes out, also no Mitteilung,
+    no phone rings again for its alarms, and no notice comes about them. The lost server may have told members of their Termine since: the
+    first file with Termine tells nothing, and there is no reminder on this day. ⚠️ Whole names: the dump clears the search path. And only
+    what the oldest copy has too, or a look before."""
     return f"""
 UPDATE public.send_pushes SET outcome = 'expired' WHERE outcome = 'pending';
 UPDATE public.send_alarms SET due_at = NULL, data = data || '{{"check_at": null, "rings": 1}}';
+DO $$ BEGIN IF to_regclass('public.outbox') IS NOT NULL THEN
+  UPDATE public.outbox SET state = 'expired', title = '', text = '', before = '{{}}' WHERE state IN ('waiting', 'sending');
+END IF; END $$;
 DELETE FROM public.admin_sessions;
 DELETE FROM public.admin_links;
 DELETE FROM public.invites WHERE used_at IS NULL;
-DELETE FROM public.door_states WHERE door = '{DOOR}';
+DELETE FROM public.door_states WHERE door IN ('{DOOR}', '{OUTBOX}');
 INSERT INTO public.door_states (door, last_attempt, last_success, detail)
-  VALUES ('{DOOR}', now(), now(), '{{"copied_at": "{copied.isoformat()}"}}');
+  VALUES ('{DOOR}', now(), now(), '{{"copied_at": "{copied.isoformat()}"}}'),
+  ('{OUTBOX}', now(), now(), '{{"agenda": true}}');
 """  # noqa: S608 – a time and constants
 
 

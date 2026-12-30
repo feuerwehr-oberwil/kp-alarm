@@ -68,6 +68,29 @@ the phone; `id|rev|k|ts|r` is signed with it. `push/push_vector.json` is one, to
 - An app that did not say `proto` 2 or higher gets a push without `r`, signed as `id|rev|k|ts`, never rings again and
   hears nothing of the end.
 
+### Quiet pushes
+
+A Mitteilung, the reminder of a Termin and a change of one go out as `message`: no alarm sound. What a tap opens stands
+as `page` in the text: `messages` or `events`. Each is a row per person in `outbox`, written together with what it
+tells, and sent within some seconds by one process, to four people at a time; they wait while an alarm is on its way to
+a phone. They share neither the sign-in at Google nor a connection with the alarms, and write nothing about a phone. A
+restart holds them. Nobody gets one twice: when nobody knows whether Google took a push (no answer, or a 5xx), it does
+not go again. Right before each push the database says whether it still holds: the person is active and rings, the phone
+is theirs and not muted, the time is not over. `push` in the answers to a message says per person what became of it:
+`waiting`, `sending`, `sent`, `shadow` (a trial would have sent it), `unsure`, `no_phone`, `switched_off`, `left` (the
+roster), `failed`, `expired`; `null` for a quiet message. Whom the station does not ring gets none.
+
+- **Mitteilung:** for one day. No mail goes out for it. `left` names, to the officer who writes it, who stands in the
+  group and left the roster.
+- **Reminder:** the day before a Termin at 18:00 (`TIME_ZONE`), until 21:00 when the server stood still. Once per `uid`,
+  also when the Termin moves later. By the agenda in use when it goes out, so a held file changes nothing.
+- **Change:** a Termin within 7 days whose entry says `cancelled`, or has another start or another place. One notice per
+  person for a whole file, between 07:00 and 21:00, earlier only when the Termin is before that. ⚠️ An entry that is missing
+  from the file is told to nobody: publish it with `cancelled: true`. Another title, text, end or list of people tells
+  nothing either. A move goes to who is still invited and says what holds when it goes out, a cancellation to who was
+  invited then. File and notices are stored together: when that fails, the old file stays and the next run tries again.
+- After a restore nothing that waited goes out, the first file with Termine tells no change, and that day has no reminder.
+
 ### Notices
 
 At once: codes that no group has (how many; the admin page has the words), a group without a phone that rings, nobody rung
@@ -125,7 +148,7 @@ All from the environment. A wrong value stops the start. Lists and objects are J
 | `PRIVACY_CONTACT`, `PRIVACY_HOSTING` | sentences of the privacy page: whom to ask, and where the server stands | left out |
 | `HOME_AREA` | GeoJSON (Multi)Polygon for the automatic status | none |
 | `NEXT_GROUP` | which group officers see as the next to call (`app/station/next_group.py`) | none |
-| `TIME_ZONE` | for the rule above | `Europe/Zurich` |
+| `TIME_ZONE` | the clock of the station: for the rule above, reminders and the calendar | `Europe/Zurich` |
 
 Rights of a consumer: `read` (alarms, counts), `names` (who answered, by name), `dispatch` (ring by hand), `messages`
 (write, ask, read the answers), `notices` (write only).

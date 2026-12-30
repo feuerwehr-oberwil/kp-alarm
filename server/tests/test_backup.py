@@ -9,12 +9,22 @@ from pathlib import Path
 import pytest
 from sqlalchemy import func, make_url, select, text
 
-from app import backup, migrate, restore, ringing
+from app import backup, migrate, outbox, restore, ringing
 from app.models import AdminLink, AdminSession, DoorState, Invite, PhoneSession
 from app.sending.sender import _event
 from app.settings import settings
 from tests.sharepoint import AT, SharePoint
-from tests.support import SOURCE_KEY, admin_browser, bearer, browser, configure, invitation, person, sign_in
+from tests.support import (
+    SOURCE_KEY,
+    admin_browser,
+    as_restored,
+    bearer,
+    browser,
+    configure,
+    invitation,
+    person,
+    sign_in,
+)
 from tests.test_intake import fire
 
 NOW = datetime(2026, 7, 15, 2, 0, tzinfo=UTC)
@@ -94,9 +104,7 @@ async def test_a_restored_server_ends_sign_ins_and_says_so_until_an_admin_confir
     phone, admin = await sign_in(db, anna), await admin_browser(db, beat)
     assert (await admin.post("/api/admin/invites", json=invitation(anna))).status_code == 200
     assert (await admin.get("/api/admin/overview")).json()["restored"] is None
-    for statement in filter(str.strip, restore.after(NOW).split(";")):
-        await db.execute(text(statement.replace(":", r"\:")))
-    await db.commit()
+    await as_restored(db)
 
     assert (await admin.get("/api/admin/me")).status_code == 401
     assert await db.scalar(select(func.count()).select_from(AdminLink)) == 0
@@ -105,7 +113,7 @@ async def test_a_restored_server_ends_sign_ins_and_says_so_until_an_admin_confir
 
     admin = await admin_browser(db, beat)
     mark = (await admin.get("/api/admin/overview")).json()["restored"]
-    assert datetime.fromisoformat(mark["copied_at"]) == NOW
+    assert datetime.now(UTC) - datetime.fromisoformat(mark["copied_at"]) < timedelta(minutes=1)
     assert (await browser().delete("/api/admin/restored")).status_code == 401
     assert (await admin.delete("/api/admin/restored")).status_code == 204
     assert (await admin.get("/api/admin/overview")).json()["restored"] is None
@@ -117,9 +125,7 @@ async def test_no_push_of_a_copy_goes_out(client, google, village, db):
     assert r.json()["phones"] == 2
     google.crash()
     await db.execute(text("update send_pushes set until = 0"))
-    for statement in filter(str.strip, restore.after(NOW).split(";")):
-        await db.execute(text(statement.replace(":", r"\:")))
-    await db.commit()
+    await as_restored(db)
     google.hangs = set()
     await ringing.sender().take()
     await ringing.sender()._step(_event("take"))  # as when another alarm has something to do
@@ -184,7 +190,7 @@ def key(tmp_path, monkeypatch) -> Path:
     """The private key; the server gets the public one."""
     path = tmp_path / "key.txt"
     said = restore.run("sh", "-c", f"age-keygen -o {path} 2>&1")
-    configure(monkeypatch, offsite_backup={**AT, "age_recipient": said.split()[-1]})
+    configure(monkeypatch, push_mode="shadow", offsite_backup={**AT, "age_recipient": said.split()[-1]})
     return path
 
 
@@ -193,6 +199,8 @@ async def test_a_copy_comes_back_into_an_empty_database(folder, key, db, monkeyp
     anna, beat = await person(db, "Muster Anna", "1", rings=True), await person(db, "Muster Beat", "2")
     await sign_in(db, anna)
     await admin_browser(db, beat)
+    later = datetime.now(UTC) + timedelta(days=1)
+    await outbox.add(db, "message:1", {anna.id: outbox.Words("Sperrung", "Bachweg")}, page="messages", until=later)
     await db.commit()
     await backup.tick(folder.client())
     (name,) = folder.names()
@@ -226,6 +234,7 @@ async def test_a_copy_comes_back_into_an_empty_database(folder, key, db, monkeyp
         counts = [f"(select count(*) from {t.__tablename__})" for t in (PhoneSession, AdminSession)]  # noqa: S608
         assert restore.ask(new, f"select {', '.join(counts)}") == "1|0"
         assert restore.ask(new, "select door from door_states where door = 'restored'") == "restored"
+        assert restore.ask(new, "select state || title from outbox") == "expired"
         with pytest.raises(restore.BackupError, match="already has tables"):
             restore.restore(folder.root / name, key, new)
     finally:

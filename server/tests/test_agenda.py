@@ -3,7 +3,7 @@
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -12,12 +12,11 @@ import httpx
 import pytest
 from sqlalchemy import select, text
 
-from app import ringing
 from app.crew import agenda, calendar, messages
 from app.crew.schemas import EventOut
 from app.db import sessions
 from app.main import without_secrets
-from app.models import DoorState, Identity, Message, Snapshot
+from app.models import DoorState, Identity, Message, Outbox, Snapshot
 from app.station import files, index
 from tests.support import (
     FIXTURES,
@@ -400,11 +399,17 @@ def test_the_calendar_text_is_escaped_and_folded():
 
 
 @pytest.fixture
-def told(monkeypatch) -> list[list[str]]:
-    """The people of each message whose phones were to tell it."""
-    configure(monkeypatch, consumer_keys={**consumer("polls", "messages"), **consumer("wall", "notices")})
-    orders: list[list[str]] = []
-    monkeypatch.setattr(ringing, "_tell_phones", lambda _id, _title, _text, who: orders.append([str(p) for p in who]))
+def told(monkeypatch, db) -> Callable[[], Awaitable[list[list[str]]]]:
+    """The people of each message whose phones are to tell it."""
+    keys = {**consumer("polls", "messages"), **consumer("wall", "notices")}
+    configure(monkeypatch, push_mode="shadow", consumer_keys=keys)
+
+    async def orders() -> list[list[str]]:
+        of: dict[str, list[str]] = {}
+        for key, person_id in await db.execute(select(Outbox.key, Outbox.person_id).order_by(Outbox.id)):
+            of.setdefault(key, []).append(str(person_id))
+        return list(of.values())
+
     return orders
 
 
@@ -415,7 +420,7 @@ async def test_only_officers_write_and_only_who_is_addressed_reads(crew, db, tol
     assert (await two.get("/api/crew/messages/groups")).status_code == 403
     sent = (await officer.post("/api/crew/messages", json=body)).json()
     assert sent["recipients"] == 1
-    assert told == [[str(crew["3"].id)]]
+    assert await told() == [[str(crew["3"].id)]]
 
     path = f"/api/crew/messages/{sent['id']}"
     got = (await three.get("/api/crew/messages")).json()
@@ -437,7 +442,7 @@ async def test_a_question_takes_one_of_its_choices_until_its_end(crew, db, told)
     until = (datetime.now(UTC) + timedelta(days=1)).isoformat()
     ask = {"title": "Kurs", "group_keys": ["group-7"], "choices": ["Ja", "Nein"], "answer_until": until, "quiet": True}
     sent = (await officer.post("/api/crew/messages", json=ask)).json()
-    assert told == []  # quiet
+    assert await told() == []  # quiet
     path = f"/api/crew/messages/{sent['id']}/answer"
     assert (await three.put(path, json={"choice": "Vielleicht"})).status_code == 422
     for choice in ("Ja", "Nein"):
@@ -461,7 +466,7 @@ async def test_an_id_that_fits_two_people_asks_nobody(crew, client, db, told):
     ask = {"external_ref": "kurs:1", "title": "Kurs", "person_external_ids": ["3", "4"], "choices": ["Ja", "Nein"]}
     r = await client.post("/api/station/messages", json=ask, headers=POLLS)
     assert r.status_code == 422 and r.json()["detail"].endswith(": 3")
-    assert (await db.execute(select(Message))).first() is None and told == []
+    assert (await db.execute(select(Message))).first() is None and await told() == []
     # who is clear can be asked
     alone = {**ask, "person_external_ids": ["4"]}
     assert (await client.post("/api/station/messages", json=alone, headers=POLLS)).status_code == 201
@@ -481,7 +486,7 @@ async def test_two_calls_with_one_reference_at_once_make_one_message(crew, clien
         *(client.post("/api/station/messages", json=ask, headers=POLLS) for _ in range(2))
     )
     assert (first.status_code, second.status_code) == (201, 201)
-    assert first.json() == second.json() and first.json()["unknown"] == ["77"] and len(told) == 1
+    assert first.json() == second.json() and first.json()["unknown"] == ["77"] and len(await told()) == 1
 
 
 async def test_the_station_and_an_officer_see_all_groups(crew, db):
@@ -512,7 +517,7 @@ async def test_a_program_writes_with_its_key_and_reads_its_own_answers(crew, cli
     sent = (await client.post("/api/station/messages", json=ask, headers=POLLS)).json()
     assert (sent["recipients"], sent["unknown"]) == (2, ["77"])
     again = (await client.post("/api/station/messages", json=ask, headers=POLLS)).json()
-    assert again == sent and len(told) == 1
+    assert again == sent and len(await told()) == 1
 
     three, officer = await sign_in(db, crew["3"]), await sign_in(db, crew["1"])
     await three.put(f"/api/crew/messages/{sent['id']}/answer", json={"choice": "Ja"})
@@ -528,7 +533,7 @@ async def test_a_program_writes_with_its_key_and_reads_its_own_answers(crew, cli
 async def test_a_key_for_notices_asks_nothing_and_shares_no_reference(crew, client, told):
     notice = {"external_ref": "wache:1", "title": "Störung", "group_keys": ["group-7"]}
     sent = await client.post("/api/station/messages", json=notice, headers=NOTICES)
-    assert sent.status_code == 201 and len(told) == 1
+    assert sent.status_code == 201 and len(await told()) == 1
     asking = {**notice, "external_ref": "wache:2", "choices": ["Ja", "Nein"]}
     assert (await client.post("/api/station/messages", json=asking, headers=NOTICES)).status_code == 403
     assert (await client.get("/api/station/messages/wache:1/answers", headers=POLLS)).status_code == 404
