@@ -30,8 +30,9 @@ object CrewSync {
     const val COOKIE = "crew_session"
     /** not sent: another member's session, or none */
     private const val NOT_OURS = -1
-    /** ⚠️ The station's words for «no session» (server/app/crew/auth.py). They must stay the same there. */
-    private const val SIGNED_OUT = "Nicht angemeldet"
+    /** The station's codes behind a 401: it ended this session, or it does not know it. */
+    private const val SIGNED_OUT = "signed_out"
+    private const val UNKNOWN = "session_unknown"
     private val line = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     /** The network; a test answers itself. */
@@ -112,7 +113,8 @@ object CrewSync {
             }
             return reply
         }
-        /** ⚠️ A 401 can come from something before the station. Only when «who am I» gets the station's very words is the sign-in over: a wrong end makes the phone silent. */
+        /** ⚠️ Only «signed_out», said to «who am I» as well, ends the sign-in: a wrong end makes the phone silent. After any other 401 all
+         *  of it stays, rings, and is sent again. */
         fun ask(method: String, path: String, body: String): CrewReply {
             val reply = once(method, path, body)
             if (reply.status != 401) return reply
@@ -158,8 +160,11 @@ object CrewSync {
         return CrewStore.words(context).isEmpty()
     }
 
-    /** The station's very words for «no session». */
-    internal fun signedOut(reply: CrewReply) = reply.status == 401 && json(reply)?.opt("detail") == SIGNED_OUT
+    private fun code(reply: CrewReply) = json(reply)?.optJSONObject("detail")?.opt("code") as? String
+    /** The station ended this session. */
+    private fun signedOut(reply: CrewReply) = reply.status == 401 && code(reply) == SIGNED_OUT
+    /** After a sign-out: the station has no such session any more. */
+    internal fun ended(reply: CrewReply) = reply.status == 204 || reply.status == 401 && code(reply) in listOf(SIGNED_OUT, UNKNOWN)
     /** Null = no JSON object, so nothing the station said. */
     private fun json(reply: CrewReply) = runCatching { JSONObject(reply.body) }.getOrNull()
     /** The member's answer as the station has it now. */
@@ -187,7 +192,7 @@ object CrewSync {
     private enum class Outcome { DONE, LATER, NEVER }
     private fun outcome(reply: CrewReply) = when (reply.status) {
         in 200..299 -> Outcome.DONE
-        in 400..499 -> if ((json(reply)?.optJSONObject("detail")?.opt("code") as? String).isNullOrEmpty()) Outcome.LATER else Outcome.NEVER
+        in 400..499 -> if (code(reply).isNullOrEmpty()) Outcome.LATER else Outcome.NEVER
         else -> Outcome.LATER
     }
     /** Whether [word] is off the list. After [CrewStore.WORD_MS] nobody waits for it any more. */

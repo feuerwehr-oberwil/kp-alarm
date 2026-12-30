@@ -34,7 +34,8 @@ GitHub runs the two Mac scripts for a pull request that touches the app, the web
   `update` rings only where nothing rang. `push/cases.json` has the cases, the same for Android.
 - The phone reports what it did (one receipt per words and ring), and an answer waits on the phone until the station has it.
 - Everything belongs to one sign-in, with its own device ID and key. What still runs for an older one finds nothing.
-- The session goes to `/api/crew/…` of the one chosen station. No answer ends it: the page decides that, and calls `stop`.
+- The session goes to `/api/crew/…` of the one chosen station. Only the station's 401 with the
+  code `signed_out` ends it, twice said; after `session_unknown` the phone keeps everything and rings on.
 - The area is checked on the phone. The station hears only «available» or «away»; no position is kept, logged or sent.
 - No `print` and no log of tokens, keys, links or positions.
 

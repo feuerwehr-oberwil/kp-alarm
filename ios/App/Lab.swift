@@ -28,7 +28,7 @@ enum Lab {
             }
             // like a real one, it knows nobody without the session
             if request.url?.path.hasPrefix("/api/crew/") == true, asked != ["POST ", "api", "crew", "session"], request.value(forHTTPHeaderField: "Cookie") == nil {
-                reply = Reply(status: 401, body: Data(#"{"detail":"Nicht angemeldet"}"#.utf8))
+                reply = Reply(status: 401, body: Data(#"{"detail":{"code":"signed_out"}}"#.utf8))
             }
             let head = HTTPURLResponse(url: request.url!, statusCode: reply.status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"].merging(reply.headers) { $1 })!
             client?.urlProtocol(self, didReceive: head, cacheStoragePolicy: .notAllowed)

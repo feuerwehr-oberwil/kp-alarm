@@ -391,6 +391,14 @@ final class CrewCallTests: XCTestCase {
         XCTAssertEqual([401, 408, 429, 503].map { CrewCall.outcome($0, own) }, Array(repeating: .later, count: 4))
         XCTAssertEqual([400, 403, 404, 409, 422].map { CrewCall.outcome($0, own) }, Array(repeating: .never, count: 5))
         XCTAssertEqual([400, 403, 404, 409, 422].map { CrewCall.outcome($0, foreign) }, Array(repeating: .later, count: 5), "a proxy can say «detail» too")
+        // the phone forgets its member for one code only
+        func says(_ detail: String) -> Data { Data(#"{"detail":\#(detail)}"#.utf8) }
+        XCTAssertTrue(CrewCall.signedOut(401, says(#"{"code":"signed_out"}"#)))
+        for other in [#"{"code":"session_unknown"}"#, #""Nicht angemeldet""#, #""signed_out""#, "{}"] {
+            XCTAssertFalse(CrewCall.signedOut(401, says(other)), other)
+            XCTAssertEqual(CrewCall.outcome(401, says(other)), .later, "the answer waits on")
+        }
+        XCTAssertFalse(CrewCall.signedOut(403, says(#"{"code":"signed_out"}"#)) || CrewCall.signedOut(401, page) || CrewCall.signedOut(nil, Data()))
         // a session is over by the station's word only
         XCTAssertTrue(CrewCall.ended(204, Data()) && CrewCall.ended(401, own))
         XCTAssertFalse(CrewCall.ended(200, page) || CrewCall.ended(401, foreign) || CrewCall.ended(503, own) || CrewCall.ended(nil, Data()))

@@ -48,6 +48,6 @@ object Goodbye {
         if (System.currentTimeMillis() - open.getLong("since") > KEEP_MS) return true
         val reply = CrewSync.ask(open.getString("station"), open.getString("session"), "DELETE", "session", "")
         // a page before the station may say 200 or 401 as well
-        return reply.status == 204 || CrewSync.signedOut(reply)
+        return CrewSync.ended(reply)
     }
 }

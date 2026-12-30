@@ -35,7 +35,16 @@ final class CrewSender: NSObject {
         guard let (data, answer) = try? await straight.data(for: ask), let http = answer as? HTTPURLResponse else { return nil }
         // an answer from before a new sign-in can be another station's
         if box.active, let station = CrewClock.date(http.value(forHTTPHeaderField: "Date")) { box.clock = CrewClock(station: station) }
+        if CrewCall.signedOut(http.statusCode, data) {
+            // «who am I» must say it too: a wrong end makes the phone silent
+            if path != CrewCall.me { await over(box) } else if box.active, CrewSecrets.of(box.member)?.pass == pass { CrewPhone.stop() }
+        }
         return (http.statusCode, data)
+    }
+    /// The station said that this sign-in is over.
+    private func over(_ box: CrewBox) async {
+        guard box.active, let pass = CrewSecrets.of(box.member)?.pass else { return }
+        _ = await call(pass, "GET", CrewCall.me, nil)
     }
 
     /// Sends what waits. Comes back when all is there or iOS has the rest, within about 25 seconds.
@@ -65,7 +74,7 @@ final class CrewSender: NSObject {
     private func round() async -> Bool {
         let box = self.box.mine
         guard box.active, let pass = CrewSecrets.of(box.member)?.pass, !box.waiting().isEmpty else { return true }
-        if box.clock?.now() == nil, box.unsent().contains(where: { !$0.exact }) { _ = await call(pass, "GET", "/api/crew/me", nil) }
+        if box.clock?.now() == nil, box.unsent().contains(where: { !$0.exact }) { _ = await call(pass, "GET", CrewCall.me, nil) }
         box.correct(box.clock)
         // one press after the other: none that iOS still holds may follow the newer one
         await dropStale()
@@ -227,6 +236,7 @@ extension CrewSender: URLSessionDataDelegate, URLSessionDownloadDelegate {
                 if let ending = StationProxy.shared.owed.first(where: { Self.mark($0) == mark }) { StationProxy.shared.ended(ending.cookie, same ? status : nil, body) }
                 guard parts.count == 3, let count = Int(parts[1]) else { return }
                 self.settle(parts[0], count, parts[2], same ? status : nil, body)
+                if same, CrewCall.signedOut(status, body) { Task { await self.over(CrewBox(self.box.folder, member: parts[0])) } }
             }
         }
     }

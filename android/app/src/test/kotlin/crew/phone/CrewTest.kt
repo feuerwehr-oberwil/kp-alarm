@@ -56,6 +56,7 @@ class CrewTest {
     private fun fine(): CrewReply = CrewReply(200, JSONObject().put("stored", 1).put("unknown", JSONArray())
         .put("my_answer", synchronized(asked) { asked.last() }.third.let { runCatching { JSONObject(it).getString("answer") }.getOrNull() }).toString(), clock())
     private fun refusal(status: Int) = CrewReply(status, """{"detail":"Nein"}""", clock())
+    private fun code(code: String) = CrewReply(401, """{"detail":{"code":"$code","message":"Nein"}}""", clock())
     /** the station's own word that it never takes this */
     private fun never(status: Int) = CrewReply(status, """{"detail":{"code":"alarm_over","message":"Nein"}}""", clock())
     /** the station's clock */
@@ -616,13 +617,17 @@ class CrewTest {
         receive(push())
         val note = CrewAlarms.ringNote(context, CrewStore.ringing(context)!!)
         CrewStore.say(context, "device:", JSONObject())
-        // a proxy before the station: with its own page, or while the station itself knows the member
-        for (me in listOf(CrewReply(401, "<html>"), refusal(401), CrewReply(401, """{"detail":{}}"""), CrewReply(200, "{}"), CrewReply(502))) {
-            reply = { if (it == "me") me else refusal(401) }
+        CrewStore.say(context, "answer:b", CrewStore.press(context, CrewStore.COMING))
+        CrewStore.areas(context, "[]")
+        val key = key
+        // a proxy before the station, a station that does not know the session (a restored database), and one of before the codes
+        for (me in listOf(CrewReply(401, "<html>"), refusal(401), CrewReply(401, """{"detail":{}}"""), CrewReply(200, "{}"), CrewReply(502), code("session_unknown"), CrewReply(401, """{"detail":"Nicht angemeldet"}"""))) {
+            reply = { if (it == "me") me else code("session_unknown") }
             assertFalse("it goes again", CrewSync.round(context))
             assertEquals("a", ringing())
+            assertTrue(key.contentEquals(this.key) && CrewStore.areas(context) != null && CrewStore.words(context).map { it.key }.containsAll(listOf("device:", "answer:b")))
         }
-        reply = { CrewReply(401, """{"detail":"Nicht angemeldet"}""") }
+        reply = { code("signed_out") }
         CrewSync.round(context)
         assertNull(ringing())
         assertEquals(0, shadowOf(manager).size())
@@ -912,7 +917,7 @@ class CrewTest {
         Goodbye.forget = { web = null }
         CrewSync.signIn(context)
         receive(push())
-        CrewSync.ask = { at, session, method, path, body -> synchronized(sent) { sent += listOf(at, session, method, path, body) }; CrewReply(status, if (status == 401) """{"detail":"Nicht angemeldet"}""" else "") }
+        CrewSync.ask = { at, session, method, path, body -> synchronized(sent) { sent += listOf(at, session, method, path, body) }; CrewReply(status) }
         CrewAlarms.answer(context, "a", CrewStore.COMING)
         // as the page does it
         CrewPhone.clear(context)
@@ -942,9 +947,13 @@ class CrewTest {
     }
 
     @Test fun `a sign-out that the station already knows is done, and one without a session stays the page's`() {
-        assertTrue(Goodbye.say(context, "https://station.example"))
-        reply = { CrewReply(401, """{"detail":"Nicht angemeldet"}""") }
-        assertTrue(Goodbye.round(context))
+        for (known in listOf("signed_out", "session_unknown")) {
+            assertTrue(Goodbye.say(context, "https://station.example"))
+            reply = { refusal(401) }
+            assertFalse("something before the station", Goodbye.round(context))
+            reply = { code(known) }
+            assertTrue(Goodbye.round(context))
+        }
         CrewSync.session = { null }
         assertFalse(Goodbye.say(context, "https://station.example"))
     }
