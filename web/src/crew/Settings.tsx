@@ -10,7 +10,6 @@ import { onIphone, type CrewCheck, type CrewPhonePlugin } from '../lib/native/cr
 import { Sheet } from '../lib/overlays'
 import { confirmDialog, toast } from '../lib/ui'
 import { AppRows } from '../native/AppRows'
-import { turnAreaOff, turnAreaOn } from './areaSwitch'
 import { attempt, useCrew } from './context'
 import { CrewPage } from './CrewPage'
 import { readArea } from './myArea'
@@ -107,8 +106,7 @@ function Sounds({ phone, chosen }: { phone: CrewPhonePlugin; chosen: string }) {
 }
 
 function AreaSetting({ onEdit }: { onEdit: () => void }) {
-  const crew = useCrew()
-  const { state, api } = crew
+  const { state, api, store } = useCrew()
   const area = useFetched(() => readArea(api, state.me?.home_area_version ?? null))
   const C = crewText().settings
   const on = !!state.phone?.area.on
@@ -117,7 +115,7 @@ function AreaSetting({ onEdit }: { onEdit: () => void }) {
     <ListGroup label={C.area}>
       {/* the switch stays as long as the phone watches, whatever the station has by now */}
       {(on || area.data.home || area.data.own) && <ListRow title={C.areaAuto} sub={!on ? C.areaOff : area.data.own ? C.areaOwn : C.areaStation}
-        end={<OnOff ariaLabel={C.areaAuto} value={on} onChange={(yes) => void attempt(() => (yes ? turnAreaOn(crew) : turnAreaOff(crew)))} />} />}
+        end={<OnOff ariaLabel={C.areaAuto} value={on} onChange={(yes) => void attempt(async () => (yes ? store.area?.turnOn() : store.area?.turnOff()))} />} />}
       <ListRow lead={<Icon id="polygon" />} title={C.areaEdit} onClick={onEdit} />
       <div className={s.pad}><p className="ip-hint">{crewText().setup.steps.location.why}</p></div>
     </ListGroup>

@@ -15,12 +15,14 @@ export const station = () => config
 
 interface Kept { address: string; config: StationConfig }
 
+/** as the server demands it (settings.py) */
+const LOCALE = /^[a-z]{2}(-[A-Z]{2})?$/
 const textOrNone = (v: unknown) => v === undefined || v === null || typeof v === 'string'
 /** ⚠️ Something else can answer in the station's place, and a kept copy can be damaged. */
 function isConfig(v: unknown): v is StationConfig {
   if (!v || typeof v !== 'object') return false
   const c = v as Partial<Record<keyof StationConfig, unknown>>
-  return typeof c.name === 'string' && !!c.name && typeof c.locale === 'string' && !!c.locale
+  return typeof c.name === 'string' && !!c.name && typeof c.locale === 'string' && LOCALE.test(c.locale)
     && [c.logo_url, c.accent, c.play_store_url, c.app_store_url].every(textOrNone)
     && (!c.center || (Array.isArray(c.center) && c.center.length === 2 && c.center.every(Number.isFinite)))
 }

@@ -10,14 +10,12 @@ import { onIphone, type CrewCheck } from '../lib/native/crewPhone'
 import { CHECKS } from './phoneReady'
 import { attempt, useCrew } from './context'
 import { TestAlarm } from './TestAlarm'
-import { turnAreaOn } from './areaSwitch'
 import { readArea } from './myArea'
 import { useFetched } from './useFetched'
 import s from './Crew.module.css'
 
 export function Setup({ onDone }: { onDone: () => void }) {
-  const crew = useCrew()
-  const { state, store, phone, api } = crew
+  const { state, store, phone, api } = useCrew()
   // the steps of this visit, fixed at its start: an allowed one must not renumber the others
   // a new sign-in deleted the area while the permission stayed, so the place counts only with an area
   const [steps] = useState(() => CHECKS.filter((c) => !state.phone?.checks[c.id] || (c.id === 'location' && !state.phone.area.on)))
@@ -40,7 +38,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
       if (!state.phone?.checks[what]) store.setPhone(await phone.ask({ what }))
       // Android calls the place in order only once it watches an area, so the area comes before the check.
       // Without one there is nothing to watch yet: the member draws it in the settings.
-      noArea = what === 'location' && !await turnAreaOn(crew)
+      noArea = what === 'location' && !await store.area?.turnOn()
     })
     if (ok && (noArea || store.get().phone?.checks[what])) setAt((n) => n + 1)
   }

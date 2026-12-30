@@ -19,7 +19,6 @@ import { useNightTheme } from '../lib/useNightTheme'
 import { station as thisStation } from '../lib/station'
 import type { LngLat } from '../lib/swissMap'
 import { addPlace, bounds, edgeAt, insertPoint, middle, movePlace, movePoint, removePlace, removePoint, toGeo, type Area } from './area'
-import { saveArea } from './areaSwitch'
 import { attempt, useCrew } from './context'
 import { quietStyle } from './quietMap'
 import { readArea, startArea, watched, type AreaState } from './myArea'
@@ -44,7 +43,7 @@ export default function AreaEditor(props: Props) {
 }
 
 function Editor({ known, onSaved, onDrawn }: Props & { known: AreaState }) {
-  const crew = useCrew()
+  const { store } = useCrew()
   const station = useMemo(() => startArea({ ...known, own: null }), [known])
   const [area, setArea] = useState(() => (known.own ? startArea(known) : station))
   const [past, setPast] = useState<Area[]>([])
@@ -98,7 +97,7 @@ function Editor({ known, onSaved, onDrawn }: Props & { known: AreaState }) {
     if (chosen) change(chosen.point === undefined ? removePlace(area, chosen.place) : removePoint(area, chosen.place, chosen.point))
   }
   const save = () => attempt(async () => {
-    await saveArea(crew, JSON.stringify(area) === JSON.stringify(station) ? null : area)
+    await store.area?.save(JSON.stringify(area) === JSON.stringify(station) ? null : area)
     toast(C.saved, { tone: 'success' })
     onSaved()
   })

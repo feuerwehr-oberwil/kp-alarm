@@ -44,7 +44,7 @@ export async function keepOwn(own: Area | null) {
 }
 
 /** The phone watches this from now on. False = there is no shape. */
-export async function giveArea(phone: CrewPhonePlugin, known: AreaState): Promise<boolean> {
+export async function giveArea(phone: Pick<CrewPhonePlugin, 'setAreas'>, known: AreaState): Promise<boolean> {
   const areas = watched(known)
   if (!areas) return false
   await phone.setAreas({ areas })
@@ -61,7 +61,7 @@ export async function watchesOther(version: string | null): Promise<boolean> {
 }
 
 /** The phone watches nothing any more: the boundary that it had is gone. */
-export async function endArea(phone: CrewPhonePlugin) {
+export async function endArea(phone: Pick<CrewPhonePlugin, 'setAreas'>) {
   await phone.setAreas({ areas: null })
   await idbDel(GIVEN)
 }

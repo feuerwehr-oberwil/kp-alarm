@@ -13,7 +13,8 @@ import { withTimeout } from '../lib/withTimeout'
 import { mergeAlarms, type CrewAlarm, type PendingAnswer } from './alarms'
 import type { CrewApi } from './api'
 import type { CrewStatus, Me, ServerAlarm } from './types'
-import { endArea, forgetArea, giveArea, readArea, watchesOther } from './myArea'
+import { createAreaWatch } from './areaWatch'
+import { forgetArea } from './myArea'
 import { CHANGING, ENDING, isMemberPhone, setSignInMark, SIGN_IN, signInMark } from './start'
 
 const KEPT = 'crew.kept'
@@ -133,15 +134,18 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     set({ phone: now ?? state.phone, phoneRead: !!now })
   }
 
+  const area = phone && createAreaWatch({ api, phone, limitMs: PHONE_MS, get: () => state, askPhone, refresh, ours })
+
   /** Nothing of the member stays in this page's memory. */
   function empty(then: Partial<CrewState>) {
     session++
+    void area?.halt()
     server = []; onPhone = []; pending = []; refusedAnswers = []
     unkept.clear()
     told = false; owed = null
     set({ ...EMPTY, ready: true, ...then })
   }
-  const wipe = () => Promise.all([idbDel(KEPT), idbDel(OWED), forgetArea()])
+  const wipe = () => Promise.all([idbDel(KEPT), idbDel(OWED), area ? area.forget() : forgetArea()])
 
   /** The member is out, on this device at once. `known`: the station said so itself; then a browser keeps the
    *  answers that wait, for a new sign-in of the same member. */
@@ -160,6 +164,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     if (!ours()) return false
     const mine = session
     try {
+      await area?.halt()
       await phone?.stop()
       if (!known) await api.signOut().catch((e: unknown) => { if (!isSignedOut(e)) throw e })
     } catch { return false }
@@ -183,47 +188,10 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     // a tone this app no longer has must not hold up the rest
     await phone?.chooseSound({ id: before.sound }).catch(() => undefined)
     if (before.muted) await phone?.setMuted({ muted: true })
-    if (phone && before.area.on) {
-      const known = await readArea(api, homeVersion())
-      await areaTurn(() => giveArea(phone, known))
-    }
+    if (before.area.on) await area?.restore()
     told = true; owed = null
     await idbDel(OWED)
     await askPhone()
-  }
-
-  let areaLine: Promise<unknown> = Promise.resolve()
-  /** What the phone watches changes by one hand at a time: the member's and the station's changes take turns. */
-  function areaTurn<T>(change: () => Promise<T>): Promise<T> {
-    const next = areaLine.then(change)
-    areaLine = next.catch(() => undefined)
-    return next
-  }
-
-  const homeVersion = () => state.me?.home_area_version ?? null
-  let following = false
-  /** The station moved or removed its boundary: a phone that watches it follows. */
-  async function followBoundary() {
-    // the one that runs looks at the newest version itself
-    if (following || !phone) return
-    following = true
-    try {
-      let mine: number, version: string | null
-      do {
-        mine = session; version = homeVersion()
-        if (!state.me || !state.phone?.area.on || !await watchesOther(version)) continue
-        const { home } = await readArea(api, version)
-        if (version && home?.version !== version) continue
-        await areaTurn(async () => {
-          // ⚠️ meanwhile the member may have switched it off, drawn an area of their own, or signed out
-          await askPhone()
-          const still = await watchesOther(version)
-          if (!still || mine !== session || !ours() || !state.phoneRead || !state.phone?.area.on || version !== homeVersion()) return
-          if (home) await giveArea(phone, { home, own: null })
-          else { await endArea(phone); await askPhone() }
-        })
-      } while (mine !== session || version !== homeVersion())
-    } finally { following = false }
   }
 
   function refuse(alarmId: string) {
@@ -306,7 +274,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
       // not waited for: it may take a while, and an alarm must show at once
       else if (phone && !told) { told = true; void phone.register().then(askPhone, () => { told = false }) }
       // the next refresh tries again
-      void followBoundary().catch(() => undefined)
+      void area?.follow().catch(() => undefined)
     } catch { if (mine === session && ours()) set({ reached: false, looks: state.looks + 1 }) }
   }
 
@@ -341,7 +309,8 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
   window.addEventListener('storage', (e) => { if (e.key === SIGN_IN && started && !ours()) void refresh() })
 
   return {
-    areaTurn,
+    /** what the phone watches; null in a browser */
+    area,
     get: () => state,
     subscribe(listener: () => void) {
       listeners.add(listener)
@@ -374,6 +343,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
           // ⚠️ the phone lets go of whoever was signed in before the new session is there: with the new
           // cookie it would send their answers and their area in the name of the new member
           if (before?.phone) await idbSet(OWED, { person: before.person, phone: before.phone } satisfies Owed)
+          await area?.halt()
           await phone?.stop()
           await api.signIn(invite)
         })

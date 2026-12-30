@@ -35,7 +35,7 @@ it('waits for the fresh answer where it is asked to, and has the kept copy witho
   expect(station().name).toBe('Feuerwehr Neudorf')
 })
 
-it.each([undefined, null, {}, [], { ...said('X'), locale: null }, { ...said('X'), center: 'here' }])('neither uses nor keeps an answer that is none of a station (%j)', async (wrong) => {
+it.each([undefined, null, {}, [], { ...said('X'), locale: null }, { ...said('X'), locale: 'constructor' }, { ...said('X'), locale: 'de-#' }, { ...said('X'), center: 'here' }])('neither uses nor keeps an answer that is none of a station (%j)', async (wrong) => {
   vi.mocked(apiGet).mockResolvedValue(wrong)
   await bootStation(HERE, true)
   expect(station().name).toBe('Feuerwehr Musterdorf')

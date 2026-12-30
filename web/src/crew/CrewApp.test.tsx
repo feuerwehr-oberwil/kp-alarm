@@ -300,6 +300,35 @@ it('the open list loads again also when the station did not answer the rest', as
   await screen.findByText('Strasse gesperrt')
 })
 
+it('the open list loads again at once when the page comes back, while the station still hangs with the rest', async () => {
+  render(<CrewApp />)
+  await home()
+  act(() => phone.heard.message({}))
+  await screen.findByText('Kurs')
+  await pause()
+  api.messages.mockClear().mockResolvedValue([message('Strasse gesperrt'), message('Kurs')])
+  api.alarms.mockReturnValue(new Promise(() => undefined))
+  act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+  await screen.findByText('Strasse gesperrt')
+  expect(api.messages).toHaveBeenCalledTimes(1)
+})
+
+it('the look at the station after coming back asks for the open list no second time', async () => {
+  render(<CrewApp />)
+  await home()
+  act(() => phone.heard.message({}))
+  await screen.findByText('Kurs')
+  await pause()
+  let answer = (_: unknown) => {}
+  api.messages.mockClear().mockReturnValue(new Promise((done) => { answer = done }))
+  act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+  act(() => phone.heard.alarm({ id: 'x' }))
+  await pause()
+  expect(api.messages).toHaveBeenCalledTimes(1)
+  answer([message('Strasse gesperrt')])
+  await screen.findByText('Strasse gesperrt')
+})
+
 it('says beside the counts of an alarm that they are old', async () => {
   const counted = { ...received('A'), kind: 'alarm', dispatched_at: serverNowIso(), closed_at: null, groups: [], my_answer: 'coming', counts: { coming: 3, not_coming: 0, open: 2 }, coming: null, alarm_groups: null, next_group: null }
   api.alarms.mockResolvedValue([counted])
