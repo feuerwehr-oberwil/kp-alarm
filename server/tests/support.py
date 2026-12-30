@@ -12,7 +12,9 @@ from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
 
+from app import restore
 from app.admin import auth as admin_auth
 from app.crew.auth import mint_invite
 from app.keys import hash_secret
@@ -192,6 +194,14 @@ def invitation(who: Person | None = None, **over: Any) -> dict[str, Any]:
     """The body of one click on «Einladen»: one person, or everybody without a phone."""
     target = {"person_id": str(who.id)} if who else {"all_without_phone": True}
     return {"operation_id": str(uuid.uuid4()), **target, **over}
+
+
+async def as_restored(db) -> None:
+    """The database as if it came from a copy of now. The script goes whole, as ``psql`` sends it."""
+    await db.execute(text("select 1"))  # begins the transaction
+    raw = await (await db.connection()).get_raw_connection()
+    await raw.driver_connection.execute(restore.after(datetime.now(UTC)))
+    await db.commit()
 
 
 async def until(done: Callable[[], Any]) -> None:

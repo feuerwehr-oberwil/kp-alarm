@@ -17,9 +17,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .crew import alarms, devices, messages, people
-from .crew.auth import Member
-from .crew.schemas import DispatchIn, DispatchOut, ExternalId, MessageIn, MessageSentOut, TargetGroup
-from .db import after_commit, sessions
+from .crew.schemas import DispatchIn, DispatchOut, ExternalId, TargetGroup
+from .db import sessions
 from .models import Alarm, AlarmPerson, Identity, Person, Receipt
 from .models import Device as Phone
 from .refusals import Refusal
@@ -45,8 +44,6 @@ NOTICE_LIMIT_S = 10
 TEST_DELAY_S = 10
 #: How long an alarm by hand looks for the people it names.
 LOOK_UP_S = 3
-#: When a message is offered to the phones again.
-MESSAGE_DELAYS_S = (0, 10, 60, 300)
 #: A group that joins an alarm late has its own ten minutes: an alarm as old as a number holds can still ring.
 _CAN_RING = timedelta(seconds=INCIDENT_TTL_S + TTL_S)
 #: What an answer says about the rings before it: the phone was there for each of them.
@@ -64,7 +61,8 @@ def _hindered(rings: bool, phones: Sequence[Phone]) -> str:
     return SWITCHED_OFF if people.all_muted(phones) else PHONE_DOES_NOT_RING
 
 
-def _device(phone: Phone) -> Device:
+def as_device(phone: Phone) -> Device:
+    """The phone as sending knows it."""
     loud = phone.checks.get("loud") is True
     token = phone.push_token or ""
     return Device(
@@ -138,7 +136,7 @@ class ThisStation:
                 for g in await people.groups(db)
             ),
             people={str(p): rings and p not in muted for p, rings in listed.items()},
-            devices=tuple(_device(d) for d in sorted(phones, key=lambda d: d.id) if d.push_token and not d.muted),
+            devices=tuple(as_device(d) for d in sorted(phones, key=lambda d: d.id) if d.push_token and not d.muted),
             hindered={str(p): why for p, rings in listed.items() if (why := _hindered(rings, theirs[p]))},
             answered=await _answered(db),
         )
@@ -368,32 +366,7 @@ async def end(alarm_id: str, person_id: uuid.UUID, rev: int) -> None:
 async def send_check(phones: Sequence[Phone]) -> dict[str, str]:
     """Ask these phones for their checks, unseen and unheard. Returns phone → ``sent``, ``dead_token`` (the app is
     gone from it), ``failed`` or ``timeout``; {} unless sending is live. A phone answers by registering again."""
-    return await sender().send_check([_device(p) for p in phones if p.push_token])
-
-
-async def _message(message_id: uuid.UUID, title: str, text: str, person_ids: Sequence[uuid.UUID]) -> None:
-    content = {"title": title, "address": "", "text": text, "lat": None, "lng": None}
-    for delay in MESSAGE_DELAYS_S:
-        await asyncio.sleep(delay)
-        reply = await sender().dispatch(
-            f"message:{message_id}", None, MESSAGE, content, person_ids=[str(p) for p in person_ids]
-        )
-        if reply.refused != "unknown":
-            return
-
-
-async def write_message(db: AsyncSession, author: Member | messages.Program, body: MessageIn) -> MessageSentOut:
-    """Store a message, and push it once it is stored."""
-    sent, tell = await messages.write(db, author, body)
-    if tell:
-        after_commit(db, lambda: _tell_phones(sent.id, body.title, body.text, sorted(tell)))
-    return sent
-
-
-def _tell_phones(message_id: uuid.UUID, title: str, text: str, person_ids: Sequence[uuid.UUID]) -> None:
-    """Push a stored message. In the background: its writer does not wait for the phones."""
-    if settings.push_mode != "off":
-        _spawn(_message(message_id, title, text, person_ids))
+    return await sender().send_check([as_device(p) for p in phones if p.push_token])
 
 
 async def _test(device_id: str, person_id: uuid.UUID, expected: str) -> None:

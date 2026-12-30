@@ -403,6 +403,31 @@ class MessagePerson(Base):
     answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class Outbox(Base):
+    """One quiet push for one person (outbox.py, quiet.py), written in the transaction of what it tells."""
+
+    __tablename__ = "outbox"
+    __table_args__ = (UniqueConstraint("key", "person_id"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    #: what it tells: ``message:<id>``, ``reminder:<uid of the Termin>``, ``changes:<id>``. Nobody gets one twice
+    key: Mapped[str] = mapped_column(String(250), nullable=False)
+    person_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), _person_fk(), nullable=False, index=True)
+    #: The words of a Mitteilung, only until it ended. Those of a Termin are made when it is sent
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    #: what a tap opens: ``messages`` | ``events``
+    page: Mapped[str] = mapped_column(String(16), nullable=False)
+    #: of ``changes``: uid → the Termin as this person knows it (station/changes.py), until it ended
+    before: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict, server_default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    #: not before, and not after
+    due_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    #: outbox.py · ``State``
+    state: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+
+
 #: What signs a person in or reads their data without a session. It ends with a lost phone too.
 PERSONAL_SECRETS = (Invite, Calendar)
 

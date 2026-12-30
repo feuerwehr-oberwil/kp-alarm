@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import backup, brand, heartbeat, jobs, limits, ringing, web
+from . import backup, brand, heartbeat, jobs, limits, quiet, ringing, web
 from .admin import alarms as admin_alarms
 from .admin import api as admin_api
 from .admin import restored
@@ -46,13 +46,13 @@ logging.getLogger("uvicorn.access").addFilter(without_secrets)
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
     running = [asyncio.create_task(job) for job in (jobs.run(), heartbeat.run(), every_minute(backup.tick))]
     if settings.push_mode != "off":
-        running.append(asyncio.create_task(ringing.sender().maintain()))
+        running += [asyncio.create_task(job) for job in (ringing.sender().maintain(), quiet.run())]
     logging.getLogger(__name__).info("Sending is %s", settings.push_mode.upper())
     yield
     for task in running:
         task.cancel()
-    await asyncio.gather(*running, return_exceptions=True)
-    await ringing.stop()
+    # The alarms are handed over at once: nothing else that ends holds that up.
+    await asyncio.gather(ringing.stop(), *running, return_exceptions=True)
     await engine.dispose()
 
 

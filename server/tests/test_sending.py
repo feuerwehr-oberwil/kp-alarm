@@ -974,6 +974,5 @@ async def test_a_message_of_a_program_reaches_the_phones_once(client, google, mo
     for _ in range(2):
         r = await client.post("/api/station/messages", json=notice, headers=bearer(key_of("wall")))
         assert r.status_code == 201
-    await asyncio.gather(*ringing._later)
-    await google.settled()
+        await google.quiet()
     assert google.took() == [("anna", "message"), ("beat", "message")]

@@ -109,7 +109,7 @@ async def dispatch(body: DispatchIn, ringer: Ringer) -> DispatchOut:
 async def write_message(body: MessageIn, writer: Writer, db: Db) -> MessageSentOut:
     """A notice, or a question with the right ``messages``. The same ``external_ref`` again gives the message
     it already made."""
-    return await ringing.write_message(db, _program(writer), body)
+    return await messages.write(db, _program(writer), body)
 
 
 @router.get("/messages/{external_ref}/answers", response_model=MessageAnswersOut)

@@ -29,7 +29,6 @@ from tests.support import (
     person,
     set_groups,
     sign_in,
-    until,
 )
 
 BOTH = [("anna", "alarm"), ("beat", "alarm")]
@@ -283,7 +282,9 @@ async def test_a_character_that_the_database_does_not_take_stops_nothing(send, c
             r = await client.post(f"/api/station/{path}", content=words, headers=JSON | bearer(key_of("board")))
             assert r.is_success, r.text
         generic = "Alarm" if path == "dispatch" else "Mitteilung"
-        await until(lambda: len(google.messages) == 4)
+        await google.settled()
+        await google.quiet()
+        assert len(google.messages) == 4
         assert {decrypt(m["data"])["title"] for m in google.messages} == {"Rauch im Keller", generic}
         google.messages.clear()
 
