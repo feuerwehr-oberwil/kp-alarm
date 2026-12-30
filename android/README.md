@@ -1,7 +1,7 @@
 # The Android app
 
 One app, one variant. It holds the page of `web/` and a native part that rings: also when the app is closed, when
-the phone is locked, and after a restart before the first unlock.
+the phone is locked, and after a restart before the first unlock (not on Xiaomi, see the end).
 
 | Folder | Holds |
 | --- | --- |
@@ -82,3 +82,6 @@ They also take a server on your own machine as the station: `adb reverse tcp:810
 
 Loudness, «Do not disturb» of the makers, delivery through Google after hours of rest, battery apps of Samsung and Xiaomi, and the
 border of an area: Android watches a circle 150 m wider than the area and wakes the app only there.
+
+Xiaomi differs in two ways, and the app can change neither. Between a restart and the first unlock no push reaches it, also with
+«Autostart» on, so nothing rings there. And an updated app does not start by itself: its next push or round tells the station the new build.

@@ -279,7 +279,7 @@ object CrewAlarms {
     /** ⚠️ It stands on the locked screen: what and where, never the further text of the alarm. */
     private fun note(context: Context, channel: String, alarm: CrewAlarm) = NotificationCompat.Builder(context, channel)
         .setSmallIcon(R.drawable.ic_stat_alarm).setColor(ContextCompat.getColor(context, R.color.alarm))
-        .setContentTitle(if (alarm.ended) context.getString(R.string.crew_ended_title, alarm.title) else alarm.title).setContentText(alarm.address)
+        .setContentTitle(alarm.title).setContentText(alarm.address)
         .setWhen(alarm.receivedAt).setShowWhen(true).setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
         // one notice each: folded together, their answers are taps away
         .setGroup("crew-${alarm.id}").setContentIntent(open(context, alarm.id))

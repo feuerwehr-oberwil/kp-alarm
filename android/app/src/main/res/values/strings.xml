@@ -27,7 +27,6 @@
     <string name="crew_you_do_not_unsent">Du kommst nicht – noch nicht gesendet</string>
     <string name="crew_refused">Die Feuerwehr hat deine Antwort nicht angenommen</string>
     <string name="crew_ended">Beendet</string>
-    <string name="crew_ended_title">Beendet: %1$s</string>
     <string name="crew_out">%1$s klingelt hier nicht mehr</string>
     <string name="crew_out_text">Bitte neu anmelden</string>
     <string name="crew_open">Noch keine Antwort</string>

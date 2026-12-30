@@ -185,7 +185,7 @@ class CrewTest {
         receive(push("ended", rev = 101))
         shadowOf(context.mainLooper).idle()
         assertNull(ringing())
-        assertEquals("Beendet: Brand mittel", notice("a")!!.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals(listOf("Brand mittel", "Beendet"), listOf(Notification.EXTRA_TITLE, Notification.EXTRA_SUB_TEXT).map(notice("a")!!.extras::getString))
         assertTrue(notice("a")!!.actions.isNullOrEmpty())
         assertEquals("Beendet", line(page, R.id.crew_said))
         for (id in listOf(R.id.crew_coming, R.id.crew_not_coming)) assertEquals(View.GONE, page.findViewById<View>(id).visibility)
