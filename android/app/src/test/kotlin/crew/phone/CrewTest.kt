@@ -841,6 +841,14 @@ class CrewTest {
 
     // --- the queue
 
+    /** One round behind those that already run in the background. Whether nothing is left. */
+    private fun rounds(): Boolean {
+        var done = false
+        val over = CountDownLatch(1)
+        CrewSync.run(context) { done = it; over.countDown() }
+        assertTrue(over.await(10, TimeUnit.SECONDS))
+        return done
+    }
     private fun waitFor(what: () -> Boolean) { repeat(100) { shadowOf(context.mainLooper).idle(); if (synchronized(asked) { what() }) return; Thread.sleep(20) }; throw AssertionError("did not come") }
 
     @Test fun `an answer the station does not know yet stays, also over a restart, until it takes it`() {
@@ -928,13 +936,14 @@ class CrewTest {
         val word = CrewStore.words(context).single { it.key == "answer:a" }
         CrewStore.done(context, word)
         CrewStore.say(context, word.key, word.body, now - CrewStore.WORD_MS - 1)
-        CrewSync.round(context)
+        rounds()
         assertTrue(CrewStore.words(context).none { it.key == "answer:a" })
         receive(push("update", rev = 101, title = "Neu"))
         assertEquals("Du kommst – noch nicht gesendet", notice())
+        rounds()
         reply = { fine() }
         CrewAlarms.answer(context, "a", CrewStore.NOT_COMING)
-        assertTrue(CrewSync.round(context))
+        assertTrue(rounds())
         assertEquals("Du kommst nicht", notice())
     }
 
@@ -1090,8 +1099,9 @@ class CrewTest {
 
     @Test fun `a sign-out that the station already knows is done, and one without a session stays the page's`() {
         for (known in listOf("signed_out", "session_unknown")) {
-            assertTrue(Goodbye.say(context, "https://station.example"))
+            // before: it asks the station at once, in the background
             reply = { refusal(401) }
+            assertTrue(Goodbye.say(context, "https://station.example"))
             assertFalse("something before the station", Goodbye.round(context))
             reply = { code(known) }
             assertTrue(Goodbye.round(context))
@@ -1163,7 +1173,7 @@ class CrewTest {
         assertEquals(BuildConfig.VERSION_CODE, devices().single().body().getInt("build"))
         assertTrue(jobs.allPendingJobs.any { it.isPeriodic })
         receive(push(rev = 101, r = 2))
-        assertTrue(CrewSync.round(context))
+        assertTrue(rounds())
         assertEquals(1, devices().size)
     }
 
