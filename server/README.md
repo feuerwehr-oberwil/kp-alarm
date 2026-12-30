@@ -29,7 +29,7 @@ curl -X PUT https://alarm.example.org/api/intake/alarms/2041 -H "Authorization: 
 - `number` is the source's own number of the incident. The same number again is the same alarm, also from another
   source: further codes ring only people who did not ring yet, a better address or a pin is silent.
 - 200 means stored. Send it again after anything else, with the same number. Without its database the server still
-  rings from memory and answers 503.
+  rings from memory and answers 503. Corrections, the end and further rings wait for the database.
 - A code that no group has, no code, or a group without a phone rings everybody. A group in which the station rings
   nobody stays silent.
 - After 100 minutes without a word the same number is a new alarm.
@@ -53,12 +53,15 @@ The data of a push: `v`, `id`, `rev`, `k`, `ts`, `r`, and the text in `c` with i
 the phone; `id|rev|k|ts|r` is signed with it. `push/push_vector.json` is one, to check a decoder.
 
 - `id` is opaque. `rev` grows with the words. `r` is the number of the ring: a phone sounds only for a higher one than it
-  knows. A second try keeps its `r`, whatever became of the words.
+  knows. Calls count in tens: the first ring of a call has 1, 11, 21 … (a test that becomes real is the next call), its
+  repeats +1 and +2. So `r % 10 == 1` is a new call, also for who opened the test; a repeat stays silent on a phone that
+  answered or opened the alarm. A second try keeps its `r`, whatever became of the words.
 - `k`: `alarm`, `test`, `message`; without a tone `update` (new words), `ended` and `check` (the phone answers with its
   checks; it has no text).
-- With `IPHONE_RINGS` 2 or 3 an iPhone gets the alarm again after 35 and 70 seconds, with `r` 2 and 3. Not when its
-  owner answered, is switched off or muted, when the alarm is over, or for a test. This counts from the call that rang the
-  phone, for ten minutes: a test that becomes real begins anew, so `r` can be higher than 3.
+- With `IPHONE_RINGS` 2 or 3 an iPhone gets the alarm again after 35 and 70 seconds. Not when its owner answered,
+  is switched off or muted, when the alarm is over, or for a test. This counts from the call that rang the phone, for ten
+  minutes.
+- `ended` can come to a phone that never got the alarm, when nobody knows whether it did.
 - An app that did not say `proto` 2 or higher gets a push without `r`, signed as `id|rev|k|ts`, never rings again and
   hears nothing of the end.
 
@@ -216,9 +219,10 @@ process run until the new one is healthy.
 - A server that starts while the database is down rings nobody until it is back. The source has to repeat its alarm.
 - An app from before `r` can ring twice when the server dies while it sends. In doubt it rings.
 - When a process is killed, another one takes up what it had to send within about 15 seconds.
-- What a process decides without the database is decided again when that is back, by what other processes stored since.
-- While the database is down, two servers at once (during a deploy) can show one alarm twice, unless its source sends an
-  `occurrence`.
+- Without the database only first rings go out. The alarm is decided again when that is back, by what other processes
+  stored since. A ring that does not fit that call does not count for it, so the phone can ring twice.
+- While one of two servers (during a deploy) has no database, an alarm that is known only by its `number` can become two,
+  and both stay. Let the source send an `occurrence`.
 
 ## `app/sending` in another program
 

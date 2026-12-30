@@ -7,12 +7,12 @@ copy when the database does not answer, and gives the event to the database late
 twice, and the second time it changes nothing.
 
 No clock, no network and no database here. An event has `name`, `id`, `at` (when it arrived) and what its method below
-reads. `sent`: the `Copy` that phones got when it was decided from memory. That decision is worth nothing later:
-the event is decided again, by what the database has then.
+reads. One that was decided without the database is decided again when that is back, as if it came then. Two things
+stay of the first time: `rang`, the first rings that went out for it, and `sent`, the `Copy` with their words.
 """
 
 from collections.abc import Iterable
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
 from . import rules
@@ -135,22 +135,19 @@ class Book:
 
     # -- keeping it -----------------------------------------------------------------------
 
-    def put(self, push: Push, like: Incident | None) -> None:
-        """A push from the memory of this process. `like` is its alarm there."""
+    def put(self, push: Push) -> None:
+        """What became of a push that this process sent. One that is another ring in the book was planned without the
+        database, and counts for nothing."""
         one = self.open.get(push.alarm_id)
         if one is None:
-            if like is None:
-                return
-            one = Incident(
-                like.alarm_id, like.number, like.mode, like.kind, like.opened_at, like.seen_at, like.dispatched_at
-            )
-            one.rings = like.rings
-            self.open[push.alarm_id] = one
+            return
+        known = one.pushes.setdefault(push.key, replace(push))  # it can have begun while the database decided its event
+        if known.r != push.r:
+            return
         one.rev = max(one.rev, push.rev)
-        known = one.pushes.get(push.key)
-        if known is None:
-            one.pushes[push.key] = push
-        elif known.outcome == rules.PENDING or push.outcome == rules.SENT:
+        if known.outcome == rules.PENDING or push.outcome == rules.SENT:
+            if push.outcome == rules.SENT:  # the words that the phone has
+                known.rev = max(known.rev, push.rev) if known.outcome == rules.SENT else push.rev
             known.outcome = push.outcome
             known.http_status, known.duration_ms = push.http_status, push.duration_ms
             if known.owner == push.owner:
@@ -245,9 +242,10 @@ class Book:
             return [Reply(self._intake_result(one))]
         one.origin = one.origin or event["source"]
         sent: Copy | None = event.get("sent")
+        rang: list[Push] = event.get("rang", [])
         before = one.rev
-        if sent:
-            one.rev = max(one.rev, sent.rev) + 1
+        if sent and rang:
+            one.rev = max(one.rev, sent.rev, *(p.rev for p in rang)) + 1
         content = self._content(one, event)
         codes = list(dict.fromkeys(rules.code(c) for c in event["codes"])) or [""]
         new, rev, notes = [c for c in codes if c not in one.called], before, len(one.notes)
@@ -299,9 +297,9 @@ class Book:
         for text in why:
             phones = sum(1 for p in pushes if p.device_id and p.kind not in rules.FOLLOWS)
             _note(one, f"{text} ({phones} Handys)", now)
-        if sent:
-            pushes += one.correct(directory, event["id"], sent.content, pushes, now)
-        orders = self._order(one, pushes, rev, now, sent=sent.rev if sent else 0)
+        if sent and rang:
+            pushes = one.adopt(directory, event["id"], pushes, rang, sent.content, now)
+        orders = self._order(one, pushes, rev, now, sent=sent.rev if sent and rang else 0)
         return [*orders, *self._tell(one, notes, bool(new), now), Reply(self._intake_result(one))]
 
     def _tell(self, one: Incident, notes: int, decided: bool, now: float) -> list[Tell]:
@@ -336,24 +334,21 @@ class Book:
     def _opened(self, event: Event, now: float) -> Incident:
         """The alarm that a source means. An `occurrence` is its id, whatever its number is. Without one it is the last
         alarm with the number, until INCIDENT_TTL_S after its last word. A message never stands for an alarm."""
-        number, occurrence, sent = event["number"], event.get("occurrence"), event.get("sent")
+        number, occurrence = event["number"], event.get("occurrence")
+        known = event["sent"].alarm_id if event.get("rang") else None  # phones have it by this id
         message = event["kind"] == rules.MESSAGE
         alike = [o for o in self.open.values() if (o.kind == rules.MESSAGE) == message and not o.ordered]
         one: Incident | None
-        if sent and sent.alarm_id in self.open:  # phones know it by this id
-            one = self.open[sent.alarm_id]
-        elif occurrence:
-            one = self.open.get(occurrence)
+        if own := known or occurrence:
+            one = self.open.get(own)
         else:
             same = [o for o in alike if o.number == number and now - o.seen_at <= INCIDENT_TTL_S]
             one = max(same, key=lambda o: o.opened_at, default=None)
         if one is None:
-            alarm_id = occurrence or rules.numbered_id(event["kind"], number, event["at"])
+            alarm_id = own or rules.numbered_id(event["kind"], number, event["at"])
             one = Incident(alarm_id, number, self.mode, event["kind"], event["at"], now, event["dispatched_at"])
             one.rings = self.rings
             self.open[alarm_id] = one
-        elif not one.content:  # known by its pushes only (`put`)
-            one.dispatched_at = event["dispatched_at"]
         one.seen_at = now
         return one
 
@@ -467,17 +462,16 @@ class Book:
     # -- results and recovery ---------------------------------------------------------------
 
     def _on_take(self, event: Event, directory: Directory, now: float) -> Done:
-        """What no process does any more, and the checks that are due. The memory of one process does not
-        know what another one sent: from it only its own are tried again, or ring again. `holds`: the pushes that
-        this process is sending."""
+        """What no process does any more, and the checks that are due. `holds`: the pushes that this process is
+        sending. Without the database (`memory`) it knows only of its own."""
         done: Done = []
         for key in event["holds"]:
             push = one.pushes.get(key) if (one := self.open.get(key[0])) else None
             if push and push.outcome == rules.PENDING and (push.owner == self.owner or push.until <= now):
                 push.owner, push.until = self.owner, now + LEASE_S
         for one in [o for o in self.open.values() if o.mode == self.mode]:
-            owner = self.owner if event.get("memory") else ""
-            if pushes := [*one.take(directory, now, owner), *one.ring_again(directory, now, owner)]:
+            pushes = one.take(directory, now, self.owner if event.get("memory") else "")
+            if pushes := [*pushes, *one.ring_again(directory, now)]:
                 done += self._order(one, pushes, one.rev, now, again=True)
             if one.check_at and one.check_at <= now:
                 # One that Google does not take for minutes is not waited for: IT hears of it.

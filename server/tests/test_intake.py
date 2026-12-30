@@ -241,7 +241,7 @@ async def test_an_alarm_for_test_groups_only_is_a_test_until_a_real_code_comes(s
     assert (await dora.get("/api/crew/alarms")).json()[0]["kind"] == "test"
     assert (await send(fire("RIC-T", "RIC-1")))["alarm_id"] == got["alarm_id"]
     # whoever took it for a test hears it again
-    assert google.rings() == [("anna", 1), ("beat", 1), ("dora", 2)]
+    assert google.rings() == [("anna", 1), ("beat", 1), ("dora", 11)]
     assert (await dora.get("/api/crew/alarms")).json()[0]["kind"] == "alarm"
     await send(fire("RIC-T", "RIC-9"), "A-2")
     assert len(google.took()) == 4

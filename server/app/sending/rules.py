@@ -14,7 +14,7 @@ import hashlib
 import json
 import os
 from collections.abc import Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -40,6 +40,9 @@ AGAIN_GAP_S = 30
 # ⚠️ The first format with `r`, ENDED and a second ring (`Device.proto`). An older app gets a push signed without `r`,
 # which every app can open, and none of the others: it rings for what it cannot open or does not know.
 R_PROTO = 2
+
+# An update waits so long for the alarm that is on its way to the same phone, and then looks again.
+UPDATE_WAITS_S = 3
 
 # The part of an event's id that every push of it has in its `event`; a mark can follow.
 EVENT_ID = 29
@@ -125,6 +128,11 @@ class Directory:
         return frozenset(p for p, rings in self.people.items() if rings)
 
 
+def next_call(r: int) -> int:
+    """The first ring of the call after the one with `r`."""
+    return (r - 1) // 10 * 10 + 11
+
+
 def code(name: str) -> str:
     return name.strip().casefold()
 
@@ -139,8 +147,10 @@ class Push:
     (`device_id` None). `at` is when its event arrived. While it is `pending`, only the process
     `owner` sends it, until `until`.
 
-    `r` counts the rings of a phone for one alarm: it sounds only for a higher one than it knows. So a push that is
-    sent again keeps its `r`, whatever became of the text since. `phone`: `Device.kept` of then."""
+    `r` names the ring of a phone for one alarm: it sounds only for a higher one than it knows. Calls count in tens: the
+    first ring of a call is 1, 11, 21 …, and its repeats follow it. So the phone knows a new call from a repeat, which
+    stays silent where somebody answered. A push that is sent again keeps its `r`, whatever became of the text since.
+    `phone`: `Device.kept` of then."""
 
     event: str
     alarm_id: str
@@ -167,6 +177,11 @@ class Push:
     def again(self) -> bool:
         """One more ring for an iPhone that has rung (`Incident.ring_again`)."""
         return "+" in self.event
+
+    @property
+    def first(self) -> bool:
+        """The first ring of a call. Only these go out while the database is away."""
+        return self.kind not in FOLLOWS and not self.again
 
     @property
     def refused(self) -> bool:
@@ -259,7 +274,7 @@ class Incident:
         }
 
     def _ring_numbers(self, phones: Iterable[Phone]) -> dict[Phone, int]:
-        """`r` for a new order: a phone whose push failed gets the same one again, any other the next one. The number
+        """`r` for a new call: a phone whose push failed gets the same one again, any other the next ten. The number
         belongs to the phone, not to its owner."""
         of: dict[str | None, list[Push]] = {}
         for p in self.pushes.values():
@@ -270,7 +285,7 @@ class Incident:
             last = max(of.get(device_id, ()), key=lambda p: p.r, default=None)
             again = last and last.person_id == person and last.kind == self.kind
             again = again and last and last.outcome not in (PENDING, *_GOT)
-            numbers[person, device_id] = 1 if last is None else last.r + (0 if again else 1)
+            numbers[person, device_id] = 1 if last is None else last.r if again else next_call(last.r)
         return numbers
 
     def _add(
@@ -369,31 +384,54 @@ class Incident:
         wait stop (`take`)."""
         self.closed_at, self.closed_by = at, by
         self._next_rev(now)
-        return self._say_end(directory, event, at)
+        return self._say_end(directory, event, at, self.holders())
 
-    def _say_end(self, directory: Directory, event: str, at: float) -> list[Push]:
-        newest, holders = self.newest(), self.holders()
+    def _say_end(self, directory: Directory, event: str, at: float, who: set[Phone]) -> list[Push]:
+        newest = self.newest()
         phones: dict[Phone, int] = {}
         for d in directory.devices:
-            if (phone := (d.person_id, d.device_id)) in holders and d.proto >= R_PROTO:
+            if (phone := (d.person_id, d.device_id)) in who and d.proto >= R_PROTO:
                 phones[phone] = newest[phone].r if phone in newest else 1
         return self._add(ENDED, phones, event, at, r=phones, directory=directory)
 
-    def correct(
-        self, directory: Directory, event: str, said: dict[str, Any], new: Iterable[Push], now: float
+    def adopt(
+        self, directory: Directory, event: str, new: list[Push], rang: list[Push], said: dict[str, Any], now: float
     ) -> list[Push]:
-        """Phones got the words `said` from the memory of a process that did not know the state of now: without a tone
-        they hear what holds. `new`: pushes that bring it already."""
+        """What is still to send of the call `new`, after `rang` went out for the same event without the database, with
+        the words `said`. A ring stands for one of the call when its kind and its `r` are the same; else the phone does
+        not sound for that `r` any more, and the call takes a higher one. A phone that got other words, or an alarm that
+        is over, hears so without a tone."""
+        # Not only of `new`: the database can have taken the event before, and its answer got lost.
+        call = {(p.person_id, p.device_id): p for p in self.pushes.values() if p.event == event and p.first}
+        told: set[Phone] = {(p.person_id, p.device_id) for p in new if p.kind in FOLLOWS}
+        done: set[PushKey] = set()
+        got: set[Phone] = set()
+        newest = self.newest()
+        for ring in rang:
+            phone: Phone = (ring.person_id, ring.device_id)
+            if ring.outcome != PENDING and not ring.maybe_there:
+                continue
+            if (mine := call.get(phone)) is None:
+                if phone not in newest:  # nobody calls it now, but it rang
+                    self.pushes[ring.key] = replace(ring)
+                    self._may_see({ring.person_id})
+            elif (mine.kind, mine.r) == (ring.kind, ring.r):
+                if mine.outcome == PENDING:
+                    self.pushes[mine.key] = replace(ring)
+                    done.add(mine.key)
+            elif mine.outcome == PENDING:
+                mine.r = max(mine.r, next_call(ring.r))
+                continue
+            got.add(phone)
         event = f"{event[:EVENT_ID]}~"
+        words: list[Push] = []
         if self.closed_at is not None:
-            return self._say_end(directory, event, now)
-        if said == self.content:
-            return []
-        newest, has_it = self.newest(), {(p.person_id, p.device_id) for p in new}
-        phones: dict[Phone, int] = {
-            phone: newest[phone].r for phone in self._known(directory, newest) if phone not in has_it
-        }
-        return self._add(UPDATE, phones, event, now, r=phones, directory=directory)
+            words = self._say_end(directory, event, now, got)
+        elif said != self.content:
+            newest = self.newest()
+            phones: dict[Phone, int] = {x: newest[x].r for x in self._known(directory, newest) if x in got - told}
+            words = self._add(UPDATE, phones, event, now, r=phones, directory=directory)
+        return [*(p for p in new if p.key not in done), *words]
 
     def _remember(self, directory: Directory) -> None:
         """For `reason`. Whose phones were called, and who left the roster since, keeps the earlier one."""
@@ -438,11 +476,17 @@ class Incident:
             phone = (push.person_id, push.device_id)
             last = newest.get(phone)
             if push.kind == UPDATE:
-                has = last is not None and last.outcome == SENT  # one that is still to come has the new words
+                if last is not None and last.outcome == PENDING and self.closed_at is None and now - push.at <= TTL_S:
+                    # Nobody knows yet which words the phone gets.
+                    push.until = now + UPDATE_WAITS_S
+                    continue
+                has = last is not None and last.rev < push.rev
             else:
                 has = phone in holders if push.kind == ENDED else last is push
             counts = has and followed.get(phone, 0) <= push.rev if push.kind in FOLLOWS else has
             counts = counts and self.wants(push, directory)
+            if push.duration_ms is None:
+                push.duration_ms = int((now - push.at) * 1000)  # its process may have sent it: `maybe_there`
             if now - push.at > TTL_S:
                 push.outcome = EXPIRED
             elif not counts:
@@ -468,8 +512,7 @@ class Incident:
 
     def next_rings(self) -> list[tuple[float, Push]]:
         """When each iPhone that rang rings once more, and that push. The number of rings and the TTL_S are those of the
-        call that rang it: a test that becomes real, or a group called later, has its own. So `r` can be higher than
-        `rings`."""
+        call that rang it: a test that becomes real, or a group called later, has its own."""
         if self.rings < 2 or self.kind != ALARM or self.closed_at is not None:
             return []
         of: dict[Phone, list[Push]] = {}
@@ -488,17 +531,17 @@ class Incident:
                 # The same event for the same ring: two processes that both make it make one.
                 event = f"{first.event[:EVENT_ID]}+{more}"
                 ring = Push(event, self.alarm_id, self.rev, ALARM, first.person_id, first.device_id, first.at)
-                ring.owner, ring.phone, ring.r = first.owner, first.phone, max(p.r for p in theirs) + 1
+                ring.owner, ring.phone, ring.r = first.owner, first.phone, first.r + more
                 due.append((at, ring))
         return due
 
-    def ring_again(self, directory: Directory, now: float, owner: str = "") -> list[Push]:
-        """The rings that are due: only for phones that `owner` rang, when it is given. The one of somebody who does
-        not need it any more is written down too, as SUPERSEDED."""
+    def ring_again(self, directory: Directory, now: float) -> list[Push]:
+        """The rings that are due. The one of somebody who does not need it any more is written down too, as
+        SUPERSEDED."""
         devices = {(d.person_id, d.device_id): d for d in directory.devices}
         new = []
         for due, push in self.next_rings():
-            if due > now or (owner and push.owner != owner):
+            if due > now:
                 continue
             phone = devices.get((push.person_id, push.device_id or ""))
             if now - push.at > TTL_S:

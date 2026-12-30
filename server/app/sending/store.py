@@ -115,7 +115,7 @@ class Store:
 
     async def step(self, events: Sequence[Event], results: Iterable[Push], memory: Book) -> Step:
         """Apply `events` after the `results` of pushes that this process sent. Returns the open alarms as they are
-        now, and what each event asks for."""
+        now, and what each event asks for. `memory` says whose step it is."""
         results = list(results)
         book = Book(memory.owner, memory.mode, memory.rings)
         async with self.session() as session:
@@ -145,7 +145,7 @@ class Store:
             pushes = await _pushes(session, book) if alarms else {}
 
             for push in results:
-                book.put(push, memory.open.get(push.alarm_id))
+                book.put(push)
             done = [book.apply(event, directory, now) for event in events]
             for each in (each for part in done for each in part):
                 if isinstance(each, Order) and each.copy:

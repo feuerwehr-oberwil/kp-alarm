@@ -25,7 +25,7 @@ def decrypt(data: dict[str, str], key: str = PAYLOAD_KEY) -> dict[str, Any]:
 
 class Google:
     """``answers[name]``: what the next pushes for the phone ``token-<name>`` get, then 200. ``hangs``: names whose
-    pushes get no answer. ``lost``: names whose phone gets the push while the answer to us is lost. ``told``: the notices for IT."""
+    pushes wait before the phone gets them. ``lost``: names whose phone gets the push while the answer to us is lost. ``told``: the notices for IT."""
 
     def __init__(self, account: str) -> None:
         self._account = account
@@ -102,8 +102,8 @@ class Google:
         assert request.headers["authorization"] == "Bearer google"
         message = json.loads(request.content)["message"]
         name = message["token"].removeprefix("token-")
-        if name in self.hangs:
-            await asyncio.sleep(3600)
+        while name in self.hangs:  # noqa: ASYNC110 — a test sets it anew
+            await asyncio.sleep(0.01)
         if waiting := self.answers.get(name):
             code, body = waiting.pop(0)
             return httpx.Response(code, json=body)

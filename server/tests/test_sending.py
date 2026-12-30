@@ -451,7 +451,7 @@ async def test_checks_leave_room_for_an_alarm(client, google, village):
 
 async def test_only_a_first_ring_waits_for_nothing_else(client, google, village, monkeypatch):
     """Every place for checks, repeats and updates is taken by slow ones."""
-    monkeypatch.setattr(ringing.sender(), "_background", asyncio.Semaphore(0))
+    monkeypatch.setattr(ringing.sender(), "_places", sending._Places(0))
     await put(client, "RIC-1")
     await until(lambda: len(google.messages) == 2)
     await put(client, "RIC-1", address="Beispielweg 2")
@@ -459,6 +459,28 @@ async def test_only_a_first_ring_waits_for_nothing_else(client, google, village,
     await until(lambda: len(google.messages) > 2)
     await asyncio.sleep(0.2)
     assert google.took() == [("anna", "alarm"), ("beat", "alarm"), ("carla", "alarm")]
+
+
+async def test_the_end_goes_before_everything_that_waits():
+    """Slow checks leave places free, and when all are taken the order counts, not who came first."""
+    places, order, leave = sending._Places(sending.BACKGROUND), [], asyncio.Event()
+
+    async def one(kind: str) -> None:
+        async with places.one(kind):
+            order.append(kind)
+            await leave.wait()
+
+    kinds = ("check", "alarm", "update", "ended")
+    async with asyncio.TaskGroup() as tasks:
+        for kind in kinds:
+            for _ in range(sending.BACKGROUND):
+                tasks.create_task(one(kind))
+        await until(lambda: len(order) == sending.BACKGROUND)
+        await asyncio.sleep(0)
+        assert all(kind in order for kind in kinds)
+        order.clear()
+        leave.set()
+    assert order == sorted(order, key=lambda kind: sending.ORDER[kind])
 
 
 async def test_the_next_process_sends_what_a_shutdown_left(client, google, monkeypatch):
