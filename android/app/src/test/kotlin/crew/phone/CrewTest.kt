@@ -237,6 +237,19 @@ class CrewTest {
         assertNull("it does not say that it is a test", CrewAlarms.ringNote(context, CrewStore.ringing(context)!!).extras.getString(Notification.EXTRA_SUB_TEXT))
     }
 
+    @Test fun `«Gehört» pressed when the test became real says nothing, and the ring goes on`() {
+        reply = { CrewReply(0) }
+        receive(push("test"))
+        val old = CrewAlarms.ringNote(context, CrewStore.ringing(context)!!)
+        receive(push(rev = 101, r = 11))
+        press(old, "Gehört")
+        assertNull(alarm()!!.answer)
+        assertTrue(CrewStore.words(context).none { it.key == "answer:a" })
+        assertEquals("a", ringing())
+        press(CrewAlarms.ringNote(context, CrewStore.ringing(context)!!), "Komme")
+        assertEquals("coming", alarm()!!.answer)
+    }
+
     @Test fun `an answer does not wait for a Keystore that hangs`() {
         receive(push())
         val vault = CrewStore.vault
@@ -907,6 +920,24 @@ class CrewTest {
         assertEquals("Du kommst" to context.getColor(R.color.crew_text), page())
     }
 
+    @Test fun `an answer that nobody sends any more still looks unsent, until the next one`() {
+        fun notice() = notice("a")!!.extras.getString(Notification.EXTRA_SUB_TEXT)
+        reply = { CrewReply(0) }
+        receive(push())
+        CrewAlarms.answer(context, "a", CrewStore.COMING)
+        val word = CrewStore.words(context).single { it.key == "answer:a" }
+        CrewStore.done(context, word)
+        CrewStore.say(context, word.key, word.body, now - CrewStore.WORD_MS - 1)
+        CrewSync.round(context)
+        assertTrue(CrewStore.words(context).none { it.key == "answer:a" })
+        receive(push("update", rev = 101, title = "Neu"))
+        assertEquals("Du kommst – noch nicht gesendet", notice())
+        reply = { fine() }
+        CrewAlarms.answer(context, "a", CrewStore.NOT_COMING)
+        assertTrue(CrewSync.round(context))
+        assertEquals("Du kommst nicht", notice())
+    }
+
     @Test fun `the phone shows the answer the station holds, not the one it sent`() {
         receive(push())
         reply = { CrewReply(200, """{"my_answer":"not_coming"}""") }
@@ -1115,6 +1146,25 @@ class CrewTest {
         assertTrue(daily.isPersisted && daily.intervalMillis == 24 * 3600_000L)
         CrewPhone.clear(context)
         assertTrue("without a member nothing asks", jobs.allPendingJobs.none { it.isPeriodic })
+    }
+
+    @Test fun `an updated app that only a push starts rings, and then tells its build once`() {
+        CrewStore.say(context, "device:", JSONObject())
+        assertTrue(CrewSync.round(context))
+        CrewStore.confirmed(context, CrewStore.confirmed(context)!!.substringBeforeLast(' '))
+        val jobs = context.getSystemService(android.app.job.JobScheduler::class.java)
+        CrewSync.clear(context)
+        synchronized(asked) { asked.clear() }
+        fun devices() = synchronized(asked) { asked.filter { it.second.startsWith("devices/") } }
+        reply = { if (it.startsWith("devices/")) assertEquals("the ring first", "a", ringing()); fine() }
+        receive(push())
+        assertTrue(rang())
+        waitFor { CrewSync.registered(context) && devices().isNotEmpty() }
+        assertEquals(BuildConfig.VERSION_CODE, devices().single().body().getInt("build"))
+        assertTrue(jobs.allPendingJobs.any { it.isPeriodic })
+        receive(push(rev = 101, r = 2))
+        assertTrue(CrewSync.round(context))
+        assertEquals(1, devices().size)
     }
 
     @Test fun `the phone's name is maker and model, once each`() {

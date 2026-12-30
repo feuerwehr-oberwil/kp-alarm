@@ -235,11 +235,11 @@ final class CrewBoxTests: XCTestCase {
         // changed while the first one is on its way: the late word about it does not settle the new one
         // …also when the clock went back an hour, and the station still gets a later time
         box.answer("../x/1", "not_coming", at: now.addingTimeInterval(-3600), clock: nil)
-        box.settle(first.name, count: first.count)
+        box.settle(first.name, press: first.press)
         let second = try XCTUnwrap(box.waiting(now: now).first)
         XCTAssertEqual(String(decoding: second.body, as: UTF8.self), #"{"answer":"not_coming","at":"2026-12-29T11:00:00.126Z"}"#)
         XCTAssertEqual(box.answer("../x/1")?.sent, false)
-        box.settle(second.name, count: second.count)
+        box.settle(second.name, press: second.press)
         XCTAssertEqual(box.answer("../x/1")?.sent, true)
         XCTAssertEqual(box.unsent().count, 0)
         XCTAssertEqual(box.answer("../x/1")?.answer, "not_coming", "the page still shows it")
@@ -247,7 +247,8 @@ final class CrewBoxTests: XCTestCase {
 
     func testRefusedAnswerIsNotSentAndNotTriedAgain() throws {
         box.answer("a", "coming", at: now, clock: nil)
-        box.settle(try XCTUnwrap(box.waiting(now: now).first).name, count: 1, refused: true)
+        let waiting = try XCTUnwrap(box.waiting(now: now).first)
+        box.settle(waiting.name, press: waiting.press, refused: true)
         XCTAssertTrue(box.waiting(now: now).isEmpty)
         XCTAssertEqual([box.answer("a")?.sent, box.answer("a")?.refused], [false, true])
         box.answer("a", "not_coming", at: now, clock: nil)
@@ -267,7 +268,7 @@ final class CrewBoxTests: XCTestCase {
             XCTAssertEqual(try XCTUnwrap(clock.time(phone(-10), phone: phone(0), running: 500)).timeIntervalSince(now), -10, accuracy: 0.01)
             XCTAssertEqual(clock.time(phone(99), phone: phone(0), running: 500), now, "never in the station's future")
             let sent = try XCTUnwrap(box.waiting(now: phone(0)).first { $0.path.contains(CrewCall.answer(id)!) })
-            XCTAssertGreaterThan(sent.count, held.count)
+            XCTAssertNotEqual(sent.press, held.press)
             XCTAssertGreaterThan(sent.at, held.at)
             XCTAssertTrue(CrewBox.Waiting.stale(held.mark, [sent]), "iOS gives it back before the newer one goes")
             XCTAssertFalse(CrewBox.Waiting.stale(sent.mark, [sent]) || CrewBox.Waiting.stale("back", [sent]))
@@ -283,7 +284,7 @@ final class CrewBoxTests: XCTestCase {
         box.correct(ahead)
         let exact = try XCTUnwrap(box.answer("a"))
         XCTAssertEqual(exact.at.timeIntervalSince(start), -3600, accuracy: 1)
-        XCTAssertGreaterThan(exact.count, raw.count, "what iOS holds with the old time is stale")
+        XCTAssertNotEqual(exact.press, raw.press, "what iOS holds with the old time is stale")
         box.correct(ahead)
         XCTAssertEqual(box.answer("a")?.at, exact.at, "once")
         // a later press, made after a restart of the phone: not known again, and still newer when it is
@@ -294,17 +295,38 @@ final class CrewBoxTests: XCTestCase {
     }
 
     /// The order is one per alarm: a press for another alarm changes nothing here.
-    func testEachAlarmCountsItsOwnPresses() {
+    func testEachAlarmHasItsOwnOrder() {
         box.answer("a", "coming", at: now, clock: nil)
         box.answer("b", "not_coming", at: now.addingTimeInterval(-60), clock: nil)
         box.answer("b", "coming", at: now.addingTimeInterval(-50), clock: nil)
-        XCTAssertEqual([box.answer("a")?.count, box.answer("b")?.count], [1, 2])
+        XCTAssertEqual(box.answer("a")?.at, now)
         XCTAssertEqual(box.answer("b")?.at, now.addingTimeInterval(-50))
+    }
+
+    /// «Gehört» is still on its way when the test becomes real and the member answers that.
+    func testTheAnswerToATestSettlesNoRealOne() throws {
+        box.answer("a", "coming", at: now, clock: nil)
+        let test = try XCTUnwrap(box.waiting(now: now).first)
+        box.forgetOpened("a", answer: true)
+        box.answer("a", "not_coming", at: now, clock: nil)
+        box.settle(test.name, press: test.press, holds: "coming")
+        XCTAssertEqual(box.answer("a")?.answer, "not_coming")
+        XCTAssertEqual(box.answer("a")?.sent, false)
+        XCTAssertTrue(CrewBox.Waiting.stale(test.mark, box.waiting(now: now)))
+    }
+
+    func testAnAnswerTakesNoNoticeOfANewerRing() throws {
+        func push(_ r: String) throws -> CrewPush { try XCTUnwrap(CrewPush(["v": "1", "id": "a", "rev": "9", "k": "alarm", "r": r])) }
+        XCTAssertEqual(try ["", "1", "3", "11"].map { try push($0).answered(3) }, [true, true, true, false])
+        var alarm = CrewAlarm.after(try push("11"), .init(title: "Brand"), known: nil)
+        alarm.shown(try push("12"), rang: true)
+        XCTAssertEqual(alarm.newest, 12)
     }
 
     func testTheStationsAnswerCounts() throws {
         box.answer("a", "coming", at: now, clock: nil)
-        box.settle(try XCTUnwrap(box.waiting(now: now).first).name, count: 1, holds: CrewCall.holds(Data(#"{"id":"a","my_answer":"not_coming"}"#.utf8)))
+        let waiting = try XCTUnwrap(box.waiting(now: now).first)
+        box.settle(waiting.name, press: waiting.press, holds: CrewCall.holds(Data(#"{"id":"a","my_answer":"not_coming"}"#.utf8)))
         XCTAssertEqual(box.answer("a")?.answer, "not_coming")
         XCTAssertNil(CrewCall.holds(Data(#"{"my_answer":null}"#.utf8)))
         XCTAssertNil(CrewCall.holds(Data("<html>".utf8)))
@@ -319,6 +341,7 @@ final class CrewBoxTests: XCTestCase {
         XCTAssertFalse(box.registered(loud), "on again without a network")
         box.told(muted)
         XCTAssertFalse(box.registered(loud))
+        XCTAssertFalse(box.registered(.init(build: 2, token: "t", muted: true, checks: [:])), "the app was updated")
         box.told(.init(token: nil, muted: false, checks: [:]))
         XCTAssertFalse(box.registered(.init(token: nil, muted: false, checks: [:])), "no token, no push")
     }
@@ -381,7 +404,7 @@ final class CrewBoxTests: XCTestCase {
         let waiting = try XCTUnwrap(box.waiting(now: now).first)
         XCTAssertEqual(String(decoding: try JSONSerialization.data(withJSONObject: JSONSerialization.jsonObject(with: waiting.body), options: .sortedKeys), as: UTF8.self),
                        #"[{"alarm_id":"a","device_id":"phone-0001","r":2,"rang":true,"received_at":"2026-12-29T11:00:00.125Z","rev":7}]"#)
-        box.settle(waiting.name, count: waiting.count)
+        box.settle(waiting.name, press: waiting.press)
         XCTAssertTrue(box.waiting(now: now).isEmpty)
     }
 

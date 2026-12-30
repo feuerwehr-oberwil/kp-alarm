@@ -119,17 +119,18 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         arrived(push.id, push.rev, keep: true)
     }
 
-    /// The member's word, from the page and from the lock screen; `member` = the sign-in a notice was shown for. It waits for nothing.
-    /// False when it could not be kept; else `kept` follows.
-    static func keep(_ alarm: String, _ answer: String, at: Date, member: String) -> Bool {
+    /// The member's word, from the page and from the lock screen; `r` = the ring it is about, `member` = the sign-in a notice was shown for,
+    /// `heard` = the button said «Gehört», which is no word about an alarm that is no test any more. It waits for nothing.
+    /// False when it is not kept; else `kept` follows.
+    static func keep(_ alarm: String, _ answer: String, r: Int, at: Date, member: String, heard: Bool = false) -> Bool {
         let box = CrewBox(Self.box.folder, member: member)
-        guard box.active, box.answer(alarm, answer, at: at, clock: box.clock) else { return false }
-        CrewNotices.say(alarm, box)
+        guard box.active, !heard || box.alarm(alarm).map({ $0.kind == .test }) ?? true, box.answer(alarm, answer, at: at, clock: box.clock) else { return false }
+        CrewNotices.say(alarm, r, box)
         return true
     }
     /// The rest of it, up to the station.
-    @MainActor static func kept(_ alarm: String, _ answer: String) async {
-        CrewNotices.remove(alarm)
+    @MainActor static func kept(_ alarm: String, _ answer: String, r: Int) async {
+        CrewNotices.remove(alarm, r)
         tell("answer", ["alarmId": alarm, "answer": answer, "sent": false])
         await CrewSender.shared.flush()
     }
@@ -143,6 +144,8 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
     @MainActor static func report() async -> Bool {
         let done = Flag()
         Task {
+            // first: an answer that iOS cut off on its way would wait here until somebody opens the app
+            await CrewSender.shared.handOver()
             done.good = await register(asking: false)
             done.up = true
         }
@@ -205,7 +208,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
     /// What the station should know of this phone now.
     private static func present() async -> CrewBox.Told {
         let checks = await Self.checks(), setup = box.setup
-        return .init(token: setup.token, muted: setup.muted ?? false, checks: checks)
+        return .init(build: build, token: setup.token, muted: setup.muted ?? false, checks: checks)
     }
 
     /// Only where the station does not know the present state yet. After what is under way.
@@ -366,11 +369,12 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
 
     @objc func answer(_ call: CAPPluginCall) {
         guard let alarm = call.getString("alarmId"), let answer = call.getString("answer"), CrewBox.answers.contains(answer) else { return call.reject("No answer", "failed") }
-        let box = Self.box.mine
+        // a page that never heard of a ring means all of them
+        let box = Self.box.mine, r = box.alarm(alarm)?.newest ?? .max
         // the phone's own moment: only that is by the station's time and after the press before
-        guard Self.keep(alarm, answer, at: Date(), member: box.member) else { return call.reject("Not kept", "failed") }
+        guard Self.keep(alarm, answer, r: r, at: Date(), member: box.member) else { return call.reject("Not kept", "failed") }
         Task { @MainActor in
-            await Self.kept(alarm, answer)
+            await Self.kept(alarm, answer, r: r)
             guard let now = box.answer(alarm) else { return call.reject("Not kept", "failed") }
             call.resolve(["answer": now.answer, "sent": now.sent, "refused": now.refused])
         }

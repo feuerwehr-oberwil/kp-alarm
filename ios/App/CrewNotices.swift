@@ -36,10 +36,10 @@ final class CrewNotices: NSObject, UNUserNotificationCenterDelegate {
         }
         // ⚠️ on the disk at once, before anything that can wait: iOS slows an app that nobody sees down to almost nothing some
         // tenths of a second after it hands this over, and may end it at any moment
-        let answer = response.actionIdentifier, member = response.notification.request.content.userInfo[CrewAlarm.member] as? String ?? ""
-        guard CrewPhone.keep(push.id, answer, at: Date(), member: member) else { return done() }
+        let answer = response.actionIdentifier, r = push.r ?? 0, notice = response.notification.request.content
+        guard CrewPhone.keep(push.id, answer, r: r, at: Date(), member: notice.userInfo[CrewAlarm.member] as? String ?? "", heard: notice.categoryIdentifier == CrewAlarm.testCategory) else { return done() }
         Task {
-            await CrewPhone.kept(push.id, answer)
+            await CrewPhone.kept(push.id, answer, r: r)
             done()
         }
     }
@@ -63,26 +63,27 @@ final class CrewNotices: NSObject, UNUserNotificationCenterDelegate {
     private static func said(_ alarm: String) -> String { "crew.said.\(alarm)" }
     /// The member's answer as a silent notice with the same buttons, in place of the alarm's own. The end of the alarm and a new ring take it
     /// away like those (Notify). Only files and one word to iOS, so it can follow the answer at once.
-    static func say(_ alarm: String, _ box: CrewBox) {
+    static func say(_ alarm: String, _ r: Int, _ box: CrewBox) {
         guard let kept = box.alarm(alarm), let title = kept.said(box.answer(alarm)) else { return }
         let notice = UNMutableNotificationContent()
         (notice.title, notice.body) = (title, [kept.text.title, kept.text.address].filter { !$0.isEmpty }.joined(separator: "\n"))
         (notice.categoryIdentifier, notice.threadIdentifier, notice.interruptionLevel) = (CrewAlarm.category, alarm, .passive)
-        notice.userInfo = ["v": "1", "id": alarm, "rev": "\(kept.rev)", "k": CrewPush.Kind.alarm.rawValue, CrewAlarm.member: box.member]
+        notice.userInfo = ["v": "1", "id": alarm, "rev": "\(kept.rev)", "r": "\(min(r, kept.newest))", "k": CrewPush.Kind.alarm.rawValue, CrewAlarm.member: box.member]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: said(alarm), content: notice, trigger: nil))
     }
     /// The station has decided on the answer. One that somebody swiped away stays away.
     static func sayAgain(_ alarm: String, _ box: CrewBox) {
         UNUserNotificationCenter.current().getDeliveredNotifications { shown in
-            if shown.contains(where: { $0.request.identifier == said(alarm) }) { say(alarm, box) }
+            guard let old = shown.first(where: { $0.request.identifier == said(alarm) }) else { return }
+            say(alarm, CrewPush(old.request.content.userInfo)?.r ?? 0, box)
         }
     }
 
-    /// Takes the notices of an alarm away, and the tone with them. What the member said stays.
-    static func remove(_ alarm: String) {
+    /// Takes the notices of an alarm up to its ring `r` away, and the tone with them. What the member said stays.
+    static func remove(_ alarm: String, _ r: Int) {
         let center = UNUserNotificationCenter.current()
         center.getDeliveredNotifications { shown in
-            center.removeDeliveredNotifications(withIdentifiers: shown.filter { CrewPush($0.request.content.userInfo)?.id == alarm && $0.request.identifier != said(alarm) }.map(\.request.identifier))
+            center.removeDeliveredNotifications(withIdentifiers: shown.filter { CrewPush($0.request.content.userInfo).map { $0.id == alarm && $0.answered(r) } ?? false && $0.request.identifier != said(alarm) }.map(\.request.identifier))
         }
     }
     /// The station ended the sign-in while nobody looked at the app: one silent notice, until the app is open.

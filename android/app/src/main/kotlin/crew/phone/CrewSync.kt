@@ -86,6 +86,19 @@ object CrewSync {
         context.getSystemService(JobScheduler::class.java).schedule(JobInfo.Builder(DAILY, ComponentName(context, CrewJob::class.java))
             .setPeriodic(24 * 3600_000L).setPersisted(true).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build())
     }
+    /**
+     * After an update of the app the station has to hear which build this is, or it goes on in the form of the old one. ⚠️ Xiaomi does
+     * not start an updated app, so every push and every round looks. Whether there is something to say.
+     */
+    private fun renew(context: Context): Boolean = synchronized(CrewAlarms) {
+        if (!CrewStore.active(context)) return false
+        if (context.getSystemService(JobScheduler::class.java).getPendingJob(DAILY) == null) daily(context)
+        val build = CrewStore.confirmed(context)?.substringAfterLast(' ')
+        if (build == null || build == "${BuildConfig.VERSION_CODE}") return false
+        if (CrewStore.words(context).none { it.key == "device:" }) CrewStore.say(context, "device:", JSONObject())
+        true
+    }
+    fun afterUpdate(context: Context) { if (renew(context)) now(context) }
     fun isDaily(job: Int) = job == DAILY
     fun clear(context: Context) = context.getSystemService(JobScheduler::class.java).cancel(DAILY)
 
@@ -123,6 +136,7 @@ object CrewSync {
         // One round is for one member at one station: whoever signs in meanwhile must not say these words.
         val station = StationAddress.chosen(context) ?: return true
         val phone = CrewStore.device(context)
+        renew(context)
         fun ours() = StationAddress.chosen(context) == station && CrewStore.device(context) == phone
         fun once(method: String, path: String, body: String): CrewReply {
             val now = session(station)
@@ -212,7 +226,8 @@ object CrewSync {
         val given = word.body.getString("answer")
         val holds = holds(reply) ?: given
         val said = when (outcome(reply)) {
-            Outcome.LATER -> return
+            // its time is over
+            Outcome.LATER -> return CrewAlarms.givenUp(context, word.alarm)
             Outcome.NEVER -> Said.REFUSED
             Outcome.DONE -> if (holds == given) Said.SENT else Said.OTHER
         }
@@ -263,9 +278,9 @@ object CrewSync {
         return reply
     }
     /** What the station knows of this phone, to see when that is old. */
-    private fun said(checks: JSONObject, muted: Boolean) = "$checks $muted"
+    private fun said(checks: JSONObject, muted: Boolean) = "$checks $muted ${BuildConfig.VERSION_CODE}"
     fun registered(context: Context) = CrewStore.confirmed(context)?.startsWith("true ") == true && CrewStore.words(context).none { it.key == "device:" }
-    /** Whether the checks or the member's switch changed since the station heard of them. */
+    /** Whether the checks, the member's switch or the app changed since the station heard of them. */
     fun outdated(context: Context) = CrewStore.confirmed(context)?.substringAfter(' ') != said(CrewChecks.all(context), CrewStore.muted(context))
 
     private fun request(station: String, session: String, method: String, path: String, body: String): CrewReply {

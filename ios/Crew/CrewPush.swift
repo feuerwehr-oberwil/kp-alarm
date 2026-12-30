@@ -72,6 +72,8 @@ struct CrewPush {
 
     /// The first ring of a call: 1, 11, 21 … The numbers behind it are its repeats.
     var calls: Bool { r.map { $0 % 10 == 1 } ?? false }
+    /// Its notice goes with an answer to ring `r`: the one of a newer ring, whose tone may just begin, stays.
+    func answered(_ r: Int) -> Bool { self.r ?? 0 <= r }
     /// The alarm was only a test so far: it rings, and what the member did with the test says nothing about this.
     func turnsReal(_ known: CrewAlarm?) -> Bool { kind == .alarm && known.map { $0.kind == .test && names($0) } ?? false }
     /// Its words count. The end may have the number of the words before it, and those words do not open the alarm again.
@@ -131,6 +133,8 @@ struct CrewAlarm: Codable, Equatable {
     var call: Int?
     /// the highest `r` whose tone went to iOS, 0 = one without `r`
     var rung: Int?
+    /// the newest ring this phone knows
+    var newest: Int { max(call ?? 0, rung ?? 0) }
     /// the `rev` that came with it
     var rangRev: Int?
     var rang: Bool { rung != nil }

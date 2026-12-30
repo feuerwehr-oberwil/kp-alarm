@@ -94,6 +94,59 @@ final class NotifyTests: XCTestCase {
         }
     }
 
+    /// iOS can call time in the middle of it, also twice: shown once, and the lock is free only when nobody needs it any more.
+    func testTheEndOfTheTimeFreesNoLockInUse() async throws {
+        let service = NotifyService(), box = self.box
+        let push = Lab.push("alarm", "x", rev: 1, key: key)
+        let ask = { (id: String) in UNNotificationRequest(identifier: id, content: push, trigger: nil) }
+        let kept = await withCheckedContinuation { go in
+            service.didReceive(ask("1")) { @Sendable _ in
+                service.serviceExtensionTimeWillExpire()
+                let other = box.lock(wait: 0)
+                if let other { CrewBox.unlock(other) }
+                go.resume(returning: other == nil)
+            }
+        }
+        XCTAssertTrue(kept, "«it rang» is not noted yet")
+        CrewBox.unlock(try XCTUnwrap(box.lock()))
+        XCTAssertEqual(box.alarm("x")?.rang, true)
+
+        // before it got the lock
+        box.save(CrewAlarm(id: "x", rev: 0, kind: .alarm, text: .init(), receivedAt: Date()))
+        let held = try XCTUnwrap(box.lock()), late = NotifyService(), shown = expectation(description: "shown once"), through = expectation(description: "through")
+        DispatchQueue.global().async {
+            late.didReceive(ask("2")) { @Sendable _ in shown.fulfill() }
+            through.fulfill()
+        }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        late.serviceExtensionTimeWillExpire()
+        await fulfillment(of: [shown], timeout: 5)
+        CrewBox.unlock(held)
+        await fulfillment(of: [through], timeout: 10)
+        CrewBox.unlock(try XCTUnwrap(box.lock(wait: 0), "free again"))
+        XCTAssertEqual(box.alarm("x")?.rev, 1)
+        XCTAssertEqual(box.alarm("x")?.rang, false, "the next push rings")
+    }
+
+    /// The app was closed between the button and the network: the next start that nobody sees gives the answer to iOS.
+    func testAnAnswerThatWasCutOffGoesToIosOnTheNextWake() async throws {
+        XCTAssertTrue(box.answer("w", "coming", at: Date(), clock: nil))
+        let mark = try XCTUnwrap(box.waiting().first).mark
+        _ = await CrewPhone.report()
+        let there = await CrewSender.shared.later.allTasks.compactMap(\.taskDescription)
+        XCTAssertTrue(there.contains(mark), "\(there)")
+    }
+
+    /// The notice of a test, pressed when the alarm is real already.
+    func testHeardSaysNothingAboutARealAlarm() async {
+        _ = await shown("test", "h", rev: 1)
+        XCTAssertTrue(CrewPhone.keep("h", "coming", r: 1, at: Date(), member: box.member, heard: true))
+        _ = await shown("alarm", "h", rev: 2, r: "11")
+        XCTAssertFalse(CrewPhone.keep("h", "coming", r: 1, at: Date(), member: box.member, heard: true))
+        XCTAssertNil(box.answer("h"))
+        XCTAssertTrue(CrewPhone.keep("h", "coming", r: 11, at: Date(), member: box.member))
+    }
+
     /// The alarm goes on by a newer word: a late «ended» of before is no end.
     func testAnOldEndBehindANewerAlarm() async {
         _ = await shown("ended", "o", rev: 12)

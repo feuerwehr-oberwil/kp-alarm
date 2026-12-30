@@ -96,8 +96,8 @@ class CrewScreen : Activity() {
     private fun say(id: Int, text: String) = findViewById<TextView>(id).run { this.text = text; visibility = if (text.isBlank()) View.GONE else View.VISIBLE }
 
     private fun answer(answer: String) {
-        val id = alarm?.id ?: return
-        if (CrewAlarms.answer(this, id, answer, member) != null) CrewSync.now(this)
+        val alarm = alarm ?: return
+        if (CrewAlarms.answer(this, alarm.id, answer, member, heard = alarm.test) != null) CrewSync.now(this)
     }
 
     private fun app() {

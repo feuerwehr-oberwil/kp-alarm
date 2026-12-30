@@ -58,12 +58,18 @@ final class NotifyService: UNNotificationServiceExtension {
         let known = box.alarm(push.id), alarm = CrewAlarm.after(push, text, known: known)
         let words = push.words(alarm.text, alarm.kind)
         change { $0.title = words.title; $0.body = words.body; $0.userInfo[CrewAlarm.member] = box.member }
-        if push.turnsReal(known) { box.forgetOpened(push.id, answer: true) }
+        // kept first: from then on «Gehört» on the notice of the test says nothing (CrewPhone · keep)
+        if push.turnsReal(known) { box.save(alarm); box.forgetOpened(push.id, answer: true) }
         let rings = push.rings(known, answered: box.answer(push.id) != nil, opened: box.opened(push.id), muted: muted, now: shared.clock?.now())
         if rings { tone(setup.sound) } else { quiet() }
         if rings, push.calls { box.forgetOpened(push.id, answer: false) }
         box.save(alarm)
         lock.lock()
+        // iOS showed it before this was through: no ring is noted, so the next push rings
+        guard done != nil else {
+            lock.unlock()
+            return free()
+        }
         note = {
             guard box.active, var alarm = box.alarm(push.id) else { return }
             if CrewAlarm.tells(push, rang: rings, known: alarm) { self.report(push, rings, box, secret.pass) }
@@ -83,8 +89,9 @@ final class NotifyService: UNNotificationServiceExtension {
 
     override func serviceExtensionTimeWillExpire() { finish() }
 
-    /// The first call shows it; the second finds nobody waiting. ⚠️ «It rang» is noted only after iOS has the notice: if
-    /// this ends before, the next push for the alarm rings.
+    /// The first call shows it; a second one finds nobody waiting and touches nothing. ⚠️ «It rang» is noted only after iOS has the
+    /// notice: if this ends before, the next push for the alarm rings. The lock is free after the note; without one `didReceive`
+    /// still needs it and frees it.
     private func finish() {
         // signed out or in anew while this ran: the text belongs to nobody here any more
         if let box, !box.active, CrewBox.shared.setup.signedOut || CrewBox.shared.active { signedOut() }
@@ -92,7 +99,6 @@ final class NotifyService: UNNotificationServiceExtension {
         let (show, content, note) = (done, best, self.note)
         done = nil
         lock.unlock()
-        defer { free() }
         guard let show else { return }
         guard let note else { return show(content) }
         // iOS may stop an extension as soon as it has the notice: this asks for the moment the note takes
@@ -100,6 +106,7 @@ final class NotifyService: UNNotificationServiceExtension {
         ProcessInfo.processInfo.performExpiringActivity(withReason: "crew.note") { if !$0 { noted.wait() } }
         show(content)
         note()
+        free()
         noted.signal()
     }
 

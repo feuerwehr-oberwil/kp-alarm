@@ -87,7 +87,7 @@ data class CrewPush(val id: String, val rev: Long, val kind: String, val at: Lon
     /** The alarm as the phone keeps it. */
     fun alarm(context: Context, known: CrewAlarm?, now: Long): CrewAlarm {
         val what = if (kind == ENDED) ENDED else if (kind == "test" || kind == "update" && known?.kind == "test") "test" else "alarm"
-        val before = known?.let { if (turnsReal(it)) it.copy(answer = null, refused = false, opened = false) else it } ?: CrewAlarm(id, rev, what, "", receivedAt = now)
+        val before = known?.let { if (turnsReal(it)) it.copy(answer = null, refused = false, unsent = false, opened = false) else it } ?: CrewAlarm(id, rev, what, "", receivedAt = now)
         val named = if (known == null || names(known)) before.copy(kind = what, call = r.takeUnless { kind == ENDED || kind == "update" } ?: before.call) else before
         // overtaken: the newer text stays
         if (known != null && !newer(known)) return named
