@@ -142,7 +142,12 @@ object CrewSync {
             if (me.status == NOT_OURS) return me
             if (!signedOut(me)) return CrewReply(0)
             // its alarms and buttons go too
-            synchronized(CrewAlarms) { if (ours()) { CrewPhone.clear(context); CrewPhone.tell("state") } }
+            synchronized(CrewAlarms) {
+                if (!ours()) return@synchronized
+                CrewPhone.clear(context)
+                CrewPhone.tell("state")
+                if (!CrewPhone.looked) CrewAlarms.signedOut(context)
+            }
             return CrewReply(NOT_OURS)
         }
         /** Something that has a moment, at `at`. */

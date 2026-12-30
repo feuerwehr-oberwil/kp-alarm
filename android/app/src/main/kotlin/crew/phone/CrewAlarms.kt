@@ -57,6 +57,7 @@ object CrewAlarms {
     private const val RING_ID = 81
     private const val OPEN_ID = 82
     private const val MESSAGE_ID = 83
+    private const val OUT_ID = 84
     /** the messages and the alarms that no longer ring */
     const val NOTICES = "crew-notices"
     /** the ring while the service makes the sound: it needs the whole screen, and no second sound */
@@ -190,7 +191,18 @@ object CrewAlarms {
     /** The app is open: the general alarm said what it had to say. */
     @Synchronized fun opened(context: Context) {
         CrewStore.ringing(context)?.takeIf { it.id.isEmpty() }?.let { end(context, it.token, false) }
-        NotificationManagerCompat.from(context).cancel("", OPEN_ID)
+        NotificationManagerCompat.from(context).run { cancel("", OPEN_ID); cancel(OUT_ID) }
+    }
+
+    /** The station ended the sign-in, and nobody looks at the app: one silent notice says that this phone rings no more. Its page says it
+     *  from then on. */
+    @SuppressLint("MissingPermission") fun signedOut(context: Context) {
+        if (!CrewChecks.mayShow(context)) return
+        noticeChannel(context)
+        NotificationManagerCompat.from(context).notify(OUT_ID, NotificationCompat.Builder(context, NOTICES)
+            .setSmallIcon(R.drawable.ic_stat_alarm).setColor(ContextCompat.getColor(context, R.color.alarm))
+            .setContentTitle(context.getString(R.string.crew_out, context.getString(R.string.app_name))).setContentText(context.getString(R.string.crew_out_text))
+            .setContentIntent(open(context, "")).setAutoCancel(true).setSilent(true).build())
     }
 
     /** The member looks at this alarm: its ring ends, and no repeat of it rings. */
@@ -341,7 +353,11 @@ object CrewAlarms {
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             setBypassDnd(true)
         })
-        manager.createNotificationChannel(NotificationChannel(NOTICES, context.getString(R.string.crew_notices), NotificationManager.IMPORTANCE_DEFAULT).apply {
+        noticeChannel(context)
+    }
+    private fun noticeChannel(context: Context) {
+        if (Build.VERSION.SDK_INT < 26) return
+        context.getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(NOTICES, context.getString(R.string.crew_notices), NotificationManager.IMPORTANCE_DEFAULT).apply {
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         })
     }

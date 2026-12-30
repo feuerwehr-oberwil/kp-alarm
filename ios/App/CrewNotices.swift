@@ -63,6 +63,16 @@ final class CrewNotices: NSObject, UNUserNotificationCenterDelegate {
             center.removeDeliveredNotifications(withIdentifiers: shown.filter { CrewPush($0.request.content.userInfo)?.id == alarm }.map(\.request.identifier))
         }
     }
+    /// The station ended the sign-in while nobody looked at the app: one silent notice, until the app is open.
+    static func signedOut() {
+        let notice = UNMutableNotificationContent()
+        notice.title = "\(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "") klingelt hier nicht mehr"
+        notice.body = "Bitte neu anmelden"
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: out, content: notice, trigger: nil))
+    }
+    static func signedOutSeen() { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [out]) }
+    private static let out = "crew.out"
+
     static func clear() {
         let center = UNUserNotificationCenter.current()
         center.getDeliveredNotifications { shown in

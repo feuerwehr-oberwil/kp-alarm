@@ -37,7 +37,7 @@ final class CrewSender: NSObject {
         if box.active, let station = CrewClock.date(http.value(forHTTPHeaderField: "Date")) { box.clock = CrewClock(station: station) }
         if CrewCall.signedOut(http.statusCode, data) {
             // «who am I» must say it too: a wrong end makes the phone silent
-            if path != CrewCall.me { await over(box) } else if box.active, CrewSecrets.of(box.member)?.pass == pass { CrewPhone.stop() }
+            if path != CrewCall.me { await over(box) } else if box.active, CrewSecrets.of(box.member)?.pass == pass { CrewPhone.ended() }
         }
         return (http.statusCode, data)
     }

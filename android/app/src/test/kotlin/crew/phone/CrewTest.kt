@@ -630,8 +630,12 @@ class CrewTest {
         reply = { code("signed_out") }
         CrewSync.round(context)
         assertNull(ringing())
-        assertEquals(0, shadowOf(manager).size())
         assertFalse(CrewStore.active(context))
+        val said = shadowOf(manager).allNotifications.single()
+        assertEquals("${context.getString(R.string.app_name)} klingelt hier nicht mehr", said.extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("only its own channel, and no ring", listOf(CrewAlarms.NOTICES), manager.notificationChannels.map { it.id })
+        CrewAlarms.opened(context)
+        assertEquals("the page says it now", 0, shadowOf(manager).size())
         press(note, "Komme")
         assertTrue(CrewStore.words(context).isEmpty())
         // only a 401 is the end of a sign-in

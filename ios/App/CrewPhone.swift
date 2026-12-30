@@ -73,6 +73,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
     }
 
     @MainActor private static func inFront() {
+        CrewNotices.signedOutSeen()
         guard box.active else { return }
         // the page shows it now, as after a tap
         if let newest = box.alarms().first {
@@ -270,6 +271,12 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
             await PushToken.shared.forget()
         }
         tell("state")
+    }
+
+    /// The station ended the sign-in (CrewSender).
+    @MainActor static func ended() {
+        stop()
+        if UIApplication.shared.applicationState != .active { CrewNotices.signedOut() }
     }
 
     // MARK: What the page calls

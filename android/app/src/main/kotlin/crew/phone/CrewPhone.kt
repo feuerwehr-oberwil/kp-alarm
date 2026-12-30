@@ -293,6 +293,8 @@ class CrewPhone : Plugin() {
         /** the page, while the app lives */
         @SuppressLint("StaticFieldLeak") private var page: CrewPhone? = null
 
+        /** Somebody looks at the page. */
+        val looked get() = page?.open == true
         fun tell(event: String, id: String? = null) { page?.notifyListeners(event, JSObject().apply { if (id != null) put("id", id) }) }
         /** [refused]: the station does not take it, and nobody tries again. */
         fun answered(id: String, answer: String, sent: Boolean, refused: Boolean = false) { page?.notifyListeners("answer", JSObject().put("alarmId", id).put("answer", answer).put("sent", sent).put("refused", refused)) }
