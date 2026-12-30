@@ -16,7 +16,8 @@ Name, app id and repository name come from `brand.json`, the sounds from `sounds
 
 ## When it rings
 
-`r` in the push alone says whether it is a new ring, `rev` alone which words are the newest. Without `r` it rings.
+`r` in the push alone says whether it is a new ring, `rev` alone which words are the newest. It counts calls in tens:
+1, 11, 21 … starts a call, the numbers behind it repeat it for somebody who did not look yet. Without `r` it rings.
 `push/cases.json` has the cases; both phones run them in their tests, and `push/push_vector.json` is the encrypted push that
 the server and both phones agree on (`node push/make.mjs` writes it).
 

@@ -86,7 +86,9 @@ final class CrewPushTests: XCTestCase {
                 if step.title != nil { data["c"] = "sealed" }
                 let push = CrewPush(data)!, rings: Bool
                 if step.seal != nil || push.kind == .check { rings = push.kind != .ended && push.kind != .check } else {
+                    if push.turnsReal(known) { (answered, opened) = (false, false) }
                     rings = push.rings(known, answered: answered, opened: opened, now: now)
+                    if rings, push.calls { opened = false }
                     if push.kind != .message {
                         known = .after(push, .init(title: step.title ?? ""), known: known, now: now)
                         known?.shown(push, rang: rings)

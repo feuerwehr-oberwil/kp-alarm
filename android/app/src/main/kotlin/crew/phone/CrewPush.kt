@@ -45,10 +45,14 @@ data class CrewPush(val id: String, val rev: Long, val kind: String, val at: Lon
             kind == "update" -> rung < 0 && known?.answer == null
             r == null -> true
             // a repeat is for somebody who did not look yet
-            r > 1 && (known?.answer != null || known?.opened == true) -> false
+            !calls && !turnsReal(known) && (known?.answer != null || known?.opened == true) -> false
             else -> r > rung
         }
     }
+    /** The first ring of a call: 1, 11, 21 … The numbers behind it are its repeats. */
+    val calls get() = r != null && r % 10 == 1L
+    /** The alarm was only a test so far: what the member did with that says nothing about this. */
+    fun turnsReal(known: CrewAlarm?) = known?.test == true && newer(known) && kind !in listOf("test", "update", ENDED)
     /** Its words count. The end of an alarm may have the number of the words before it. */
     private fun newer(known: CrewAlarm) = rev > known.rev || rev == known.rev && kind == ENDED && known.kind != ENDED
 
@@ -77,7 +81,7 @@ data class CrewPush(val id: String, val rev: Long, val kind: String, val at: Lon
     fun alarm(context: Context, known: CrewAlarm?, now: Long): CrewAlarm {
         // overtaken: the newer text stays
         if (known != null && !newer(known)) return known
-        val before = known ?: CrewAlarm(id, rev, kind, "", receivedAt = now)
+        val before = known?.let { if (turnsReal(it)) it.copy(answer = null, refused = false, opened = false) else it } ?: CrewAlarm(id, rev, kind, "", receivedAt = now)
         return before.copy(rev = rev, kind = if (kind == ENDED) ENDED else if (kind == "test" || kind == "update" && known?.kind == "test") "test" else "alarm",
             title = content!!.optString("title").ifBlank { context.getString(R.string.crew_alarm) }, address = content.optString("address"),
             text = content.optString("text"), group = content.optString("group"), lat = content.number("lat"), lng = content.number("lng"))

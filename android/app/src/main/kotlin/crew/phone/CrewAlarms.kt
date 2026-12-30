@@ -93,7 +93,10 @@ object CrewAlarms {
         val move = push.move(known, rings?.let { it.r ?: 0 } ?: -1, CrewStore.serverTime(context))
         if (move == CrewPush.Move.NOTHING) return true
         if (move == CrewPush.Move.MESSAGE) { if (!muted) message(context, push); return true }
-        val alarm = push.alarm(context, known, now)
+        // each call wants its own look
+        val alarm = push.alarm(context, known, now).let { if (move == CrewPush.Move.RING && push.calls) it.copy(opened = false) else it }
+        // «Gehört» for the test must not reach the station as «Ich komme»
+        if (push.turnsReal(known)) CrewStore.words(context).filter { it.key == "answer:${push.id}" }.forEach { CrewStore.done(context, it) }
         // new words for the alarm that rings, whose sound and receipt stay its own
         val words = rings != null && move == CrewPush.Move.SHOW && !alarm.ended
         if (rings != null && !words) quiet(context, rings.token)

@@ -58,8 +58,10 @@ final class NotifyService: UNNotificationServiceExtension {
         let known = box.alarm(push.id), alarm = CrewAlarm.after(push, text, known: known)
         let words = push.words(alarm.text, known, over: alarm.kind == .ended)
         change { $0.title = words.title; $0.body = words.body; $0.userInfo[CrewAlarm.member] = box.member }
+        if push.turnsReal(known) { box.forgetOpened(push.id, answer: true) }
         let rings = push.rings(known, answered: box.answer(push.id) != nil, opened: box.opened(push.id), muted: muted, now: shared.clock?.now())
         if rings { tone(setup.sound) } else { quiet() }
+        if rings, push.calls { box.forgetOpened(push.id, answer: false) }
         box.save(alarm)
         lock.lock()
         note = {

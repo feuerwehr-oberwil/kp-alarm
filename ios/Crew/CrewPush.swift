@@ -70,6 +70,11 @@ struct CrewPush {
         return try? JSONDecoder().decode(Text.self, from: plain)
     }
 
+    /// The first ring of a call: 1, 11, 21 … The numbers behind it are its repeats.
+    var calls: Bool { r.map { $0 % 10 == 1 } ?? false }
+    /// The alarm was only a test so far: what the member did with that says nothing about this.
+    func turnsReal(_ known: CrewAlarm?) -> Bool { kind == .alarm && known.map { $0.kind == .test && rev >= $0.rev } ?? false }
+
     /// `now` = the station's time (CrewClock). Not known, or no time in the push: never old.
     func old(_ now: Date?) -> Bool { ts.flatMap { ts in now.map { $0.timeIntervalSince1970 - ts > Self.fresh } } ?? false }
 
@@ -84,7 +89,7 @@ struct CrewPush {
         case .alarm, .test:
             guard let r else { return true }
             // a repeat is for somebody who did not look yet
-            if r > 1, answered || opened { return false }
+            if !calls, answered || opened { return false }
             return r > known?.rung ?? -1
         // it can overtake its alarm, or stand for one that never came
         case .update: return !(known?.rang ?? false) && !answered

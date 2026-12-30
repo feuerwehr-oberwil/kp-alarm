@@ -30,7 +30,8 @@ GitHub runs the two Mac scripts for a pull request that touches the app, the web
 
 - In doubt it rings: a key that is missing, a text that does not open or a clock nobody knows never make an alarm quiet.
   Such a push changes nothing that the phone keeps. Only `ended` and `check` are silent by their kind alone.
-- `r` in the push alone says whether it is a new ring, `rev` alone which words are the newest. Without `r` it rings. An
+- `r` in the push alone says whether it is a new ring, `rev` alone which words are the newest. It counts calls in tens: 1, 11, 21 … starts a call, the
+  numbers behind it repeat it for somebody who did not look yet. Without `r` it rings. An
   `update` rings only where nothing rang. `push/cases.json` has the cases, the same for Android.
 - The phone reports what it did (one receipt per words and ring), and an answer waits on the phone until the station has it.
 - The phone says how it is by itself: when the station asks (`check`, a silent push) and about once a day (`CrewDaily`). Both need

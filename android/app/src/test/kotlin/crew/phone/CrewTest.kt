@@ -224,6 +224,15 @@ class CrewTest {
         assertTrue(CrewStore.words(context).single { it.key == "receipt:a:100:1" }.body.getBoolean("rang"))
     }
 
+    @Test fun `«Gehört» for a test never goes out as an answer to the real alarm`() {
+        reply = { CrewReply(0) }
+        receive(push("test"))
+        CrewAlarms.answer(context, "a", CrewStore.COMING)
+        receive(push(rev = 200, r = 11))
+        assertNull(alarm()!!.answer)
+        assertTrue(CrewStore.words(context).none { it.key == "answer:a" })
+    }
+
     // --- an update of the app: records of the build before `r`
 
     private fun prefs() = context.getSharedPreferences("crew", Context.MODE_PRIVATE)
