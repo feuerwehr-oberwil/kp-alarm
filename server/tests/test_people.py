@@ -345,6 +345,18 @@ async def test_a_new_install_replaces_the_old_entry_of_the_same_token(station, d
     assert [d["id"] for d in (await member.get("/api/crew/me")).json()["devices"]] == ["phone-0002"]
 
 
+async def test_a_lost_phone_can_be_told_from_the_new_one(station, db):
+    client, member = await admin_browser(db), await sign_in(db, station["anna"])
+    # characters that a database or a page cannot show, and too much of it, do not keep the phone from ringing
+    for name, model in (("phone-0001", "Muster\u0000 Phone 5\n"), ("phone-0002", "x" * 200), ("phone-0003", None)):
+        r = await member.put(f"/api/crew/devices/{name}", json=device(model=model))
+        assert r.status_code == 200
+    row = next(m for m in (await client.get("/api/admin/people")).json() if m["name"] == "Muster Anna")
+    for phones in (row["devices"], (await member.get("/api/crew/me")).json()["devices"]):
+        assert [d["model"] for d in phones] == ["Muster Phone 5", "x" * 60, None]
+        assert all(d["created_at"] and d["state"] == "ready" for d in phones)
+
+
 async def test_a_phone_handed_on_does_not_stay_muted(station, db):
     anna, beat = await sign_in(db, station["anna"]), await sign_in(db, station["beat"])
     mine = device()
@@ -581,6 +593,62 @@ async def test_the_same_invitation_is_the_same_mail(db, station, mail_service):
     assert len(refs) == 3 and len(set(refs)) == 1
 
 
+async def _in_background() -> None:
+    for task in list(mail._later):
+        await task
+
+
+async def test_a_member_with_a_new_phone_gets_a_link_by_mail(client, db, station, mail_service, caplog):
+    old = await sign_in(db, station["anna"])
+    wishes = ("P1@example.org ", "nobody@example.org")
+    answers = [await client.post("/api/crew/invites/mail", json={"email": e}) for e in wishes]
+    # the same answer, and nothing of the work is done before it
+    assert [(r.status_code, r.text) for r in answers] == [(202, "null")] * 2 and mail_service.got == []
+    await _in_background()
+    (sent,) = [json.loads(r.content) for r in mail_service.got]
+    # to the address of the file, not as it was typed
+    assert (sent["purpose"], sent["to"], sent["name"]) == ("invitation", "p1@example.org", "Muster Anna")
+    assert await _opens(browser(), {"url": sent["link"]}) == 204
+    # used already, and the old phone goes on
+    assert await _opens(browser(), {"url": sent["link"]}) == 401
+    assert (await old.get("/api/crew/me")).status_code == 200
+    assert "example.org" not in caplog.text
+
+
+async def test_asking_for_a_link_again_sends_few_mails_and_ends_no_link(client, db, station, mail_service):
+    given = await _click(await admin_browser(db), invitation(station["anna"]))
+    mail_service.got.clear()
+    for _ in range(8):
+        assert (await client.post("/api/crew/invites/mail", json={"email": "p1@example.org"})).status_code == 202
+    await _in_background()
+    bodies = [json.loads(r.content) for r in mail_service.got]
+    assert [b["link"] for b in bodies] == [given["url"]] * 3
+    # the mail service drops a reference that it had
+    assert len({b["external_ref"] for b in bodies}) == 3
+
+
+async def test_who_left_gets_no_link_by_mail(client, db, station, mail_service):
+    station["anna"].is_active = False
+    await db.commit()
+    await client.post("/api/crew/invites/mail", json={"email": "p1@example.org"})
+    await _in_background()
+    assert mail_service.got == []
+
+
+async def test_inviting_again_is_a_new_link_and_a_new_mail(db, station, mail_service):
+    client = await admin_browser(db)
+    first = await _click(client, invitation(station["anna"]))
+    (await db.scalar(select(Invite))).created_at = datetime.now(UTC) - timedelta(minutes=2)
+    await db.commit()
+    again = await _click(client, invitation(station["anna"]))
+    assert (again["state"], again["mail"]) == ("new", "sent") and again["url"] != first["url"]
+    assert len({json.loads(r.content)["external_ref"] for r in mail_service.got}) == 2
+    assert await _opens(browser(), first) == 401
+    # everybody without a phone: not who has an open link
+    made = (await client.post("/api/admin/invites", json=invitation())).json()
+    assert [m["name"] for m in made] == ["Muster Beat", "Muster Cleo"]
+
+
 async def test_a_refused_mail_names_no_address_and_no_link(db, station, mail_service, caplog):
     client = await admin_browser(db)
     evil = httpx.Response(302, headers={"location": "https://evil.example.org"})
@@ -629,6 +697,17 @@ async def test_an_admin_ends_a_lost_phone_or_all_of_them(station, db):
     page = await sign_in(db, station["anna"])
     assert (await client.delete(path)).status_code == 204
     assert [(await who.get("/api/crew/me")).status_code for who in (kept, page, beat)] == [401, 401, 200]
+
+
+async def test_a_member_ends_one_of_their_own_phones(station, db):
+    lost, kept, beat = [await sign_in(db, station[n]) for n in ("anna", "anna", "beat")]
+    for n, who in enumerate((lost, kept, beat)):
+        await who.put(f"/api/crew/devices/phone-000{n}", json=device())
+    assert (await kept.delete("/api/crew/devices/phone-0002")).status_code == 404
+    assert (await kept.delete("/api/crew/devices/phone-0000")).status_code == 204
+    assert (await lost.get("/api/crew/me")).json()["detail"]["code"] == "signed_out"
+    assert [d["id"] for d in (await kept.get("/api/crew/me")).json()["devices"]] == ["phone-0001"]
+    assert (await beat.get("/api/crew/me")).status_code == 200
 
 
 async def test_an_admin_sees_and_ends_a_browser(station, db):

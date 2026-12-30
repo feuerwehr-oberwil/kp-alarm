@@ -25,6 +25,7 @@ def device_out(device: Device) -> DeviceOut:
     return DeviceOut(
         id=device.id,
         platform=device.platform,
+        model=device.model,
         app_version=device.app_version,
         build=device.build,
         proto=device.proto,
@@ -33,6 +34,7 @@ def device_out(device: Device) -> DeviceOut:
         rings=people.phone_rings(device),
         registered=device.push_token is not None,
         muted=device.muted,
+        created_at=device.created_at,
         last_seen_at=device.last_seen_at,
     )
 
@@ -78,21 +80,25 @@ async def register(db: AsyncSession, member: Member, device_id: str, body: Devic
             .where(Device.push_token == body.push_token, Device.id != device_id)
             .execution_options(synchronize_session=False),
         )
+    now = datetime.now(UTC)
     if device is None:
         if len(await of_person(db, member)) >= MAX_DEVICES:
             raise Refusal(status.HTTP_409_CONFLICT, "too_many_phones", "Zu viele Geräte – bitte eines abmelden")
-        device = Device(id=device_id, muted=False)
+        device = Device(id=device_id, muted=False, created_at=now)
         db.add(device)
     elif device.person_id != member.person.id:
-        device.muted = False  # that was the other member's word
+        # those were the other member's
+        device.muted, device.created_at = False, now
+        device.model = device.last_rang_at = device.last_check_at = device.asked_since = None
     if body.muted is not None:
         device.muted = body.muted
     device.person_id, device.session_id = member.person.id, member.session.id
     device.platform, device.app_version = body.platform, body.app_version
+    device.model = body.model or device.model
     device.build, device.proto = body.build, body.proto
     device.push_token, device.payload_key = body.push_token or device.push_token, body.payload_key
     device.checks = body.checks.model_dump()
-    device.last_seen_at = datetime.now(UTC)
+    device.last_seen_at = now
     try:
         await db.flush()
     except IntegrityError as e:

@@ -196,6 +196,8 @@ class Device(Base):
     push_token: Mapped[str | None] = mapped_column(Text, nullable=True, unique=True)
     payload_key: Mapped[str] = mapped_column(String(64), nullable=False)
     app_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: maker and model, so that a lost phone can be told from the new one
+    model: Mapped[str | None] = mapped_column(String(60), nullable=True)
     #: the build number of the app, and the format of the pushes it reads; None = it did not say
     build: Mapped[int | None] = mapped_column(Integer, nullable=True)
     proto: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -203,6 +205,7 @@ class Device(Base):
     checks: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     #: the member switched the alarms off on this phone
     muted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    #: since when this person is signed in on it
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     #: its last word of any kind
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)

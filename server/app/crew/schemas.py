@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+import unicodedata
 import uuid
 from datetime import datetime
 from typing import Annotated, Literal
@@ -30,6 +31,10 @@ class SessionIn(BaseModel):
     invite: str = Field(min_length=20, max_length=200)
 
 
+class LinkByMailIn(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+
+
 class Checks(BaseModel):
     """What the phone found out about itself. None = not known. crew/people.py · ``phone_rings`` says which count."""
 
@@ -52,6 +57,8 @@ class DeviceIn(BaseModel):
     #: 32 random bytes made on the phone, base64
     payload_key: str
     app_version: str = Field(max_length=32)
+    #: maker and model; never a serial number, or the name that the owner gave the phone
+    model: str | None = Field(default=None, max_length=1000)
     #: the build number of the app, and the format of the pushes that it reads
     build: int | None = Field(default=None, ge=0, lt=2**31)
     proto: int | None = Field(default=None, ge=0, lt=2**31)
@@ -59,6 +66,12 @@ class DeviceIn(BaseModel):
     #: The member switched the alarms off on this phone. None = it does not say: a new phone is not
     #: muted, a known one stays as it is.
     muted: bool | None = None
+
+    @field_validator("model")
+    @classmethod
+    def _model(cls, v: str | None) -> str | None:
+        """Cut, not refused: a phone must not stay silent for its name."""
+        return "".join(c for c in v or "" if unicodedata.category(c)[0] != "C").strip()[:60] or None
 
     @field_validator("payload_key")
     @classmethod
@@ -76,6 +89,7 @@ class DeviceOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
     platform: Platform
+    model: str | None = None
     app_version: str
     build: int | None = None
     proto: int | None = None
@@ -88,6 +102,8 @@ class DeviceOut(BaseModel):
     registered: bool
     #: switched off by the member; then ``rings`` is false
     muted: bool
+    #: signed in on it since
+    created_at: datetime | None = None
     last_seen_at: datetime
 
 

@@ -25,7 +25,7 @@ from ..crew.schemas import (
     StationAlarm,
     TargetGroup,
 )
-from ..db import Db, after_commit
+from ..db import Db
 from ..limits import client_ip
 from ..models import AdminSession, Device, DoorState, Invite, Person, PhoneSession
 from ..sending.store import last_push
@@ -54,23 +54,12 @@ router = APIRouter(prefix="/api/admin", tags=["admin"])
 
 
 @router.post("/link", status_code=status.HTTP_202_ACCEPTED)
-async def ask_for_link(body: LinkIn, request: Request, db: Db) -> None:
-    """Mail a sign-in link. The answer is the same for every address, so that it tells nobody who is an admin."""
+async def ask_for_link(body: LinkIn, request: Request) -> None:
+    """Mail a sign-in link. The answer is the same for every address, and as fast: it tells nobody who is an admin."""
     auth.limiter.check(client_ip(request))
     if not mail.available():
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Es ist kein Mailversand eingerichtet")
-    found = await auth.by_email(db, body.email)
-    if found is None:
-        return
-    person, address = found
-    try:
-        auth.mail_limiter.check(str(person.id))
-    except HTTPException:
-        return
-    link, url = await auth.new_link(db, person)
-    letter = mail.Mail("admin", f"admin:{link.id}", address, person.display_name, url, link.expires_at)
-    # Not awaited: the time of the answer would tell it.
-    after_commit(db, lambda: mail.send_later(letter))
+    mail.later(auth.mail_link(body.email))
 
 
 @router.post("/session", status_code=status.HTTP_204_NO_CONTENT)
@@ -195,18 +184,23 @@ async def _new_invitations(db: AsyncSession, body: InviteIn) -> dict[uuid.UUID, 
         await _lock_person(db, body.person_id)
         return {body.person_id: await crew_auth.invite(db, body.person_id, body.replaces)}
     with_phone = people.live_phones().order_by(None).with_only_columns(Device.person_id)
-    wanted = select(Person.id).where(Person.is_active.is_(True), Person.id.not_in(with_phone))
+    # who has an open link has its mail too: «again» is asked for by name
+    with_link = select(Invite.person_id).where(Invite.used_at.is_(None), Invite.expires_at > datetime.now(UTC))
+    wanted = select(Person.id).where(
+        Person.is_active.is_(True), Person.id.not_in(with_phone), Person.id.not_in(with_link)
+    )
     locked = await people.lock(db, (await db.execute(wanted)).scalars().all())
     # asked again: somebody may have signed in while this call waited
     who = (await db.execute(wanted.where(Person.id.in_(locked)))).scalars().all()
-    return {person_id: await crew_auth.invite(db, person_id, None) for person_id in who}
+    return {person_id: await crew_auth.mint_invite(db, person_id) for person_id in who}
 
 
 @router.post("/invites", response_model=list[InviteOut])
 async def invite(body: InviteIn, _admin: CurrentAdmin, db: Db) -> list[InviteOut]:
     """Make personal links, and mail them where the station has a mail service (mail.py). The
-    admin gets each link too, for the QR code. Who has an open link keeps it. The same
-    ``operation_id`` again answers for the same people and makes no new link."""
+    admin gets each link too, for the QR code. For one person it is a new link, and ends an open one; everybody
+    without a phone leaves out who has an open link. The same ``operation_id`` again answers for the same people and
+    makes no new link."""
     click, first = await crew_auth.click(db, body.operation_id, body.person_id)
     if first:
         made = await _new_invitations(db, body)
@@ -220,8 +214,7 @@ async def invite(body: InviteIn, _admin: CurrentAdmin, db: Db) -> list[InviteOut
     mails: dict[uuid.UUID, mail.Mail] = {}
     for person in who.scalars():
         link = made[person.id]
-        # After the «#», so that the secret reaches no server log on the way.
-        url = f"{settings.public_url}/crew#{link.secret}" if link.secret else None
+        url = crew_auth.link_url(link.secret) if link.secret else None
         # Again with the same reference for the same link: the mail service sends it once.
         if url and link.expires_at and (address := addresses.get(person.id)):
             mails[person.id] = mail.Mail(

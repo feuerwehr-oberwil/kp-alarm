@@ -10,9 +10,9 @@ it took the mail over. It writes the text for each ``purpose``. ``external_ref``
 import asyncio
 import contextlib
 import logging
-from collections.abc import Sequence
+from collections.abc import Coroutine, Sequence
 from datetime import datetime
-from typing import Literal, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 import httpx
 
@@ -82,11 +82,18 @@ async def send(mails: Sequence[Mail]) -> set[str]:
     return taken
 
 
-_later: set[asyncio.Task[set[str]]] = set()
+_later: set[asyncio.Task[None]] = set()
 
 
-def send_later(mail: Mail) -> None:
-    """One mail in the background, when nobody may wait for it."""
-    task = asyncio.create_task(send([mail]))
+def later(work: Coroutine[Any, Any, object]) -> None:
+    """Something with a mail in the background, when the time of the answer must not tell what it is."""
+
+    async def run() -> None:
+        try:
+            await work
+        except Exception as e:  # noqa: BLE001 – nobody waits for it, and the text can quote a row
+            logger.error("A mail in the background failed: %s", type(e).__name__)
+
+    task = asyncio.create_task(run())
     _later.add(task)
     task.add_done_callback(_later.discard)

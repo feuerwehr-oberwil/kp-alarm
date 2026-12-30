@@ -37,6 +37,8 @@ LIMITERS = (
     alarm_api.test_limiter,
     calendar.limiter,
     crew_auth.invite_limiter,
+    crew_auth.link_limiter,
+    crew_auth.mail_limiter,
     messages.write_limiter,
 )
 

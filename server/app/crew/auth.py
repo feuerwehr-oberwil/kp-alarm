@@ -21,7 +21,8 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..db import Db, execute_dml
+from .. import mail
+from ..db import Db, execute_dml, sessions
 from ..keys import hash_secret, set_cookie
 from ..limits import Limiter, client_ip
 from ..models import Device, EndedSession, Invite, InviteClick, Person, PhoneSession, end_sessions
@@ -41,6 +42,12 @@ SEEN_EVERY = timedelta(minutes=10)
 #: Wide on purpose: on an introduction evening the whole brigade signs in behind one address. The
 #: secrets are 256 random bits; this only keeps a script from keeping the database busy.
 invite_limiter = Limiter(100, 2)
+
+#: Who may ask for a mail how often: a caller, and for one address three mails, then one every five minutes.
+link_limiter = Limiter(20, 1 / 10)
+mail_limiter = Limiter(3, 1 / 300)
+#: Two invitations of one person within this time are two admins at once, not «again».
+AT_ONCE = timedelta(minutes=1)
 
 _bad_invite = Refusal(
     status.HTTP_401_UNAUTHORIZED,
@@ -165,14 +172,52 @@ def _still_open(row: Invite) -> str | None:
     return secret if works else None
 
 
-async def invite(db: AsyncSession, person_id: uuid.UUID, replaces: uuid.UUID | None) -> Invitation:
-    """The open link of this person, whom the caller locked, or a new one if they have none. ``replaces``
-    names the open link that a new one shall end; if that is no longer the open one, the open one stays.
-    """
+async def open_invite(db: AsyncSession, person_id: uuid.UUID) -> Invitation:
+    """The open link of this person, whom the caller locked, or a new one if they have none."""
     for row in (await db.execute(select(Invite).where(Invite.person_id == person_id))).scalars():
-        if row.id != replaces and (secret := _still_open(row)):
+        if secret := _still_open(row):
             return Invitation(row.id, secret, row.expires_at, "open")
     return await mint_invite(db, person_id)
+
+
+async def invite(db: AsyncSession, person_id: uuid.UUID, replaces: uuid.UUID | None) -> Invitation:
+    """A new link for this person, whom the caller locked: it ends an open one, whose mail is lost or old. ⚠️ Not one
+    that another admin made in the same moment (``AT_ONCE``): it is under way, and it stays. ``replaces`` names the
+    link that the page shows and that shall end, however new it is.
+    """
+    now = datetime.now(UTC)
+    for row in (await db.execute(select(Invite).where(Invite.person_id == person_id))).scalars():
+        if row.id != replaces and row.created_at > now - AT_ONCE and (secret := _still_open(row)):
+            return Invitation(row.id, secret, row.expires_at, "open")
+    return await mint_invite(db, person_id)
+
+
+async def new_link_by_mail(email: str) -> None:
+    """For a member with a new phone: the link goes to the address in the station's contacts file, never to what was
+    typed. Several people can share an address; each gets a mail with their name. The phones they have go on ringing,
+    and a link that is open stays the same one: a stranger who asks all the time ends nothing.
+
+    ⚠️ After the answer, in a session of its own: how long this takes would say who is a member."""
+    wanted, letters = email.strip().casefold(), []
+    async with sessions.begin() as db:
+        addresses = {p: a for p, a in (await people.emails(db)).items() if a.casefold() == wanted}
+        on_roster = await people.lock(db, addresses)
+        for person in await db.scalars(select(Person).where(Person.id.in_(on_roster))):
+            link = await open_invite(db, person.id)
+            assert link.secret and link.expires_at  # noqa: S101 – it is open
+            # A reference of its own: the mail service drops a second mail with the same one, and the first is lost.
+            ref = f"invite:{link.id}:{uuid.uuid4().hex[:8]}"
+            url = link_url(link.secret)
+            letters.append(
+                mail.Mail("invitation", ref, addresses[person.id], person.display_name, url, link.expires_at)
+            )
+    if letters:
+        await mail.send(letters)
+
+
+def link_url(secret: str) -> str:
+    """After the «#», so that the secret reaches no server log on the way."""
+    return f"{settings.public_url}/crew#{secret}"
 
 
 async def click(db: AsyncSession, operation_id: uuid.UUID, person_id: uuid.UUID | None) -> tuple[InviteClick, bool]:

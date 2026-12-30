@@ -105,6 +105,7 @@ Phones, `/api/crew/`:
 | `calendar_unknown` | 404 | the address of the calendar was replaced |
 | `invalid` | 422 | `errors` says where |
 | `no_home_area` | 404 | the station has none |
+| `no_mail` | 503 | the station sends no mails |
 | `nobody` | 422 | nobody would get it |
 | `not_a_choice` | 422 | the question has no such answer |
 | `officers_only` | 403 | officers only |

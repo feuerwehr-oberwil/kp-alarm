@@ -28,6 +28,7 @@ Code = Literal[
     "key_wrong",
     "no_consumer",
     "no_home_area",
+    "no_mail",
     "nobody",
     "not_a_choice",
     "not_sent",

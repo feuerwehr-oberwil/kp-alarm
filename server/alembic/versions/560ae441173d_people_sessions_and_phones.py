@@ -20,6 +20,7 @@ def upgrade() -> None:
         sa.Column("ended_at", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.PrimaryKeyConstraint("token_hash"),
     )
+    op.add_column("devices", sa.Column("model", sa.String(length=60), nullable=True))
     op.add_column("devices", sa.Column("build", sa.Integer(), nullable=True))
     op.add_column("devices", sa.Column("proto", sa.Integer(), nullable=True))
     op.add_column("devices", sa.Column("last_rang_at", sa.DateTime(timezone=True), nullable=True))
@@ -41,5 +42,6 @@ def downgrade() -> None:
     op.drop_column("devices", "last_rang_at")
     op.drop_column("devices", "proto")
     op.drop_column("devices", "build")
+    op.drop_column("devices", "model")
     op.drop_table("ended_sessions")
     # ### end Alembic commands ###

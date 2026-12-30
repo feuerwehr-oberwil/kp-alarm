@@ -99,6 +99,46 @@
         }
       }
     },
+    "/api/crew/invites/mail": {
+      "post": {
+        "tags": [
+          "crew"
+        ],
+        "summary": "Mail Me A Link",
+        "description": "A new personal link for a member who got a new phone. ⚠️ The answer is the same for every address, and as\nfast: it tells nobody who is a member.",
+        "operationId": "mail_me_a_link_api_crew_invites_mail_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkByMailIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/crew/me": {
       "get": {
         "tags": [
@@ -203,6 +243,57 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "crew"
+        ],
+        "summary": "End Device",
+        "description": "One of the member's own phones: it is signed out and stops ringing. The others stay.",
+        "operationId": "end_device_api_crew_devices__device_id__delete",
+        "parameters": [
+          {
+            "name": "device_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{8,64}$",
+              "title": "Device Id"
+            }
+          },
+          {
+            "name": "crew_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Crew Session"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -1971,7 +2062,7 @@
           "admin"
         ],
         "summary": "Ask For Link",
-        "description": "Mail a sign-in link. The answer is the same for every address, so that it tells nobody who is an admin.",
+        "description": "Mail a sign-in link. The answer is the same for every address, and as fast: it tells nobody who is an admin.",
         "operationId": "ask_for_link_api_admin_link_post",
         "requestBody": {
           "content": {
@@ -2431,7 +2522,7 @@
           "admin"
         ],
         "summary": "Invite",
-        "description": "Make personal links, and mail them where the station has a mail service (mail.py). The\nadmin gets each link too, for the QR code. Who has an open link keeps it. The same\n``operation_id`` again answers for the same people and makes no new link.",
+        "description": "Make personal links, and mail them where the station has a mail service (mail.py). The\nadmin gets each link too, for the QR code. For one person it is a new link, and ends an open one; everybody\nwithout a phone leaves out who has an open link. The same ``operation_id`` again answers for the same people and\nmakes no new link.",
         "operationId": "invite_api_admin_invites_post",
         "parameters": [
           {
@@ -3954,6 +4045,18 @@
             "maxLength": 32,
             "title": "App Version"
           },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
           "build": {
             "anyOf": [
               {
@@ -4019,6 +4122,17 @@
             ],
             "title": "Platform"
           },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
           "app_version": {
             "type": "string",
             "title": "App Version"
@@ -4070,6 +4184,18 @@
           "muted": {
             "type": "boolean",
             "title": "Muted"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
           },
           "last_seen_at": {
             "type": "string",
@@ -4883,6 +5009,21 @@
           "expires_at"
         ],
         "title": "InviteOut"
+      },
+      "LinkByMailIn": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "Email"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "LinkByMailIn"
       },
       "LinkIn": {
         "properties": {
