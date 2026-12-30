@@ -3,6 +3,7 @@
 import Capacitor
 import CryptoKit
 import UserNotifications
+import WebKit
 
 @MainActor
 enum Lab {
@@ -76,6 +77,8 @@ enum Lab {
             // a slow simulator still loads: the question would end with the empty page before
             guard let webView = screen.webView, !webView.isLoading, webView.url != nil else { return ask(screen) }
             webView.callAsyncJavaScript(question, arguments: [:], in: nil, in: .page) { answer in
+                // the page loaded anew meanwhile
+                if case .failure(let error as WKError) = answer, error.code == .javaScriptResultTypeIsUnsupported { return ask(screen) }
                 let label = UILabel(frame: CGRect(x: 0, y: 60, width: 200, height: 20))
                 switch answer {
                 case .success(let value): label.text = value as? String
