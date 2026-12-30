@@ -52,7 +52,8 @@ not open it again; a further code does. An answer that comes later still counts.
 The data of a push: `v`, `id`, `rev`, `k`, `ts`, `r`, and the text in `c` with its nonce `n`. AES-256-GCM with the key of
 the phone; `id|rev|k|ts|r` is signed with it. `push/push_vector.json` is one, to check a decoder.
 
-- `id` is opaque. `rev` grows with the words. `r` is the number of the ring: a phone sounds only for a higher one than it
+- `id` is opaque. `rev` grows with the words, and the higher one has the words to show. A ring that goes out without the
+  database has a lower one than all that is stored later, so stored words and an end win. `r` is the number of the ring: a phone sounds only for a higher one than it
   knows. Calls count in tens: the first ring of a call has 1, 11, 21 … (a test that becomes real is the next call), its
   repeats +1 and +2. So `r % 10 == 1` is a new call, also for who opened the test; a repeat stays silent on a phone that
   answered or opened the alarm. A second try keeps its `r`, whatever became of the words.
@@ -61,7 +62,7 @@ the phone; `id|rev|k|ts|r` is signed with it. `push/push_vector.json` is one, to
 - With `IPHONE_RINGS` 2 or 3 an iPhone gets the alarm again after 35 and 70 seconds. Not when its owner answered,
   is switched off or muted, when the alarm is over, or for a test. This counts from the call that rang the phone, for ten
   minutes.
-- `ended` can come to a phone that never got the alarm, when nobody knows whether it did.
+- `update` and `ended` can come to a phone that never got the alarm, when nobody knows whether it did.
 - An app that did not say `proto` 2 or higher gets a push without `r`, signed as `id|rev|k|ts`, never rings again and
   hears nothing of the end.
 
@@ -231,7 +232,7 @@ The folder runs without the rest of the server: it imports nothing else of it an
 
 - **`Copy`:** new `revs` (each revision that phones can have, for receipts) and `failed` (it rang and the database refused
   it: `keep` gets it with no words, and must not write over what it has).
-- **Tables:** `send_pushes` has two more columns, `r` and `phone`; migration `0004` has them. The tables stand on
+- **Tables:** `send_pushes` has three more columns, `r`, `phone` and `unsure`; migration `0004` has them. The tables stand on
   `app.sending.base.Base`.
 - **`Station`:** `rang` returns person to the newest `r` they confirmed, no longer a set; who answered counts too.
   `tell(text, alarm_id="")` gets the alarm. `directory` can say in `answered` who has answered, else an iPhone rings

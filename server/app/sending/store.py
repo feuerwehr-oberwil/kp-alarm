@@ -35,7 +35,7 @@ LOCK = 0x4B50414C
 IDLE_LIMIT_MS = 5000
 
 _PUSH: tuple[str, ...] = ("event", "alarm_id", "rev", "kind", "person_id", "device_id", "outcome", "owner")
-_PUSH += ("until", "http_status", "duration_ms", "r", "phone")
+_PUSH += ("until", "http_status", "duration_ms", "r", "phone", "unsure")
 
 # Classes of SQLSTATE that say something about the server and nothing about what it was given: connection, broken
 # transaction, rollback, resources, not ready, shutdown, system.

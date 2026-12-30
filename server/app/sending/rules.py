@@ -44,6 +44,10 @@ R_PROTO = 2
 # An update waits so long for the alarm that is on its way to the same phone, and then looks again.
 UPDATE_WAITS_S = 3
 
+# A stored change moves `rev` at least this far, a ring without the database by one: so stored words and an end always
+# win on a phone, whichever comes first.
+REV_STEP = 100
+
 # The part of an event's id that every push of it has in its `event`; a mark can follow.
 EVENT_ID = 29
 
@@ -167,6 +171,8 @@ class Push:
     duration_ms: int | None = None
     r: int = 1
     phone: dict[str, Any] = field(default_factory=dict)
+    #: The phone can have it whatever `outcome` says: the answer to a try is not known. A later refusal takes nothing back.
+    unsure: bool = False
 
     @property
     def key(self) -> PushKey:
@@ -190,8 +196,8 @@ class Push:
 
     @property
     def maybe_there(self) -> bool:
-        """The phone has it, or can have it: an answer of Google got lost."""
-        return self.outcome in _GOT or (self.duration_ms is not None and self.outcome not in (FAILED, DEAD_TOKEN))
+        """The phone has it, or can have it."""
+        return self.outcome in _GOT or self.unsure
 
 
 @dataclass
@@ -248,7 +254,7 @@ class Incident:
 
     def _next_rev(self, now: float) -> None:
         """Always higher than any earlier one, also after a restart: at least the time in seconds."""
-        self.rev = max(self.rev + 1, int(now))
+        self.rev = max(self.rev + REV_STEP, int(now))
 
     # -- the phones ---------------------------------------------------------------------
 
@@ -330,10 +336,11 @@ class Incident:
         now: float,
         device_ids: frozenset[str] = frozenset(),
         opened_again: bool = False,
+        memory: bool = False,
     ) -> list[Push]:
         """Ring `groups` and `people`, and the phones `device_ids` (a test of one phone, also for somebody
         whom the station does not ring). `codes`: the names that the source has for them. `opened_again`: the alarm
-        was over, so who has it hears that it goes on."""
+        was over, so who has it hears that it goes on. `memory`: decided without the database."""
         first = not self.called or bool(set(codes) - set(self.called))
         self.called += [c for c in codes if c not in self.called]
         if first:
@@ -365,11 +372,12 @@ class Incident:
         edited = bool(self.content) and content != self.content
         # A phone that shows the end of an alarm keeps showing it.
         tell = (edited or opened_again) and self.closed_at is None
-        updates: dict[Phone, int] = {
-            (p, d): newest[p, d].r for p, d in self._known(directory, newest) if tell and (p, d) not in phones
-        }
+        known = self._known(directory) if tell else {}
+        updates = {phone: r for phone, r in known.items() if phone not in phones}
         self.content = dict(content)
-        if first or edited or phones:
+        if memory:
+            self.rev += first  # a real call has to be newer than the test before it
+        elif first or edited or phones:
             self._next_rev(now)
         if opened_again:
             self.opened_rev = self.rev
@@ -387,11 +395,8 @@ class Incident:
         return self._say_end(directory, event, at, self.holders())
 
     def _say_end(self, directory: Directory, event: str, at: float, who: set[Phone]) -> list[Push]:
-        newest = self.newest()
-        phones: dict[Phone, int] = {}
-        for d in directory.devices:
-            if (phone := (d.person_id, d.device_id)) in who and d.proto >= R_PROTO:
-                phones[phone] = newest[phone].r if phone in newest else 1
+        new_apps = {d.device_id for d in directory.devices if d.proto >= R_PROTO}
+        phones = {x: r for x, r in self._known(directory).items() if x in who and x[1] in new_apps}
         return self._add(ENDED, phones, event, at, r=phones, directory=directory)
 
     def adopt(
@@ -411,25 +416,26 @@ class Incident:
             phone: Phone = (ring.person_id, ring.device_id)
             if ring.outcome != PENDING and not ring.maybe_there:
                 continue
-            if (mine := call.get(phone)) is None:
-                if phone not in newest:  # nobody calls it now, but it rang
-                    self.pushes[ring.key] = replace(ring)
-                    self._may_see({ring.person_id})
-            elif (mine.kind, mine.r) == (ring.kind, ring.r):
-                if mine.outcome == PENDING:
-                    self.pushes[mine.key] = replace(ring)
-                    done.add(mine.key)
-            elif mine.outcome == PENDING:
-                mine.r = max(mine.r, next_call(ring.r))
-                continue
+            mine = call.get(phone) or newest.get(phone)
+            same = mine is not None and (mine.kind, mine.r) == (ring.kind, ring.r)
+            if mine is None:  # nobody calls it now, but it rang
+                self.pushes[ring.key] = replace(ring)
+                self._may_see({ring.person_id})
+            elif mine.key == ring.key and same and mine.outcome == PENDING and ring.outcome in (PENDING, SENT):
+                self.pushes[mine.key] = replace(ring, unsure=ring.unsure or mine.unsure)
+                done.add(mine.key)
+            else:
+                mine.unsure = True
+                if mine in new and mine.outcome == PENDING:  # it still goes out, with the words of now
+                    mine.r = mine.r if same else max(mine.r, next_call(ring.r))
+                    continue
             got.add(phone)
         event = f"{event[:EVENT_ID]}~"
         words: list[Push] = []
         if self.closed_at is not None:
             words = self._say_end(directory, event, now, got)
         elif said != self.content:
-            newest = self.newest()
-            phones: dict[Phone, int] = {x: newest[x].r for x in self._known(directory, newest) if x in got - told}
+            phones = {x: r for x, r in self._known(directory).items() if x in got - told}
             words = self._add(UPDATE, phones, event, now, r=phones, directory=directory)
         return [*(p for p in new if p.key not in done), *words]
 
@@ -451,9 +457,16 @@ class Incident:
     def _may_see(self, people: set[str]) -> None:
         self.ringing = sorted(people.union(self.ringing))
 
-    def _known(self, directory: Directory, newest: dict[Phone, Push]) -> list[tuple[str, str]]:
-        """The phones of now that have the alarm."""
-        return [(d.person_id, d.device_id) for d in directory.devices if (d.person_id, d.device_id) in newest]
+    def _known(self, directory: Directory) -> dict[Phone, int]:
+        """The phones of now that have the alarm or can have it, with their newest ring. Who is not sure to have it hears
+        its corrections and its end too."""
+        rung: dict[Phone, int] = {}
+        for p in self.pushes.values():
+            if p.kind not in FOLLOWS and (p.outcome == PENDING or p.maybe_there):
+                phone = (p.person_id, p.device_id)
+                rung[phone] = max(p.r, rung.get(phone, 0))
+        phones = [(d.person_id, d.device_id) for d in directory.devices]
+        return {phone: rung[phone] for phone in phones if phone in rung}
 
     def off_list(self, event: str, people: list[str], at: float) -> list[Push]:
         """Rows for the members of a group with nobody that the station rings."""
@@ -480,13 +493,12 @@ class Incident:
                     # Nobody knows yet which words the phone gets.
                     push.until = now + UPDATE_WAITS_S
                     continue
-                has = last is not None and last.rev < push.rev
+                has = phone in holders and (last is None or last.rev < push.rev)
             else:
                 has = phone in holders if push.kind == ENDED else last is push
             counts = has and followed.get(phone, 0) <= push.rev if push.kind in FOLLOWS else has
             counts = counts and self.wants(push, directory)
-            if push.duration_ms is None:
-                push.duration_ms = int((now - push.at) * 1000)  # its process may have sent it: `maybe_there`
+            push.unsure = True  # its process can have sent it before it went
             if now - push.at > TTL_S:
                 push.outcome = EXPIRED
             elif not counts:

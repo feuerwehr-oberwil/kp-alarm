@@ -273,7 +273,7 @@ class Sender:
             self._results.pop(key, None)  # one that ends meanwhile adds itself again
         of = {e["id"][: rules.EVENT_ID]: e for e in events}
         for event in events:
-            event["rang"] = []
+            event |= {"rang": [], "memory": False}
         others = []
         for push in results.values():
             if theirs := of.get(push.event[: rules.EVENT_ID]):
@@ -657,8 +657,8 @@ class Sender:
         except Exception as e:  # noqa: BLE001 — one phone stops no other
             logger.error("Push for %s failed: %s", push.alarm_id, type(e).__name__)
             result = rules.FAILED, None
-        if result[0] != rules.PENDING and (tried.once or not planned):
-            self._ended(push, *result, rev=order.rev, tried=tried.once)
+        if result[0] != rules.PENDING and (tried.times or not planned):
+            self._ended(push, *result, rev=order.rev, tries=tried.times)
         elif result[0] == rules.TIMEOUT:
             push.until = time.time() + RETRY_S
 
@@ -667,9 +667,9 @@ class Sender:
         one = self.book.open.get(push.alarm_id)
         return (one and one.pushes.get(push.key)) or push
 
-    def _ended(self, push: rules.Push, outcome: str, status: int | None, rev: int, tried: bool) -> None:
-        """Keep a result, for the book and soon for the database. `rev`: the words that went out. `tried`: Google was
-        asked, so the phone may have it whatever the result says."""
+    def _ended(self, push: rules.Push, outcome: str, status: int | None, rev: int, tries: int) -> None:
+        """Keep a result, for the book and soon for the database. `rev`: the words that went out. `tries`: how often
+        Google was asked. Only the answer to the last one is known here."""
         now = self._now(push)
         if now.outcome != rules.PENDING:
             return
@@ -681,7 +681,8 @@ class Sender:
         if outcome == rules.SENT:
             now.rev = rev
         now.http_status = status
-        if tried:
+        now.unsure = now.unsure or tries > 1 or (tries == 1 and status is None)
+        if tries:
             now.duration_ms = int((at - push.at) * 1000)
         if self._is_aside(push):
             return
@@ -732,11 +733,9 @@ class Sender:
         assert self._fcm  # noqa: S101 — in shadow mode no push is pending
         phone = (push.person_id, push.device_id)
         one = self.book.open.get(push.alarm_id)
-        if one and push.kind in rules.FOLLOWS:
-            has = one.newest() if push.kind == rules.UPDATE else one.holders()
-            if phone not in has:
-                # A phone whose alarm failed must not ring, and has no alarm to end.
-                return rules.SUPERSEDED, None
+        if one and push.kind in rules.FOLLOWS and phone not in one.holders():
+            # A phone whose alarm failed must not ring, and has no alarm to end.
+            return rules.SUPERSEDED, None
         # Nothing of them is there when the database refused the text (`_apart`): it rings all the same.
         full = {k: order.content.get(k, "") for k in ("title", "address", "text")}
         full |= {k: order.content.get(k) for k in ("lat", "lng")}
@@ -749,7 +748,7 @@ class Sender:
         async def message() -> dict[str, Any] | None:
             nonlocal used, stopped
             used = await self._phone(*phone)
-            mine = await self._is_mine(push, planned, tried.once)
+            mine = await self._is_mine(push, planned, tried.times > 0)
             now = self.book.open.get(push.alarm_id)
             if not mine:
                 stopped = rules.PENDING
@@ -763,7 +762,7 @@ class Sender:
                 stopped = rules.SUPERSEDED  # its app went back to an older one, which would ring for it
             if stopped or used is None:
                 return None
-            tried.once = True
+            tried.times += 1
             if self._is_waiting(push):  # all that stays of the plan: this ring can be on its way
                 push.rev = order.rev
                 self._results[push.key] = push
@@ -870,9 +869,9 @@ class _Places:
 
 
 class _Tried:
-    """Whether Google was asked to send a push."""
+    """How often Google was asked to send a push."""
 
-    once = False
+    times = 0
 
 
 def _event(name: str, **args: Any) -> Event:

@@ -714,6 +714,88 @@ async def test_the_end_reaches_a_phone_whose_alarm_has_no_result(client, google,
     assert google.took() == [("anna", "ended"), ("beat", "ended")]
 
 
+async def test_a_later_refusal_does_not_take_the_end_away(client, google, officer, village, monkeypatch):
+    """The phones rang, the process died, and Google refused the same ring when the next one sent it again. New words and
+    the end still go to them."""
+    first, second = ringing.sender(), google.process()
+    google.lost = {"anna", "beat"}
+    reply = await said(first, "RIC-1")
+    await until(lambda: len(google.messages) == 2)
+    for task in first._tasks:
+        task.cancel()
+    google.lost = set()
+    google.answers = {"anna": [(400, {})], "beat": [(400, {})]}
+    later(monkeypatch, book.LEASE_S + 1)
+    await take(google, second)
+    assert google.answers == {"anna": [], "beat": []}
+    google.messages.clear()
+    later(monkeypatch, rules.TTL_S + 1)
+    google.hangs = {"anna", "beat"}
+    await said(second, "RIC-1", address="Weg 2")
+    for task in second._tasks:
+        task.cancel()
+    google.hangs = set()
+    third = google.process()
+    later(monkeypatch, book.LEASE_S + 1)
+    await take(google, third)
+    assert google.took() == [("anna", "update"), ("beat", "update")]
+    alarm_id = reply.result["alarm_id"]
+    await third.end(alarm_id, "", await rev_of(alarm_id))
+    await google.settled()
+    assert google.took() == [("anna", "ended"), ("beat", "ended")]
+
+
+async def test_a_refusal_of_the_only_try_leaves_no_alarm_to_end(client, google, officer, village):
+    google.answers = {"beat": [(400, {})]}
+    alarm_id = (await put(client)).json()["alarm_id"]
+    await google.settled()
+    google.messages.clear()
+    await end(alarm_id, village["anna"])
+    await google.settled()
+    assert google.took() == [("anna", "ended")]
+
+
+async def test_stored_words_win_over_a_ring_from_memory(client, google, officer, village, monkeypatch):
+    """A process that has never seen the alarm rings with old words after its end, and dies before it can tell."""
+    process, other = ringing.sender(), google.process()
+    await process._read()
+    alarm_id = (await said(other, "RIC-1", seq=4, address="Weg 4")).result["alarm_id"]
+    await other.end(alarm_id, "", await rev_of(alarm_id))
+    await google.settled()
+    ended = {int(m["data"]["rev"]) for m in google.messages if m["data"]["k"] == "ended"}
+    google.messages.clear()
+    with monkeypatch.context() as m:
+        m.setattr(process.store, "step", away)
+        await said(process, "RIC-1", seq=2, address="Weg 2")
+        await google.settled()
+    assert {(m["data"]["r"], m["data"]["rev"]) for m in google.messages} == {("1", "1")}
+    assert min(ended) > 1
+    google.messages.clear()
+    for task in process._tasks:
+        task.cancel()
+    assert not (await said(other, "RIC-1", seq=2, address="Weg 2")).refused
+    await google.settled()
+    assert google.messages == []
+
+
+async def test_a_real_call_from_memory_is_newer_than_its_test_and_older_than_what_is_stored(
+    client, google, village, db, monkeypatch
+):
+    """A phone keeps the words with the higher `rev`, so with the one of the test it would still say «test»."""
+    await set_groups(db, [group("t1", "1", codes=["RIC-T"], kind="test"), group("g1", "1", codes=["RIC-1"])])
+    process, other = ringing.sender(), google.process()
+    test = (await said(process, "RIC-T")).result["rev"]
+    await google.settled()
+    google.messages.clear()
+    with monkeypatch.context() as m:
+        m.setattr(process.store, "step", away)
+        await said(process, "RIC-1")
+        await google.settled()
+    (ring,) = [m["data"] for m in google.messages]
+    stored = (await said(other, "RIC-T", address="Weg 2")).result["rev"]
+    assert ring["r"] == "11" and test < int(ring["rev"]) < stored
+
+
 # --- a check, and what admins see -----------------------------------------------------------------
 
 

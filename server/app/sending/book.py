@@ -145,6 +145,7 @@ class Book:
         if known.r != push.r:
             return
         one.rev = max(one.rev, push.rev)
+        known.unsure = known.unsure or push.unsure
         if known.outcome == rules.PENDING or push.outcome == rules.SENT:
             if push.outcome == rules.SENT:  # the words that the phone has
                 known.rev = max(known.rev, push.rev) if known.outcome == rules.SENT else push.rev
@@ -290,7 +291,16 @@ class Book:
         if event["at"] - one.opened_at <= rules.TTL_S and one.closed_at is None:
             people |= one.unreached()
         pushes = one.call(
-            directory, event["id"], codes, groups, people, content, event["at"], now, opened_again=opened_again
+            directory,
+            event["id"],
+            codes,
+            groups,
+            people,
+            content,
+            event["at"],
+            now,
+            opened_again=opened_again,
+            memory=event.get("memory", False),
         )
         if off_list:
             pushes += one.off_list(event["id"], sorted(off_list - set(one.ringing)), event["at"])
