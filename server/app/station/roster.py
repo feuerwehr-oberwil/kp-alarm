@@ -166,9 +166,8 @@ class Case:
         there |= {i for i, stays in same if stays}
         return "still_there" if there & {str(w.person_id) for w in words if w.what == "left"} else None
 
-    def still_open(self, words: Iterable[Decision]) -> list[Conflict]:
-        done = {w.external_id for w in words}
-        return [c for c in self.conflicts if c.external_id not in done]
+    def still_open(self, words: Iterable[Decision]) -> int:
+        return len({c.external_id for c in self.conflicts} - {w.external_id for w in words})
 
     def recall(self, words: Iterable[Decided]) -> list[Decided]:
         """Those that hold for this file too: about the same entry, word for word, which can mean nobody else now."""
@@ -182,15 +181,17 @@ class Case:
                 out.append(word)
         return out
 
-    def decide(self, word: Decision, before: list[Decided]) -> Decided:
-        conflict = next((c for c in self.still_open(before) if c.external_id == word.external_id), None)
+    def decide(self, word: Decision, before: Iterable[Decided]) -> list[Decided]:
+        """All decisions with this one. The last word about an entry counts."""
+        others = [w for w in before if w.external_id != word.external_id]
+        conflict = next((c for c in self.conflicts if c.external_id == word.external_id), None)
         may_be = [p.person_id for p in conflict.people] if conflict else []
         if conflict is None or (word.person_id and word.person_id not in may_be):
             raise DecisionError("over")
-        if why := self._objection([*before, word]):
+        if why := self._objection([*others, word]):
             raise DecisionError(why)
         entry = next(e for e in self.file.people if e.external_id == word.external_id)
-        return Decided(**word.model_dump(), entry=entry, may_be=may_be)
+        return [*others, Decided(**word.model_dump(), entry=entry, may_be=may_be)]
 
     def settle(self, words: Iterable[Decision]) -> Plan:
         """With a decision about each conflict, in whatever order they came."""

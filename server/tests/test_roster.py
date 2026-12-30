@@ -259,7 +259,7 @@ async def test_the_order_of_the_decisions_changes_nothing(roster, db, words, sta
     if stays is None:
         assert r.status_code == 409 and "Diese Person" in r.json()["detail"] and await _signed_in(phone)
         seen = (await page.get("/api/admin/overview")).json()["people"]["files"]["roster"]
-        assert [c["external_id"] for c in seen["conflicts"]] == [other]
+        assert seen["unclear"] == 1 and [d["external_id"] for d in seen["pending"]] == [one]
         return
     assert r.json()["files"]["roster"]["state"] == "applied" and await _signed_in(phone) is stays
     (members,) = [x.members for x in await people.groups(db)]
@@ -391,6 +391,19 @@ BASE = ({"roster": BOTH, **g("1", "10"), "contacts": MAILS}, None, {"g1": "1 10"
                 ("99 same", None, {"g1": "1 10"}),
             ],
             id="an entry that changed is asked again",
+        ),
+        pytest.param(
+            [
+                BASE,
+                ({"roster": [*TWICE[:5], *TWICE[-2:]], **g("1", "99")}, "unclear", {"g1": "1 10"}),
+                ("99 new", "unclear", {"g1": "1 10"}),
+                ("99 same", "unclear", {"g1": "1 10"}),
+                ("99 new", "unclear", {"g1": "1 10"}),
+                ("98 new", "shrinks", {"g1": "1 10"}),
+                ("99 same", "shrinks", {"g1": "1 10"}),
+                ("release roster", None, {"g1": "1 10"}),
+            ],
+            id="while the roster waits, the last word about an entry counts",
         ),
         pytest.param(
             [

@@ -58,11 +58,12 @@ class FileState(ReadProblem):
     at: datetime | None = None
     #: names a held file, for ``release`` and ``decision``
     sha256: str | None = None
-    #: open entries of the held roster, which fit nobody for sure: how many, and which
+    #: Entries of the held roster that fit nobody for sure: how many are open, and all of them. Until the roster is
+    #: taken, an admin can decide each again.
     unclear: int = 0
     conflicts: list[Conflict] = []
-    #: Decisions about the held roster that are made. They hold when none of ``conflicts`` is open any more; when they
-    #: would take too many away, the file waits for a ``release`` too.
+    #: Decisions about the held roster that are made. They hold when no entry is open any more; when they would
+    #: take too many away, the file waits for a ``release`` too.
     pending: list[Decision] = []
 
 

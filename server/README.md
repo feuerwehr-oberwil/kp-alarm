@@ -44,7 +44,8 @@ contacts are taken only with the roster of the same index. Termine go on; those 
 The roster is `held` with the code `unclear` then, and its open entries stand in `conflicts` of
 `GET /api/admin/overview`. An admin decides each with `POST /api/admin/sync` and `decision`: `same` (it is this person),
 `new` (none of them) or `left` (this person left). With the last one the roster is taken with all of them together, the
-other files after it. 409 says why a decision cannot be taken, for example because another entry is that person already.
+other files after it. While it is still held, a new decision about the same entry replaces the one before; `conflicts`
+lists all these entries, `pending` what is decided and `unclear` how many are open. 409 says why a decision cannot be taken, for example because another entry is that person already.
 In a newer file the decisions hold for the entries that did not change. Who loses an id by a decision is judged like
 everybody who is missing from the roster; their open links end, and so does an address that is only known by the old id.
 

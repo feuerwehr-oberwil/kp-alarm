@@ -70,6 +70,8 @@ export const admin: AdminTexts = {
       shrinks: '{lost} of {before} entries would be removed.',
       group_gone: 'The group “{group}” is missing in the new file.',
       group_empty: 'The group “{group}” would have nobody left who is on the roster.',
+      group_kind: 'The group “{group}” would be of another kind: alarm, function or test.',
+      unclear: 'The server is not sure who somebody on the roster is. Until an admin decides, the old file applies.',
       nobody_left: 'The roster would be empty afterwards.',
     },
   },

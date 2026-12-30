@@ -373,11 +373,11 @@ async def _take_roster(
     if decision:
         if (decision.provider, decision.sha256) != (file.provider, sha256):
             raise roster.DecisionError("over")
-        decided.append(case.decide(decision, decided))
+        decided = case.decide(decision, decided)
     try:
         if still_open := case.still_open(decided):
-            reason = f"held: {len(still_open)} entries of the roster file are not clear"
-            raise RefusedError("unclear", reason, held=True, entries=len(still_open))
+            reason = f"held: {still_open} entries of the roster file are not clear"
+            raise RefusedError("unclear", reason, held=True, entries=still_open)
         todo = case.settle(decided)
         if todo.active_before and todo.active_after <= 0:
             if decision:
@@ -395,8 +395,8 @@ async def _take_roster(
             )
     except RefusedError as e:
         e.more = {
-            "unclear": len(still_open),
-            "conflicts": [c.model_dump(mode="json") for c in still_open],
+            "unclear": still_open,
+            "conflicts": [c.model_dump(mode="json") for c in case.conflicts],
             "pending": [d.model_dump(mode="json") for d in decided],
         }
         raise
