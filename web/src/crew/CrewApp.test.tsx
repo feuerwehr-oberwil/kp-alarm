@@ -382,7 +382,7 @@ it('says beside the counts of an alarm that they are old', async () => {
   expect(counts?.textContent).not.toMatch(/Keine Verbindung/)
   api.alarms.mockRejectedValue(new ApiError(0, ''))
   act(() => phone.heard.alarm({ id: 'A' }))
-  await waitFor(() => expect(counts?.textContent).toMatch(/3 kommen.*Keine Verbindung · Stand \d\d:\d\d Uhr/))
+  await waitFor(() => expect(counts?.textContent).toMatch(/3 kommen.*Keine Verbindung · Stand \d\d:\d\d\sUhr/))
 })
 
 it('a double tap on «Ändern» does not hit the answer that comes to the same place', async () => {

@@ -5,7 +5,7 @@ export const crewCopy = {
   crew: {
     title: 'Meine Seite',
     back: 'Zurück',
-    clock: '{time} Uhr',
+    clock: '{time}\u00a0Uhr', // the time and its word stay on one line
     failed: 'Das ging nicht. Bitte nochmals versuchen.',
     offline: 'Keine Verbindung. Bitte später nochmals versuchen.',
     door: {
