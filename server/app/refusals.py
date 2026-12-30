@@ -2,7 +2,10 @@
 
 A phone keeps what a member pressed until the server took it, or refused it for good. ⚠️ Only a 4xx with a
 ``detail.code`` is for good: a proxy on the way refuses without one, and so does this server when the same call can
-succeed later (an alarm it does not know yet, too many calls, a sign-in that is over).
+succeed later (an alarm it does not know yet, too many calls).
+
+A 401 speaks of the sign-in, not of what was pressed. ``signed_out``: it is over, the phone deletes what it has.
+``session_unknown``: this server never saw it, the phone keeps everything and asks for a new sign-in.
 
 An order to ring by hand names every refusal, also a 503.
 """
@@ -34,6 +37,7 @@ Code = Literal[
     "phone_of_another",
     "phone_unknown",
     "right_missing",
+    "session_unknown",
     "sending_off",
     "signed_out",
     "too_long",

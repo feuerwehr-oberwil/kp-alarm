@@ -81,6 +81,7 @@ MAY = {
     "PUT /api/admin/people/{person_id}": {"admin"},
     "DELETE /api/admin/people/{person_id}/phones": {"admin"},
     "DELETE /api/admin/people/{person_id}/phones/{device_id}": {"admin"},
+    "DELETE /api/admin/people/{person_id}/sessions/{session_id}": {"admin"},
     "POST /api/admin/invites": {"admin"},
     "GET /api/admin/groups": {"admin"},
     "GET /api/admin/alarms": {"admin"},

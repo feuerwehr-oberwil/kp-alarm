@@ -136,6 +136,15 @@ class InviteOut(BaseModel):
     expires_at: datetime | None
 
 
+class BrowserOut(BaseModel):
+    """A sign-in without a phone: a browser, or an app that never registered. It shows a member's page and rings
+    nowhere."""
+
+    session_id: uuid.UUID
+    signed_in_at: datetime
+    last_seen_at: datetime
+
+
 class MemberOut(BaseModel):
     person_id: uuid.UUID
     name: str
@@ -158,6 +167,8 @@ class MemberOut(BaseModel):
     invite_open_until: datetime | None
     last_contact_at: datetime | None
     devices: list[DeviceOut]
+    #: signed in without a phone
+    browsers: list[BrowserOut] = []
 
 
 class MemberIn(BaseModel):

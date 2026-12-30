@@ -3,8 +3,9 @@
 import re
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
+from app.crew import people
 from app.crew.auth import CREW_COOKIE, mint_invite
 from app.keys import hash_secret
 from app.models import Device, Invite, PhoneSession
@@ -53,9 +54,9 @@ async def test_a_sign_out_can_be_repeated_and_says_nothing(client, db):
     first = await out(kept)
     assert first[:2] == (204, "") and (await db.execute(select(Device))).first() is None
     assert [await out(c) for c in (kept, "x" * 43, None)] == [first] * 3
-    # every other route still says it word for word, and nobody else is signed out
+    # every other route still says it, and nobody else is signed out
     over = await browser().get("/api/crew/me", headers={"Cookie": f"{CREW_COOKIE}={kept}"})
-    assert (over.status_code, over.json()) == (401, {"detail": "Nicht angemeldet"})
+    assert (over.status_code, over.json()["detail"]["code"]) == (401, "signed_out")
     assert (await other.get("/api/crew/me")).status_code == 200
 
 
@@ -67,8 +68,8 @@ async def test_who_leaves_the_roster_is_out_at_once_and_stays_out(client, db):
     who.is_active = False
     await db.commit()
     over = await member.get("/api/crew/me")
-    # ⚠️ word for word: only this answer signs a phone out
-    assert (over.status_code, over.json()) == (401, {"detail": "Nicht angemeldet"})
+    # ⚠️ only this answer signs a phone out
+    assert (over.status_code, over.json()["detail"]["code"]) == (401, "signed_out")
     assert (await client.post("/api/crew/session", json={"invite": unused})).status_code == 401
     who.is_active = True
     await db.commit()
@@ -108,13 +109,37 @@ async def test_a_session_ends_after_its_time_and_use_renews_it(client, db):
     row = (await db.execute(select(PhoneSession))).scalar_one()
     row.expires_at = datetime.now(UTC) + timedelta(days=30)
     await db.commit()
-    renewed = (await member.get("/api/crew/me")).headers["set-cookie"].lower()
+    renewed = (await member.get("/api/crew/alarms")).headers["set-cookie"].lower()
     assert CREW_COOKIE in renewed and "path=/api/crew;" in f"{renewed};"
     await db.refresh(row)
     assert row.expires_at > datetime.now(UTC) + timedelta(days=399)
     row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
     await db.commit()
-    assert (await member.get("/api/crew/me")).status_code == 401
+    for _ in range(2):  # also once its row is gone
+        assert (await member.get("/api/crew/me")).json()["detail"]["code"] == "signed_out"
+        await people.clean_up(db)
+        await db.commit()
+
+
+async def test_a_session_the_server_never_saw_is_not_signed_out(client, db):
+    """A phone that signed in after the backup that was restored: it must not delete its key."""
+    member = await sign_in(db, await person(db, "Muster Anna", "1"))
+    await db.execute(delete(PhoneSession))
+    await db.commit()
+    for who in (member, client):
+        r = await who.get("/api/crew/me")
+        assert (r.status_code, r.json()["detail"]["code"]) == (401, "session_unknown")
+
+
+async def test_a_call_under_way_during_a_new_sign_in_does_not_sign_out(client, db):
+    who = await person(db, "Muster Anna", "1")
+    member = await sign_in(db, who)
+    old = member.cookies[CREW_COOKIE]
+    secret = (await mint_invite(db, who.id)).secret
+    await db.commit()
+    assert (await member.post("/api/crew/session", json={"invite": secret})).status_code == 204
+    late = await browser().get("/api/crew/me", headers={"Cookie": f"{CREW_COOKIE}={old}"})
+    assert late.json()["detail"]["code"] == "session_unknown"
 
 
 async def test_a_foreign_page_cannot_write_with_the_crew_cookie(client, db):

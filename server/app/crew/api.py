@@ -13,7 +13,7 @@ from ..db import Db
 from ..models import Calendar
 from ..settings import settings
 from . import agenda, alarms, availability, devices, messages, people
-from .auth import CREW_COOKIE, CREW_COOKIE_PATH, CurrentMember, redeem, sign_out, touch
+from .auth import CREW_COOKIE, CREW_COOKIE_PATH, CurrentMember, redeem, sign_out
 from .schemas import DeviceId, DeviceIn, DeviceOut, GroupOut, MeOut, PersonOut, SessionIn
 
 router = APIRouter(prefix="/api/crew", tags=["crew"])
@@ -41,8 +41,7 @@ async def close_session(response: Response, db: Db, cookie: CrewCookie = None) -
 
 
 @router.get("/me", response_model=MeOut)
-async def me(member: CurrentMember, response: Response, db: Db, cookie: CrewCookie = None) -> MeOut:
-    await touch(db, member, response, cookie)
+async def me(member: CurrentMember, db: Db) -> MeOut:
     mine = [g for g in await people.groups(db) if member.person.id in g.members]
     officer = any(g.officers for g in mine)
     return MeOut(

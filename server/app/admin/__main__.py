@@ -1,15 +1,15 @@
 """On the server: ``python -m app.admin "Muster Anna"`` gives somebody of the roster the mark ``admin`` and prints
 a sign-in link. By name, or by an id that a provider has for them. The first admin starts like this; the others
-get the mark on the admin page."""
+get the mark on the admin page. It ends every older sign-in of this person to the admin page."""
 
 import argparse
 import asyncio
 import sys
 
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 
 from ..db import engine, sessions
-from ..models import Identity, Person
+from ..models import AdminLink, AdminSession, Identity, Person
 from ..settings import settings
 from . import auth
 
@@ -27,6 +27,9 @@ async def grant(who: str) -> str:
             raise SystemExit(f"{len(found)} active people on the roster fit")
         found[0].admin = True
         await db.flush()
+        # The way out for an only admin who lost a phone: nobody else could end its session.
+        for table in (AdminSession, AdminLink):
+            await db.execute(delete(table).where(table.person_id == found[0].id))
         return (await auth.new_link(db, found[0]))[1]
 
 

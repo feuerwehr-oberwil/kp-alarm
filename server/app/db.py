@@ -5,7 +5,7 @@ from typing import Annotated, Any, cast
 
 import anyio
 from fastapi import Depends
-from sqlalchemy import Delete, Update, event
+from sqlalchemy import Delete, Insert, Update, event
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
@@ -21,8 +21,8 @@ class Base(DeclarativeBase):
     pass
 
 
-async def execute_dml(db: AsyncSession, stmt: Delete | Update) -> CursorResult[Any]:
-    """`db.execute()` for UPDATE and DELETE, typed so that `.rowcount` is visible."""
+async def execute_dml(db: AsyncSession, stmt: Delete | Update | Insert) -> CursorResult[Any]:
+    """`db.execute()` for what writes, typed so that `.rowcount` is visible."""
     return cast("CursorResult[Any]", await db.execute(stmt))
 
 

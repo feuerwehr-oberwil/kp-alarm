@@ -11,7 +11,19 @@ from sqlalchemy import Select, delete, select, union, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import execute_dml
-from ..models import OF_MEMBERS, PERSONAL_SECRETS, Device, Invite, InviteClick, Person, PhoneSession
+from ..models import (
+    OF_MEMBERS,
+    PERSONAL_SECRETS,
+    AdminLink,
+    AdminSession,
+    Device,
+    EndedSession,
+    Invite,
+    InviteClick,
+    Person,
+    PhoneSession,
+    end_sessions,
+)
 from ..station import files
 
 #: The group whose members may write messages.
@@ -23,6 +35,8 @@ PhoneState = Literal["ready", "shown_only", "unknown", "silent"]
 CHECKED_FOR = timedelta(days=30)
 #: How long a click on «Einladen» is remembered, so that its late repeat makes no new link.
 KEEP_CLICKS = timedelta(days=400)
+#: How long the server knows that a session was ended.
+KEEP_ENDED = timedelta(days=400)
 #: How long somebody who left the roster stays stored, with their answers to old alarms.
 KEEP_LEAVERS = timedelta(days=400)
 
@@ -138,23 +152,29 @@ def live_phones() -> Select[Device]:
     )
 
 
-async def end_phones(db: AsyncSession, person_id: uuid.UUID, device_id: str | None = None) -> bool:
-    """End one phone of this person, or everything they are signed in on: the session with its push
-    token and text key. The rest that a lost phone may hold goes in both cases (``PERSONAL_SECRETS``).
-    False = this person has no such phone.
+async def end_phones(
+    db: AsyncSession, person_id: uuid.UUID, device_id: str | None = None, session_id: uuid.UUID | None = None
+) -> bool:
+    """End one phone of this person, one session (a browser has no phone), or everything they are signed in on, the
+    admin page too. A phone goes with its push token and text key. The rest that a lost phone may hold goes in each
+    case (``PERSONAL_SECRETS``). False = this person has no such phone or session.
     """
     await lock(db, [person_id])
-    sessions = delete(PhoneSession).where(PhoneSession.person_id == person_id)
+    which = [PhoneSession.person_id == person_id]
     if device_id is not None:
         phone = select(Device.session_id).where(Device.id == device_id, Device.person_id == person_id)
-        sessions = sessions.where(PhoneSession.id.in_(phone.scalar_subquery()))
-    done = await execute_dml(db, sessions.execution_options(synchronize_session=False))
-    if device_id is not None and not done.rowcount:
+        which.append(PhoneSession.id.in_(phone))
+    if session_id is not None:
+        which.append(PhoneSession.id == session_id)
+    everywhere = len(which) == 1
+    done = await execute_dml(db, end_sessions(*which))
+    if not everywhere and not done.rowcount:
         return False
-    for table in PERSONAL_SECRETS:
-        await execute_dml(
-            db, delete(table).where(table.person_id == person_id).execution_options(synchronize_session=False)
-        )
+    gone = [delete(t).where(t.person_id == person_id) for t in PERSONAL_SECRETS]
+    if everywhere:
+        gone += [delete(t).where(t.person_id == person_id) for t in (AdminLink, AdminSession)]
+    for stmt in gone:
+        await execute_dml(db, stmt.execution_options(synchronize_session=False))
     return True
 
 
@@ -176,6 +196,8 @@ async def clean_up(db: AsyncSession) -> None:
     old = select(PhoneSession.person_id).where(PhoneSession.expires_at <= now)
     left = select(Person.id).where(inactive)
     tables = (PhoneSession, *OF_MEMBERS)
+    ended = delete(EndedSession).where(EndedSession.ended_at < now - KEEP_ENDED)
+    await execute_dml(db, ended.execution_options(synchronize_session=False))
     those = union(
         old,
         select(Invite.person_id).where(dead_link),
@@ -185,9 +207,10 @@ async def clean_up(db: AsyncSession) -> None:
     if not who:
         return
     gone = set(who) - await lock(db, who)
+    await execute_dml(db, end_sessions(PhoneSession.person_id.in_(who), PhoneSession.expires_at <= now))
+    await execute_dml(db, end_sessions(PhoneSession.person_id.in_(gone)))
     for stmt in (
-        delete(PhoneSession).where(PhoneSession.person_id.in_(who), PhoneSession.expires_at <= now),
         delete(Invite).where(Invite.person_id.in_(who), dead_link),
-        *(delete(t).where(t.person_id.in_(gone)) for t in tables),
+        *(delete(t).where(t.person_id.in_(gone)) for t in OF_MEMBERS),
     ):
         await execute_dml(db, stmt.execution_options(synchronize_session=False))

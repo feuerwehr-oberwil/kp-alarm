@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    ColumnElement,
     Connection,
     DateTime,
     Float,
@@ -23,7 +24,7 @@ from sqlalchemy import (
     or_,
     select,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID, Insert, insert
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -380,6 +381,13 @@ PERSONAL_SECRETS = (Invite, Calendar)
 OF_MEMBERS = (*PERSONAL_SECRETS, Status, Absence)
 
 
+def end_sessions(*which: ColumnElement[bool]) -> Insert:
+    """The one way a phone's session ends, but for a new sign-in on the same phone: its cookie is known as ended from
+    then on. The phones of the session go with it (foreign key). ``rowcount`` = how many."""
+    gone = delete(PhoneSession).where(*which).returning(PhoneSession.token_hash).cte("gone")
+    return insert(EndedSession).from_select(["token_hash"], select(gone.c.token_hash)).on_conflict_do_nothing()
+
+
 @event.listens_for(Person, "before_update")
 def _leaves_or_comes_back(_mapper: Any, _connection: Connection, person: Person) -> None:
     """⚠️ The mark ``admin`` does not wait for somebody who comes back years later."""
@@ -395,7 +403,8 @@ def _sign_out_who_left(_mapper: Any, connection: Connection, person: Person) -> 
     lock of crew/people.py · ``lock``. Without the mark ``admin`` the admin page ends the same way."""
     changed = inspect(person).attrs
     if not person.is_active and changed.is_active.history.has_changes():
-        tables: tuple[type[Base], ...] = (PhoneSession, *OF_MEMBERS, AdminLink, AdminSession)
+        connection.execute(end_sessions(PhoneSession.person_id == person.id))
+        tables: tuple[type[Base], ...] = (*OF_MEMBERS, AdminLink, AdminSession)
     elif not person.admin and changed.admin.history.has_changes():
         tables = (AdminLink, AdminSession)
     else:

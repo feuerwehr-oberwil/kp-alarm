@@ -85,9 +85,13 @@ A phone that the push service did not take is tried again until the alarm is 10 
 `{"detail": {"code", "message"}}`: the code is for programs, the message for people.
 
 A phone gives up something it wants to store only after a 4xx **with** a code. Everything else it tries again, also a
-4xx of a proxy, and these of the server, which have no code: 401 (signed out), 404 for an alarm or a message (its push
-can be faster), 409 «Bitte nochmals versuchen», 429. `DELETE /api/crew/session` answers 204 also for a session that is
+4xx of a proxy, and these of the server, which have no code: 404 for an alarm or a message (its push can be faster), 409 «Bitte nochmals versuchen», 429. `DELETE /api/crew/session` answers 204 also for a session that is
 over or was never there, so a phone can repeat it.
+
+A 401 of `/api/crew/` says which end of a sign-in it is. `signed_out`: this server knows that the session was ended (the
+member, an admin, the roster, 400 days without a word), and the phone deletes what it has. `session_unknown`: it never
+saw it, for example after a backup was restored. Then the phone keeps its key and what waits, goes on ringing and
+asks for a new sign-in; the session opens nothing either way.
 
 Phones, `/api/crew/`:
 
@@ -108,14 +112,16 @@ Phones, `/api/crew/`:
 | `phone_not_registered` | 409 | it has no push token yet |
 | `phone_of_another` | 409 | somebody else is signed in on it |
 | `phone_unknown` | 404 | no phone of this member |
+| `session_unknown` | 401 | this server does not know the sign-in |
+| `signed_out` | 401 | the sign-in is over |
 | `too_long` | 413 | too long |
 | `too_many_absences` | 409 | too many absences |
 | `too_many_phones` | 409 | too many phones |
 | `unknown_group` | 422 | unknown group |
 | `crew_sender_mode` | 409 | sending has another mode than `expected_mode`; `mode` is the one of now |
 
-Orders by hand, `/api/station/dispatch` and `/api/admin/dispatch`; also `crew_sender_mode`, `invalid`, `nobody` and
-`too_long`:
+Orders by hand, `/api/station/dispatch` and `/api/admin/dispatch`; also `crew_sender_mode`, `invalid`, `nobody`,
+`signed_out` (the admin's) and `too_long`:
 
 | Code | Status | Meaning |
 | --- | --- | --- |
@@ -127,7 +133,6 @@ Orders by hand, `/api/station/dispatch` and `/api/admin/dispatch`; also `crew_se
 | `key_wrong` | 401 | key wrong |
 | `no_consumer` | 403 | `CONSUMER_KEYS` is empty |
 | `right_missing` | 403 | the key lacks the right |
-| `signed_out` | 401 | the admin's session is over |
 
 ## Running it
 
@@ -149,7 +154,7 @@ process run until the new one is healthy.
 python -m app.admin "Muster Anna"   # a name on the roster, or an id
 ```
 
-prints a link that works once, for 15 minutes.
+prints a link that works once, for 15 minutes, and ends every older sign-in of this person to the admin page.
 
 ## What is stored about one person
 

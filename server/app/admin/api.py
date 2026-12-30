@@ -14,6 +14,7 @@ from .. import comparison, doors, mail, ringing
 from ..crew import alarms, availability, devices, people
 from ..crew import auth as crew_auth
 from ..crew.schemas import (
+    BrowserOut,
     DeviceId,
     DispatchIn,
     DispatchOut,
@@ -112,6 +113,14 @@ async def list_people(_admin: CurrentAdmin, db: Db) -> list[MemberOut]:
         select(PhoneSession.person_id, func.max(PhoneSession.last_seen_at)).group_by(PhoneSession.person_id)
     )
     seen = dict(seen_rows.all())
+    browsers: dict[uuid.UUID, list[BrowserOut]] = defaultdict(list)
+    without_phone = select(PhoneSession).where(
+        PhoneSession.expires_at > datetime.now(UTC), PhoneSession.id.not_in(select(Device.session_id))
+    )
+    for one in await db.scalars(without_phone.order_by(PhoneSession.created_at)):
+        browsers[one.person_id].append(
+            BrowserOut(session_id=one.id, signed_in_at=one.created_at, last_seen_at=one.last_seen_at)
+        )
     open_links = await db.execute(
         select(Invite.person_id, func.max(Invite.expires_at))
         .where(Invite.used_at.is_(None), Invite.expires_at > datetime.now(UTC))
@@ -136,6 +145,7 @@ async def list_people(_admin: CurrentAdmin, db: Db) -> list[MemberOut]:
                 [*(d.last_seen_at for d in phones[p.id]), *filter(None, [seen.get(p.id)])], default=None
             ),
             devices=[devices.device_out(d) for d in phones[p.id]],
+            browsers=browsers[p.id],
         )
         for p in roster
     ]
@@ -161,7 +171,7 @@ async def put_person(person_id: uuid.UUID, body: MemberIn, admin: CurrentAdmin, 
 
 @router.delete("/people/{person_id}/phones", status_code=status.HTTP_204_NO_CONTENT)
 async def end_all_phones(person_id: uuid.UUID, _admin: CurrentAdmin, db: Db) -> None:
-    """Sign this member out everywhere. They need a new invitation."""
+    """Sign this member out everywhere, also in browsers and on the admin page. They need a new invitation."""
     await _lock_person(db, person_id)
     await people.end_phones(db, person_id)
 
@@ -171,6 +181,13 @@ async def end_one_phone(person_id: uuid.UUID, device_id: DeviceId, _admin: Curre
     """A lost phone: it stops ringing and is signed out. The member's other phones stay."""
     if not await people.end_phones(db, person_id, device_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Gerät nicht gefunden")
+
+
+@router.delete("/people/{person_id}/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def end_one_browser(person_id: uuid.UUID, session_id: uuid.UUID, _admin: CurrentAdmin, db: Db) -> None:
+    """One of ``browsers``."""
+    if not await people.end_phones(db, person_id, session_id=session_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Anmeldung nicht gefunden")
 
 
 async def _new_invitations(db: AsyncSession, body: InviteIn) -> dict[uuid.UUID, crew_auth.Invitation]:

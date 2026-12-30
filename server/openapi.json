@@ -2252,7 +2252,7 @@
           "admin"
         ],
         "summary": "End All Phones",
-        "description": "Sign this member out everywhere. They need a new invitation.",
+        "description": "Sign this member out everywhere, also in browsers and on the admin page. They need a new invitation.",
         "operationId": "end_all_phones_api_admin_people__person_id__phones_delete",
         "parameters": [
           {
@@ -2326,6 +2326,69 @@
               "type": "string",
               "pattern": "^[A-Za-z0-9_-]{8,64}$",
               "title": "Device Id"
+            }
+          },
+          {
+            "name": "admin_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Admin Session"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/people/{person_id}/sessions/{session_id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "End One Browser",
+        "description": "One of ``browsers``.",
+        "operationId": "end_one_browser_api_admin_people__person_id__sessions__session_id__delete",
+        "parameters": [
+          {
+            "name": "person_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Person Id"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Session Id"
             }
           },
           {
@@ -3404,6 +3467,33 @@
         ],
         "title": "AvailabilityOut",
         "description": "Who is there: numbers per alarm group for everybody, names for officers."
+      },
+      "BrowserOut": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Session Id"
+          },
+          "signed_in_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Signed In At"
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Seen At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "signed_in_at",
+          "last_seen_at"
+        ],
+        "title": "BrowserOut",
+        "description": "A sign-in without a phone: a browser, or an app that never registered. It shows a member's page and rings\nnowhere."
       },
       "CalendarOut": {
         "properties": {
@@ -5077,6 +5167,14 @@
             },
             "type": "array",
             "title": "Devices"
+          },
+          "browsers": {
+            "items": {
+              "$ref": "#/components/schemas/BrowserOut"
+            },
+            "type": "array",
+            "title": "Browsers",
+            "default": []
           }
         },
         "type": "object",

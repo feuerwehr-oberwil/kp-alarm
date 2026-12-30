@@ -130,6 +130,26 @@ async def test_the_command_on_the_server_makes_the_first_admin(client, db):
     assert list(await db.scalars(select(Person.display_name).where(Person.admin.is_(True)))) == ["Muster Anna"]
 
 
+async def test_the_command_ends_the_older_sign_ins(db):
+    """The way out for an only admin who lost a phone."""
+    anna = await person(db, "Muster Anna", "1")
+    lost = await admin_browser(db, anna)
+    link = await grant("Muster Anna")
+    assert (await lost.get("/api/admin/me")).status_code == 401
+    r = await browser().post("/api/admin/session", json={"secret": link.partition("#")[2]})
+    assert r.status_code == 204
+
+
+async def test_signed_out_everywhere_is_also_out_of_the_admin_page(db):
+    anna, beat = await person(db, "Muster Anna", "1"), await person(db, "Muster Beat", "2")
+    page = await admin_browser(db, beat)
+    unused = (await grant("Muster Anna")).partition("#")[2]
+    lost = await admin_browser(db, anna)
+    assert (await page.delete(f"/api/admin/people/{anna.id}/phones")).status_code == 204
+    assert (await lost.get("/api/admin/me")).status_code == 401
+    assert (await browser().post("/api/admin/session", json={"secret": unused})).status_code == 401
+
+
 async def test_there_is_always_an_admin(db):
     anna, beat = await person(db, "Muster Anna", "1"), await person(db, "Muster Beat", "2")
     page = await admin_browser(db, anna)

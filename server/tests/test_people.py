@@ -631,6 +631,23 @@ async def test_an_admin_ends_a_lost_phone_or_all_of_them(station, db):
     assert [(await who.get("/api/crew/me")).status_code for who in (kept, page, beat)] == [401, 401, 200]
 
 
+async def test_an_admin_sees_and_ends_a_browser(station, db):
+    client = await admin_browser(db)
+    phone, page = await sign_in(db, station["anna"]), await sign_in(db, station["anna"])
+    await phone.put("/api/crew/devices/phone-0001", json=device())
+
+    async def seen() -> tuple[int, list]:
+        row = next(m for m in (await client.get("/api/admin/people")).json() if m["name"] == "Muster Anna")
+        return len(row["devices"]), row["browsers"]
+
+    phones, (one,) = await seen()
+    path = f"sessions/{one['session_id']}"
+    assert phones == 1 and (await client.delete(f"/api/admin/people/{station['beat'].id}/{path}")).status_code == 404
+    assert (await client.delete(f"/api/admin/people/{station['anna'].id}/{path}")).status_code == 204
+    assert (await page.get("/api/crew/me")).json()["detail"]["code"] == "signed_out"
+    assert (await phone.get("/api/crew/me")).status_code == 200 and await seen() == (1, [])
+
+
 async def test_a_call_without_a_token_keeps_the_one_that_works(station, db):
     member = await sign_in(db, station["anna"])
     mine = device()
