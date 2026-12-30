@@ -95,7 +95,7 @@ export function Home({ onOpen, onAlarm, onPhone }: { onOpen: (page: Page) => voi
           {alarms.length === 0 && <ListRow lead={<Icon id="bell" />} title={C.alarm.none} />}
           {older.slice(0, 5).map((a) => (
             <ListRow key={a.id} lead={<Icon id="bell" />} title={a.test ? C.alarm.test : a.title} sub={[when(a.at, now), !a.test && a.address].filter(Boolean).join(' · ')}
-              end={a.test ? undefined : a.answer ? (a.answer === 'coming' ? C.alarm.youCome : C.alarm.youDont) : C.alarm.noAnswer} endInTitle={false} onClick={() => onAlarm(a.id)} />
+              end={a.test ? undefined : a.answer ? answerLook(a).text : C.alarm.noAnswer} endInTitle={false} onClick={() => onAlarm(a.id)} />
           ))}
         </ListGroup>}
         <ListCard>

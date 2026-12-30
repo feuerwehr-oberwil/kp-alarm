@@ -9,6 +9,8 @@ import { fromGeo, toGeo, type Area } from './area'
 
 const HOME = 'crew.homeArea'
 const OWN = 'crew.ownArea'
+/** The version of the station's boundary that the phone got last, for a build that does not give it back itself. */
+const GIVEN = 'crew.areaGiven'
 
 export interface AreaState {
   /** the station's boundary, null = it has none */
@@ -51,4 +53,9 @@ export async function giveArea(phone: Pick<CrewPhonePlugin, 'setAreas'>, known: 
 
 export const ownArea = () => idbGet<Area>(OWN)
 
-export const forgetArea = () => Promise.all([HOME, OWN].map(idbDel))
+export const givenArea = () => idbGet<string>(GIVEN)
+export async function keepGiven(version: string | null) {
+  await (version ? idbSet(GIVEN, version) : idbDel(GIVEN))
+}
+
+export const forgetArea = () => Promise.all([HOME, OWN, GIVEN].map(idbDel))

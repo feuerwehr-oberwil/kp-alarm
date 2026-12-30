@@ -7,7 +7,8 @@ const CREW = '/api/crew'
 const id = encodeURIComponent
 
 export const crewApi = {
-  signIn: (invite: string) => apiPost(`${CREW}/session`, { invite }),
+  /** ⚠️ Short: the phone does not ring while it waits (./store). */
+  signIn: (invite: string) => apiPost(`${CREW}/session`, { invite }, { timeoutMs: 10_000 }),
   /** The answer is the same for every address: it tells nobody who is a member. */
   mailLink: (email: string) => apiPost(`${CREW}/invites/mail`, { email }),
   signOut: () => apiDelete(`${CREW}/session`),

@@ -30,6 +30,12 @@ describe('an alarm out of phone and station', () => {
     expect(mergeAlarms(says(server({ rev: 7 })), [phone({ rev: 6, kind: 'ended' })], [], false)[0].closed).toBe(false)
   })
 
+  it('is open again as soon as the phone hears that, before the station can be asked', () => {
+    const ended: StationWord = { alarms: [server({ rev: 6, closed_at: iso(1) })], open: new Set(), at: T }
+    expect(asking(mergeAlarms(ended, [phone({ rev: 7 })], [], false), T)).toHaveLength(1)
+    expect(asking(mergeAlarms(ended, [phone({ rev: 6 })], [], false), T)).toEqual([])
+  })
+
   it('shows an answer the station does not have yet, and says that it is unsent', () => {
     expect(mergeAlarms(says(server()), [], [{ alarmId: 'a', answer: 'coming', at: iso(2) }], false)[0]).toMatchObject({ answer: 'coming', unsent: true })
     expect(mergeAlarms(says(server({ my_answer: 'coming' })), [phone({ answer: 'not_coming' })], [], true)[0]).toMatchObject({ answer: 'not_coming', unsent: true })
