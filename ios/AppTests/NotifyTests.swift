@@ -21,6 +21,8 @@ final class NotifyTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 300_000_000)
         return notice
     }
+    /// With the alarm's tone; a message has the ordinary one of iOS.
+    private func alarms(_ notice: UNNotificationContent) -> Bool { notice.sound != nil && notice.interruptionLevel == .timeSensitive }
     private func receipts() -> [String] { box.waiting().filter { $0.name.hasPrefix("receipts/") }.map { String(decoding: $0.body, as: UTF8.self) } }
 
     func testAnAlarmRingsOncePerRing() async {
@@ -73,8 +75,9 @@ final class NotifyTests: XCTestCase {
                                     key: seal == "broken" ? Data(count: 32) : seal == "old key" ? before : key).mutableCopy() as! UNMutableNotificationContent
                 if step["title"] == nil { push.userInfo["c"] = nil; push.userInfo["n"] = nil }
                 let notice = await Lab.shown(push)
-                try await Task.sleep(nanoseconds: 100_000_000)
-                XCTAssertEqual(notice.sound != nil, step["rings"] as? Bool, name)
+                // free once «it rang» and the receipt are noted
+                CrewBox.unlock(try XCTUnwrap(box.lock(), name))
+                XCTAssertEqual(alarms(notice), step["rings"] as? Bool, name)
                 XCTAssertEqual(box.alarm("a").map { [$0.kind.rawValue, $0.text.title] }, step["holds"] as? [String], name)
                 CrewSecrets.set(secret)
             }
@@ -123,7 +126,7 @@ final class NotifyTests: XCTestCase {
     /// A tap on it opens the page that the station named.
     func testAMessageSaysItsPage() async {
         let push = Lab.push("message", "m", rev: 1, page: "events", key: key), notice = await Lab.shown(push)
-        XCTAssertNil(notice.sound)
+        XCTAssertFalse(alarms(notice))
         XCTAssertEqual(notice.userInfo[CrewAlarm.page] as? String, "events")
     }
 
