@@ -135,7 +135,7 @@ final class NotifyTests: XCTestCase {
         let test = await shown("test", "t", rev: 1)
         XCTAssertNotNil(test.sound)
         XCTAssertEqual(test.interruptionLevel, .timeSensitive)
-        XCTAssertEqual([test.title, test.body, test.categoryIdentifier], ["Test – niemand muss kommen", "Brand mittel\nMusterdorf, Teststrasse 37", CrewAlarm.testCategory])
+        XCTAssertEqual([test.title, test.body, test.categoryIdentifier], ["Test – niemand muss kommen", "Brand mittel\nMusterdorf, Teststrasse 37\nHalte ihn gedrückt und tippe auf «Gehört».", CrewAlarm.testCategory])
         let known = await UNUserNotificationCenter.current().notificationCategories()
         func buttons(_ id: String) -> [String] { known.first { $0.identifier == id }?.actions.map(\.title) ?? [] }
         XCTAssertEqual(buttons(test.categoryIdentifier), ["Gehört"])
