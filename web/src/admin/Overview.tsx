@@ -4,7 +4,7 @@ import { Button } from '../components/Button'
 import { ListCard, ListRow } from '../components/ListRow'
 import { when } from '../crew/words'
 import { cx } from '../lib/cx'
-import { fillTemplate } from '../lib/format'
+import { fillTemplate, formatTime } from '../lib/format'
 import { Icon, type IconId } from '../lib/icons'
 import { Sheet } from '../lib/overlays'
 import type { Wire } from '../lib/wire'
@@ -40,7 +40,7 @@ export function Overview() {
       </div>
       <div className={s.way}>{wayOf(data).map((step) => <StepCard key={step.id} step={step} onAct={act[step.id]} />)}</div>
       {last && <Last alarm={last} now={data.at} />}
-      <Proof last={last?.id} now={data.at} />
+      <Proof now={data.at} />
     </>
   )
 }
@@ -90,16 +90,24 @@ function Last({ alarm, now }: { alarm: LastAlarm; now: number }) {
 }
 
 /** Whether the real alarms got through, as one line; a tap shows each of them. */
-function Proof({ last, now }: { last?: string; now: number }) {
-  const [alarms, setAlarms] = useState<Wire<'AlarmProof'>[]>([])
+function Proof({ now }: { now: number }) {
+  /** `at`: when the server gave them */
+  const [{ alarms, at }, setProof] = useState<{ alarms: Wire<'AlarmProof'>[]; at: number }>({ alarms: [], at: 0 })
+  const [failed, setFailed] = useState(false)
   const [open, setOpen] = useState(false)
   const C = adminText().proof
-  useEffect(() => { void adminApi.proof().then(setAlarms, () => undefined) }, [last])
+  // `now` moves with every load of the page
+  useEffect(() => {
+    let over = false
+    void adminApi.proof().then((alarms) => { if (!over) { setProof({ alarms, at: now }); setFailed(false) } }, () => { if (!over) setFailed(true) })
+    return () => { over = true }
+  }, [now])
+  const old = failed && fillTemplate(adminText().shell.old, { when: formatTime(new Date(at)) })
   const sum = (of: (a: Wire<'AlarmProof'>) => number) => alarms.reduce((n, a) => n + of(a), 0)
   const got = (a: Wire<'AlarmProof'>) => a.people - a.nothing
   return alarms.length > 0 && (
     <ListCard className={s.proof}>
-      <ListRow title={C.title} sub={fillTemplate(C.line, { got: sum(got), all: sum((a) => a.people), n: alarms.length })} onClick={() => setOpen(true)} />
+      <ListRow title={C.title} sub={[fillTemplate(C.line, { got: sum(got), all: sum((a) => a.people), n: alarms.length }), old].filter(Boolean).join(' · ')} onClick={() => setOpen(true)} />
       <Sheet open={open} title={C.title} onClose={() => setOpen(false)}>
         <ListCard>
           {alarms.map((a) => <ListRow endInTitle key={a.id} title={a.title} end={fillTemplate(C.of, { got: got(a), all: a.people })}

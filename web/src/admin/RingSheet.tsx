@@ -143,23 +143,26 @@ type Answered = Wire<'AlarmAnswersOut'>['people'][number]
 const ENDS_MS = 6 * 3_600_000
 const MISSED = ' missed'
 /** The best news first. */
-const outcome = ({ answer, rang, received }: Answered) => (answer === 'coming' ? 0 : answer ? 1 : rang ? 2 : received ? 3 : 4)
+const outcome = ({ answer, sign }: Answered) => (sign === 'answered' ? (answer === 'coming' ? 0 : 1) : sign === 'rang' ? 2 : sign === 'shown' ? 3 : 4)
 
-export function WhoComes({ alarm, onAnother, onClose }: { alarm: Shown; onAnother: () => void; onClose: () => void }) {
+export function WhoComes({ alarm: asked, onAnother, onClose }: { alarm: Shown; onAnother: () => void; onClose: () => void }) {
   const { data: { people: all }, openPerson } = useAdmin()
   /** which of the lines at the top stands open: who was not reached, or the comparison with this system */
   const [opened, setOpened] = useState<string | null>(null)
-  const [answers, setAnswers] = useState<Wire<'AlarmAnswersOut'> | null>(null)
+  const [{ alarm, answers }, setSeen] = useState<{ alarm: Shown; answers: Wire<'AlarmAnswersOut'> | null }>({ alarm: asked, answers: null })
   /** when the server last answered; `offline` = it did not the last time */
   const [at, setAt] = useState(0)
   const [offline, setOffline] = useState(false)
   const load = useCallback(async () => {
     try {
-      setAnswers(await adminApi.answers(alarm.id))
+      // ⚠️ in this order: the title and address are never older than the revision that «Alarm beenden» sends
+      const answers = await adminApi.answers(asked.id)
+      const alarm = (await adminApi.alarms(1)).find((a) => a.id === asked.id)
+      setSeen((old) => ({ alarm: { ...old.alarm, ...alarm }, answers }))
       setAt(serverNow())
       setOffline(false)
     } catch { setOffline(true) }
-  }, [alarm.id])
+  }, [asked.id])
   useResumingPoll(true, load, ANSWERS_EVERY)
   const C = adminText().ring, P = adminText().people
   const { order: sent } = alarm
@@ -167,15 +170,15 @@ export function WhoComes({ alarm, onAnother, onClose }: { alarm: Shown; onAnothe
   const missedLine = sent ? leftOut(sent.without_phone, sent.not_on_list ?? 0) : ''
   const test = alarm.kind === 'test'
   // whatever a phone answered to a test: somebody heard it
-  const word = (p: Answered) => (test && p.answer ? <span className={s.good}>{C.confirmed}</span> : p.answer === 'coming' ? <span className={s.good}>{C.coming}</span> : p.answer ? C.notComing : p.rang ? C.heard : p.received ? C.arrived : <span className={s.attention}>{C.unheard}</span>)
+  const word = (p: Answered) => (p.sign === 'answered' ? (test ? <span className={s.good}>{C.confirmed}</span> : p.answer === 'coming' ? <span className={s.good}>{C.coming}</span> : C.notComing) : p.sign === 'rang' ? C.heard : p.sign === 'shown' ? C.arrived : <span className={s.attention}>{C.unheard}</span>)
   // a test is for finding those that it did not reach
   const people = [...answers?.people ?? []].sort((a, b) => (outcome(a) - outcome(b)) * (test ? -1 : 1))
-  const count = (is: (p: Answered) => unknown) => people.filter(is).length
+  const count = (...signs: Answered['sign'][]) => people.filter((p) => signs.includes(p.sign)).length
   const summary = answers && (test
-    ? fillTemplate(C.testCounts, { heard: count((p) => p.answer), rang: count((p) => p.rang), received: count((p) => p.received), all: people.length })
+    ? fillTemplate(C.testCounts, { heard: count('answered'), rang: count('rang'), received: count('answered', 'rang', 'shown'), all: people.length })
     : fillTemplate(C.counts, { coming: answers.counts.coming, no: answers.counts.not_coming, open: answers.counts.open }))
   const why = new Map(answers?.not_rung.map((p) => [p.person_id, p]))
-  const lost = people.filter((p) => !p.answer && !p.received)
+  const lost = people.filter((p) => p.sign === 'nothing')
   const missed = answers?.mode !== 'live' ? [] : [...lost.map((p) => why.get(p.person_id) ?? { ...p, reason: 'rings' as const }), ...[...why.values()].filter((p) => !people.some((q) => q.person_id === p.person_id))]
   const reasons = { rings: C.unheard, no_phone: P.noPhone, phone_does_not_ring: P.silent, switched_off: P.muted, not_on_list: P.off, other_group: C.otherGroup }
   const row = (p: { person_id: string; name: string }, end: ReactNode) => <ListRow key={p.person_id} title={p.name} end={end} onClick={all.some((m) => m.person_id === p.person_id) ? () => openPerson(p.person_id) : undefined} />
@@ -185,7 +188,7 @@ export function WhoComes({ alarm, onAnother, onClose }: { alarm: Shown; onAnothe
   const E = crewText().alarm
   const canEnd = answers?.mode === 'live' && !test && !answers.closed_at && serverNow() - Date.parse(alarm.dispatched_at) < ENDS_MS
   const end = async (rev: number) => {
-    if (!await confirmDialog({ title: E.endTitle, message: E.endAsk, confirmLabel: E.end, danger: true })) return
+    if (!await confirmDialog({ title: [alarm.title, alarm.address].filter(Boolean).join(', '), message: E.endAsk, confirmLabel: E.end, danger: true })) return
     await adminApi.endAlarm(alarm.id, rev).catch((e: unknown) => toast(e instanceof ApiError && e.code !== 'alarm_reopened' ? e.detail : E.reopened, { tone: 'warn' }))
     await load()
   }

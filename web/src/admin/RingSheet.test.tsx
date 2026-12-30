@@ -23,9 +23,13 @@ const said = { alarm_id: 'x1', mode: 'live', phones: 1, without_phone: 1, not_on
 const sent = () => vi.mocked(apiPost).mock.calls.map(([, body]) => body as { external_ref: string; expected_mode: string })
 const onShow = vi.fn()
 
+/** What the server says of one alarm, and the list with its title. */
+const answersAre = (answers: object, alarm?: object) => vi.mocked(apiGet).mockImplementation(async (url) => (url.includes('/answers') ? { rev: 1, comparisons: [], not_rung: [], mode: 'live', people: [], ...answers } : [{ ...FIRE, ...alarm }]))
+
 beforeEach(() => {
   localStorage.clear()
   onShow.mockReset()
+  vi.mocked(apiGet).mockReset()
   vi.mocked(apiPost).mockReset()
   vi.mocked(confirmDialog).mockClear()
 })
@@ -88,10 +92,11 @@ it('sends a test as a test, and tells where it arrived instead of who comes', as
   await waitFor(() => expect(onShow).toHaveBeenCalled())
   expect(sent()[0]).toMatchObject({ kind: 'test', group_keys: ['g1'] })
   unmount()
-  const person = { answer: null, received: true, rang: true }
-  vi.mocked(apiGet).mockResolvedValue({ counts: { coming: 1, not_coming: 0, open: 1 }, comparisons: [], not_rung: [], mode: 'live', people: [{ ...person, person_id: 'a', name: 'Muster Anna', answer: 'coming' }, { ...person, person_id: 'b', name: 'Beispiel Beat', rang: false }] })
+  // an iPhone that says «rang» only got the notice
+  answersAre({ counts: { coming: 1, not_coming: 0, open: 1 }, people: [{ person_id: 'a', name: 'Muster Anna', answer: 'coming', sign: 'answered' }, { person_id: 'b', name: 'Beispiel Beat', answer: null, received: true, rang: true, sign: 'shown' }] }, { kind: 'test' })
   whoComes(vi.mocked(onShow).mock.calls[0][0])
-  expect(await screen.findByText('1 gehört · 1 klingelten · 2 von 2 angekommen')).toBeTruthy()
+  expect(await screen.findByText('1 gehört · 0 klingelten · 2 von 2 angekommen')).toBeTruthy()
+  expect(screen.getByRole('button', { name: /Beispiel Beat/ }).textContent).toContain('angekommen')
   expect(screen.queryByText(/Wer kommt|kommen ·/)).toBeNull()
 })
 
@@ -147,12 +152,12 @@ it('asks again with the new mode when the server runs differently than shown, an
   await ring()
   await waitFor(() => expect(onShow).toHaveBeenCalled())
   const asked = vi.mocked(confirmDialog).mock.calls.map(([o]) => o.message)
-  expect(asked).toEqual([expect.stringMatching(/Probebetrieb: Kein Telefon klingelt/), expect.stringMatching(/läuft jetzt anders.*klingelt laut/)])
+  expect(asked).toEqual([expect.stringMatching(/Probebetrieb: Kein Telefon klingelt/), expect.stringMatching(/läuft jetzt anders.*nicht zurückrufen/)])
   expect(sent().map((b) => b.expected_mode)).toEqual(['shadow', 'live'])
 })
 
 it('says how old the answers are as soon as the server does not answer, and stops when it does', async () => {
-  vi.mocked(apiGet).mockResolvedValue({ counts: { coming: 3, not_coming: 0, open: 1 }, comparisons: [], not_rung: [], mode: 'live', people: [] })
+  answersAre({ counts: { coming: 3, not_coming: 0, open: 1 } })
   whoComes()
   await screen.findByText('3 kommen · 0 nicht · 1 offen')
   expect(screen.queryByText(/Keine Verbindung/)).toBeNull()
@@ -178,7 +183,7 @@ it('asks with the names of the groups, the number of phones and who is left out'
   vi.mocked(apiPost).mockResolvedValue(said)
   compose('Lindenweg 10')
   await ring()
-  expect(vi.mocked(confirmDialog).mock.calls[0][0]).toMatchObject({ title: 'Gruppe 1 alarmieren?', lead: '1 Telefon · 1 ohne Telefon' })
+  expect(vi.mocked(confirmDialog).mock.calls[0][0]).toMatchObject({ title: 'Gruppe 1 alarmieren?', lead: '1 Telefon · 1 ohne Telefon', message: expect.not.stringMatching(/laut|stumm/) })
   await waitFor(() => expect(onShow).toHaveBeenCalled())
 })
 
@@ -204,10 +209,21 @@ it('keeps the words of a closed form for ten minutes, until they are dropped', (
 })
 
 it('names first whom the alarm did not reach, with the reason, and opens the person', async () => {
-  const person = { answer: null, received: false, rang: false }
-  vi.mocked(apiGet).mockResolvedValue({ mode: 'live', counts: { coming: 0, not_coming: 0, open: 2 }, comparisons: [], not_rung: [{ person_id: 'b', name: 'Beispiel Beat', reason: 'no_phone' }], people: [{ ...person, person_id: 'b', name: 'Beispiel Beat' }, { ...person, person_id: 'a', name: 'Muster Anna', received: true }] })
+  answersAre({ counts: { coming: 0, not_coming: 0, open: 2 }, not_rung: [{ person_id: 'b', name: 'Beispiel Beat', reason: 'no_phone' }], people: [{ answer: null, sign: 'nothing', person_id: 'b', name: 'Beispiel Beat' }, { answer: null, sign: 'shown', person_id: 'a', name: 'Muster Anna' }] })
   whoComes()
   fireEvent.click(await screen.findByRole('button', { name: '1 nicht erreicht' }))
   fireEvent.click(screen.getByRole('button', { name: /Beispiel Beat.*kein Telefon/ }))
   expect(openPerson).toHaveBeenCalledWith('b')
+})
+
+it('ends the alarm under the title and address of the revision that it shows', async () => {
+  vi.mocked(apiPost).mockResolvedValue(undefined)
+  answersAre({ rev: 2, counts: { coming: 0, not_coming: 0, open: 1 } }, { title: 'Brand gross', address: 'Lindenweg 9' })
+  whoComes()
+  await screen.findByText('Lindenweg 9')
+  fireEvent.click(screen.getByRole('button', { name: 'Alarm beenden' }))
+  await waitFor(() => expect(apiPost).toHaveBeenCalledWith(expect.stringContaining('/alarms/x1/end'), { rev: 2 }))
+  expect(vi.mocked(confirmDialog).mock.calls[0][0].title).toBe('Brand gross, Lindenweg 9')
+  // the title is asked for after the revision, so it is never the older one
+  expect(vi.mocked(apiGet).mock.calls.slice(0, 2).map(([url]) => url.includes('/answers'))).toEqual([true, false])
 })

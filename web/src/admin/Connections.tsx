@@ -64,11 +64,14 @@ function Files({ door, now }: { door: Wire<'PeopleDoor'>; now: number }) {
 type Said = Omit<Wire<'Decision'>, 'sha256'>
 const isSame = (a: Said | undefined, b: Said) => a?.what === b.what && (a.person_id ?? null) === (b.person_id ?? null)
 
-/** Who the entries are that fit nobody for sure: one tap each, then the file goes in. */
+/** Who the entries are that fit nobody for sure: one tap each, then the file goes in.
+ *  ⚠️ The server takes the file with the decision that leaves nothing open, so a corrected one goes before the new ones. */
 function Unclear({ conflicts, pending, busy, onDecide }: { conflicts: Wire<'Conflict'>[]; pending: Said[]; busy: boolean; onDecide: (said: Said[]) => void }) {
   const [said, setSaid] = useState<Record<string, Said>>({})
   const C = adminText().people.unclear
-  const now = (id: string) => said[id] ?? pending.find((p) => p.external_id === id)
+  const before = (id: string) => pending.find((p) => p.external_id === id)
+  const now = (id: string) => said[id] ?? before(id)
+  const inOrder = () => Object.values(said).sort((a, b) => Number(!before(a.external_id)) - Number(!before(b.external_id)))
   return (
     <div className={cx(s.stack, s.open)}>
       {conflicts.map(({ provider, external_id, name, active, reason, people }) => {
@@ -85,7 +88,7 @@ function Unclear({ conflicts, pending, busy, onDecide }: { conflicts: Wire<'Conf
           </div>
         )
       })}
-      {Object.keys(said).length > 0 && <Button variant="primary" disabled={busy || conflicts.some((c) => !now(c.external_id))} onClick={() => onDecide(Object.values(said))}>{C.take}</Button>}
+      {Object.keys(said).length > 0 && <Button variant="primary" disabled={busy || conflicts.some((c) => !now(c.external_id))} onClick={() => onDecide(inOrder())}>{C.take}</Button>}
     </div>
   )
 }
