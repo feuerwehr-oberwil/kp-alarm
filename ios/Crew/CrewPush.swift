@@ -4,7 +4,7 @@
 // Two numbers for two questions: `rev` says which words are the newest, `r` whether this is a ring the phone did not
 // make yet. push/cases.json has the cases, the same for Android.
 //
-// The rule behind all of it: in doubt it rings. A key that is missing, a text that cannot be read and
+// The rule behind all of it: in doubt it rings, unless the kind, which stands in the open, is one without a tone. A key that is missing, a text that cannot be read and
 // a file that is locked never make an alarm quiet, and a push that nobody can vouch for changes nothing the
 // phone keeps.
 import Foundation
@@ -53,9 +53,8 @@ struct CrewPush {
         guard word("v") != nil, let id = word("id"), !id.isEmpty, let kind = word("k") else { return nil }
         self.id = id
         rev = word("rev").flatMap { Int($0) } ?? 0
-        // a kind this version does not know is an alarm rather than nothing, and so is a check with a text
-        let known = Kind(rawValue: kind) ?? .alarm
-        self.kind = known == .check && (word("c") != nil || word("n") != nil) ? .alarm : known
+        // a kind this version does not know is an alarm rather than nothing
+        self.kind = Kind(rawValue: kind) ?? .alarm
         r = word("r").flatMap { Int($0) }.flatMap { $0 > 0 ? $0 : nil }
         ts = word("ts").flatMap { Double($0) }
         nonce = word("n") ?? ""
@@ -74,8 +73,8 @@ struct CrewPush {
     /// `now` = the station's time (CrewClock). Not known, or no time in the push: never old.
     func old(_ now: Date?) -> Bool { ts.flatMap { ts in now.map { $0.timeIntervalSince1970 - ts > Self.fresh } } ?? false }
 
-    /// Whether this push makes the alarm's tone. Only for one that `open` could read: one that nobody can vouch for
-    /// always rings (NotifyService). `known` = what this phone holds of the same alarm; `answered`, `opened` = what the
+    /// Whether this push makes the alarm's tone. Only for one that `open` could read: of the others only
+    /// `ended` and `check` are silent (NotifyService). `known` = what this phone holds of the same alarm; `answered`, `opened` = what the
     /// member did with it here; `muted` = the member switched the alarms on this phone off.
     func rings(_ known: CrewAlarm?, answered: Bool = false, opened: Bool = false, muted: Bool = false, now: Date?) -> Bool {
         guard !muted, !old(now) else { return false }
@@ -95,12 +94,12 @@ struct CrewPush {
 
     /// A test, or news of one: it rings like an alarm, but nobody has to come. An `alarm` never counts as one, whatever
     /// the phone knows of it.
-    func isTest(_ known: CrewAlarm?) -> Bool { kind == .test || (kind == .update && known?.kind == .test) }
+    func isTest(_ known: CrewAlarm?) -> Bool { kind == .test || (kind != .alarm && known?.kind == .test) }
 
     /// The words on the lock screen. ⚠️ Of an alarm only its type and address: `text` is for the opened app.
-    /// `over`: the alarm has ended, also when this push is an older one that came late.
+    /// `over`: the alarm has ended by the newest word this phone has, whatever this push says.
     func words(_ text: Text, _ known: CrewAlarm? = nil, over: Bool = false) -> (title: String, body: String) {
-        if over || kind == .ended { return ("Beendet: \(text.title)", text.address) }
+        if over { return ("Beendet: \(text.title)", text.address) }
         let what = [text.title, text.address].filter { !$0.isEmpty }.joined(separator: "\n")
         if isTest(known) { return ("Test – niemand muss kommen", what) }
         return switch kind {
@@ -155,7 +154,7 @@ struct CrewAlarm: Codable, Equatable {
     /// ring take all, an update takes older updates but not the one that rang.
     func replaces(_ old: CrewPush, by push: CrewPush, rings: Bool) -> Bool {
         guard old.id == push.id else { return false }
-        if push.kind == .ended { return old.rev <= push.rev }
+        if push.kind == .ended { return kind == .ended && old.rev <= push.rev }
         return rings || (push.kind == .update && old.kind == .update && old.rev < push.rev && old.rev != rangRev)
     }
 }

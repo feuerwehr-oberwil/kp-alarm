@@ -63,7 +63,7 @@ final class NotifyTests: XCTestCase {
                 let name = "\(one["name"] ?? ""), step \(n + 1)"
                 switch step["do"] as? String {
                 case "answer": XCTAssertTrue(box.answer("a", "coming", at: Date(), clock: nil), name); continue
-                case "open": box.open("a"); continue
+                case "open": box.markOpened("a"); continue
                 case "reinstall": (before, key) = (key, Data(repeating: 2, count: 32)); signIn(key); continue
                 default: break
                 }
@@ -79,6 +79,45 @@ final class NotifyTests: XCTestCase {
                 CrewSecrets.set(secret)
             }
         }
+    }
+
+    /// iOS can hand over two pushes at the same time.
+    func testTwoAtTheSameTimeRingOnce() async {
+        for n in 0..<5 {
+            let push = Lab.push("alarm", "p\(n)", rev: 1, key: key)
+            async let one = Lab.shown(push), two = Lab.shown(push)
+            let both = await [one, two]
+            XCTAssertEqual(both.filter { $0.sound != nil }.count, 1)
+        }
+    }
+
+    /// The alarm goes on by a newer word: a late «ended» of before is no end.
+    func testAnOldEndBehindANewerAlarm() async {
+        _ = await shown("ended", "o", rev: 12)
+        _ = await shown("alarm", "o", rev: 20)
+        let old = await shown("ended", "o", rev: 12)
+        XCTAssertNil(old.sound)
+        XCTAssertEqual([old.title, old.categoryIdentifier], ["Brand mittel", CrewAlarm.category])
+    }
+
+    /// The keychain lost the key: it rings all the same, and the same session gets a new key without losing anything.
+    func testALostKeyIsMadeAnew() async throws {
+        let pass = CrewPass(station: "https://station.invalid", cookie: "y")
+        XCTAssertTrue(CrewPhone.begin(pass))
+        let member = box.member, key = try XCTUnwrap(CrewSecrets.of(member)?.key)
+        _ = await shown("alarm", "k", rev: 1, key: key)
+        CrewSecrets.set(nil)
+        let blind = await shown("alarm", "k", rev: 1, key: key)
+        XCTAssertNotNil(blind.sound)
+        XCTAssertTrue(CrewPhone.begin(pass))
+        XCTAssertEqual(box.member, member)
+        XCTAssertNotNil(box.alarm("k"))
+        XCTAssertNotEqual(CrewSecrets.of(member)?.key, key)
+        // another session starts empty
+        CrewSecrets.set(nil)
+        XCTAssertTrue(CrewPhone.begin(CrewPass(station: pass.station, cookie: "z")))
+        XCTAssertNotEqual(box.member, member)
+        XCTAssertNil(box.alarm("k"))
     }
 
     /// A tap on it opens the page that the station named.
@@ -111,7 +150,9 @@ final class NotifyTests: XCTestCase {
 
     /// Nobody can vouch for it: it rings, and nothing that is kept changes.
     func testAPushThatDoesNotOpenRings() async {
-        for kind in ["alarm", "update", "ended"] {
+        let end = await shown("ended", "c", rev: 1, key: Data(1..<33))
+        XCTAssertNil(end.sound)
+        for kind in ["alarm", "update"] {
             let notice = await shown(kind, "c", rev: 1, key: Data(1..<33))
             XCTAssertNotNil(notice.sound, kind)
             XCTAssertEqual([notice.title, notice.body, notice.categoryIdentifier], ["Alarm", "App öffnen für die Angaben.", ""])

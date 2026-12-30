@@ -15,11 +15,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) { CrewPhone.apple(nil) }
     /// The station asks how this phone is; nobody sees or hears it.
     func application(_ application: UIApplication, didReceiveRemoteNotification data: [AnyHashable: Any], fetchCompletionHandler done: @escaping (UIBackgroundFetchResult) -> Void) {
-        guard CrewPush(data)?.kind == .check else { return done(.noData) }
-        Task { @MainActor in
-            await CrewPhone.report()
-            done(.newData)
-        }
+        guard CrewPush(data)?.kind == .check, CrewBox.shared.active else { return done(.noData) }
+        Task { @MainActor in done(await CrewPhone.report() ? .newData : .failed) }
     }
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
         CrewSender.shared.woken(identifier, completionHandler)
@@ -36,24 +33,28 @@ enum CrewDaily {
     static func start() {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: id, using: .main) { task in
             MainActor.assumeIsolated {
-                let work = Task {
-                    await CrewPhone.report()
-                    plan()
-                    if !Task.isCancelled { task.setTaskCompleted(success: true) }
+                running = task
+                task.expirationHandler = { DispatchQueue.main.async { MainActor.assumeIsolated { end(false) } } }
+                Task {
+                    await plan()
+                    end(await CrewPhone.report())
                 }
-                task.expirationHandler = { work.cancel(); task.setTaskCompleted(success: false) }
             }
         }
-        plan()
+        Task { await plan() }
+    }
+    private static var running: BGTask?
+    /// Once for each.
+    private static func end(_ good: Bool) {
+        running?.setTaskCompleted(success: good)
+        running = nil
     }
     /// The one that is planned stays: every start of the app would put it off.
-    static func plan() {
-        Task {
-            guard CrewBox.shared.active, await !BGTaskScheduler.shared.pendingTaskRequests().contains(where: { $0.identifier == id }) else { return }
-            let next = BGAppRefreshTaskRequest(identifier: id)
-            next.earliestBeginDate = Date().addingTimeInterval(24 * 3600)
-            try? BGTaskScheduler.shared.submit(next)
-        }
+    static func plan() async {
+        guard CrewBox.shared.active, await !BGTaskScheduler.shared.pendingTaskRequests().contains(where: { $0.identifier == id }) else { return }
+        let next = BGAppRefreshTaskRequest(identifier: id)
+        next.earliestBeginDate = Date().addingTimeInterval(24 * 3600)
+        try? BGTaskScheduler.shared.submit(next)
     }
 }
 

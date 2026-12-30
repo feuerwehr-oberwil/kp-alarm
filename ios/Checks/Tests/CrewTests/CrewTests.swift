@@ -85,9 +85,9 @@ final class CrewPushTests: XCTestCase {
                 data["r"] = step.r?.text
                 if step.title != nil { data["c"] = "sealed" }
                 let push = CrewPush(data)!, rings: Bool
-                if step.seal != nil { rings = true } else {
+                if step.seal != nil || push.kind == .check { rings = push.kind != .ended && push.kind != .check } else {
                     rings = push.rings(known, answered: answered, opened: opened, now: now)
-                    if push.kind != .message, push.kind != .check {
+                    if push.kind != .message {
                         known = .after(push, .init(title: step.title ?? ""), known: known, now: now)
                         known?.shown(push, rang: rings)
                     }
@@ -113,11 +113,13 @@ final class CrewPushTests: XCTestCase {
     }
 
     func testANoticeGoesForTheEndAndForANewRingAndTheOneThatRangStaysForAnUpdate() {
-        let rang = CrewAlarm(id: "a", rev: 11, kind: .alarm, text: .init(), receivedAt: now, rung: 1, rangRev: 11)
+        var rang = CrewAlarm(id: "a", rev: 11, kind: .alarm, text: .init(), receivedAt: now, rung: 1, rangRev: 11)
         func gone(_ old: CrewPush, _ new: CrewPush, rings: Bool = false) -> Bool { rang.replaces(old, by: new, rings: rings) }
         XCTAssertFalse(gone(push("update", rev: 11), push("update", rev: 13)))
         XCTAssertTrue(gone(push("update", rev: 12), push("update", rev: 13)))
         XCTAssertFalse(gone(push("alarm", rev: 10), push("update", rev: 13)))
+        XCTAssertFalse(gone(push("alarm", rev: 11), push("ended", rev: 12)), "an old end of an alarm that went on")
+        rang.kind = .ended
         XCTAssertTrue(gone(push("update", rev: 11), push("ended", rev: 13)))
         XCTAssertTrue(gone(push("alarm", rev: 11), push("ended", rev: 11)))
         XCTAssertTrue(gone(push("alarm", rev: 11), push("alarm", rev: 11, r: "2"), rings: true))
@@ -152,7 +154,7 @@ final class CrewPushTests: XCTestCase {
     func testLockScreenHasOnlyTypeAndAddress() {
         let text = CrewPush.Text(title: "Brand", address: "Teststrasse 1", text: "Schlüssel beim Nachbarn", group: "Gruppe 1")
         for kind in ["alarm", "test", "update", "ended"] {
-            let shown = push(kind).words(text)
+            let shown = push(kind).words(text, over: kind == "ended")
             XCTAssertTrue(shown.title.contains("Brand") || shown.body.contains("Brand"), kind)
             XCTAssertTrue(shown.body.contains("Teststrasse 1"), kind)
             XCTAssertFalse((shown.title + shown.body).contains("Schlüssel"), kind)
@@ -326,6 +328,38 @@ final class CrewBoxTests: XCTestCase {
         box.answer("c", "coming", at: now, clock: nil)
         box.tidy()
         XCTAssertEqual(box.waiting(now: now).map(\.member), ["phone-0002"])
+    }
+
+    func testOnePushAtATime() throws {
+        let first = try XCTUnwrap(box.lock())
+        XCTAssertNil(box.lock(wait: 0.1), "the push goes on without it")
+        CrewBox.unlock(first)
+        CrewBox.unlock(try XCTUnwrap(box.lock(wait: 0.1)))
+    }
+
+    /// Files as the build before `r` wrote them: an old alarm is none, so it rings again; an old receipt goes out as it is.
+    func testFilesOfTheBuildBefore() throws {
+        func put(_ name: String, _ text: String) throws {
+            let file = box.home.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        for kind in ["alarm", "standdown"] {
+            try put("alarms/\(CrewBox.name("a")).json", #"{"id":"a","rev":10,"kind":"\#(kind)","text":{"title":"Alt","address":"","text":"","group":""},"receivedAt":820234800,"rangRev":10,"told":[10]}"#)
+            XCTAssertNil(box.alarm("a"), kind)
+        }
+        XCTAssertTrue(box.alarms().isEmpty)
+        let old = #"[{"alarm_id":"a","rev":10,"device_id":"phone-0001","received_at":"2026-12-29T11:00:00.125Z","rang":true}]"#
+        try put("receipts/old.json", old)
+        try put("receipts/broken.json", "[{}]")
+        try put("answers/broken.json", "{}")
+        XCTAssertEqual(box.waiting(now: now).map { String(decoding: $0.body, as: UTF8.self) }, [old])
+        try put("area.json", #"{"areas":[[[[7.5,47.5],[7.6,47.5],[7.6,47.6]]]],"inside":true}"#)
+        XCTAssertEqual(box.area?.inside, true)
+        box.save(CrewAlarm(id: "a", rev: 11, kind: .alarm, text: .init(title: "Neu"), receivedAt: now))
+        XCTAssertEqual(box.alarm("a")?.text.title, "Neu")
+        try Data(#"{"deviceId":"phone-0001","signedOut":false,"token":"t","told":{"token":"t","muted":false,"checks":{"loud":false}}}"#.utf8).write(to: box.folder.appendingPathComponent("setup.json"))
+        XCTAssertTrue(box.active)
     }
 
     func testReceipt() throws {

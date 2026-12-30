@@ -48,15 +48,16 @@ struct CrewBox {
     /// `signedOut`: a push that still comes makes no tone (Notify). `muted`: the same, by the member's own switch
     /// `token`: the last good push token, also while Apple or Google give none. `told`: what the station has taken.
     /// `tries`: how often it did not get through since.
+    /// `session`: fingerprint of the session this sign-in belongs to (CrewPhone · begin).
     /// ⚠️ `told` is written only by `tells` and `told`.
-    struct Setup: Codable { var deviceId: String?, sound: String?, token: String?, told: Told?, tries: Int?, signedOut = false, muted: Bool? }
+    struct Setup: Codable { var deviceId: String?, sound: String?, token: String?, told: Told?, tries: Int?, signedOut = false, muted: Bool?, session: String? }
     /// What the station knows of this phone.
     struct Told: Codable, Equatable {
         var token: String?
         var muted: Bool
         var checks: [String: Bool]
     }
-    private struct Receipt: Codable { var alarm_id: String, rev: Int, r: Int, device_id: String, received_at: String, rang: Bool }
+    private struct Receipt: Codable { var alarm_id: String, rev: Int, r: Int?, device_id: String, received_at: String, rang: Bool }
 
     /// Older than this, nobody waits for it any more.
     static let keepsWaiting: TimeInterval = 24 * 3600
@@ -88,9 +89,23 @@ struct CrewBox {
         for old in alarms().dropFirst(Self.keepsAlarms) where !waits.contains(old.id) { remove(place("alarms/\(Self.name(old.id)).json")); remove(place("answers/\(Self.name(old.id)).json")); remove(place("opened/\(Self.name(old.id)).json")) }
     }
 
+    /// One push at a time: two that come together must not both ring, or put older words over newer ones. Gives what `unlock` takes,
+    /// nil = not free in time, and then the push goes on without it. The system frees it when a process ends.
+    func lock(wait: TimeInterval = 5) -> Int32? {
+        try? FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let file = open(home.appendingPathComponent("lock").path, O_CREAT | O_RDWR, 0o600), until = Date().addingTimeInterval(wait)
+        guard file >= 0 else { return nil }
+        while flock(file, LOCK_EX | LOCK_NB) != 0 {
+            guard Date() < until else { close(file); return nil }
+            usleep(20_000)
+        }
+        return file
+    }
+    static func unlock(_ file: Int32) { close(file) }
+
     /// The member looked at this alarm: a repeat of it makes no tone.
     func opened(_ id: String) -> Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent(place("opened/\(Self.name(id)).json")).path) }
-    func open(_ id: String) { write(true, place("opened/\(Self.name(id)).json")) }
+    func markOpened(_ id: String) { write(true, place("opened/\(Self.name(id)).json")) }
 
     /// The body is one receipt in a list, as the station takes it. Its file, for the transfer.
     @discardableResult
@@ -189,10 +204,10 @@ struct CrewBox {
     func registered(_ now: Told) -> Bool { now.token != nil && setup.told == now }
 
     /// A new sign-in, also of the same person: nothing of the one before stays.
-    func begin(_ device: String, sound: String?) {
+    func begin(_ device: String, sound: String?, session: String? = nil) {
         remove("of")
         remove("clock.json")
-        setup = Setup(deviceId: device, sound: sound)
+        setup = Setup(deviceId: device, sound: sound, session: session)
     }
 
     /// Signed out: everything goes. What stays is that it was on purpose.

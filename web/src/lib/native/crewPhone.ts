@@ -63,6 +63,9 @@ export interface CrewPhonePlugin {
   ask(o: { what: CrewCheck | CrewExtraCheck }): Promise<CrewPhoneState>
   /** Everything this phone received and still keeps, newest first. */
   alarms(): Promise<{ alarms: CrewPhoneAlarm[] }>
+  /** The page shows this alarm: its ring ends, and a repeat of it stays silent. ⚠️ Only from the alarm's own screen: an alarm that
+   *  nobody saw must ring again. */
+  opened(o: { alarmId: string }): Promise<void>
   /** Through the phone's queue, like the buttons on the lock screen, and it stops the ringing.
    *  `sent` false = kept, and tried again until the station has it, unless it `refused`. The phone
    *  stamps the answer itself, by the station's clock; an `at` counts for nothing. */
