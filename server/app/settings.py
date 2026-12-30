@@ -63,6 +63,8 @@ class Settings(BaseSettings):
     station_index_minutes: int = Field(default=60, ge=1)
     #: a file that takes away more than this share waits for an admin
     station_max_lost_percent: int = Field(default=20, ge=0, le=100)
+    #: an index that the publisher made longer ago than this is a fault, also when it can be read
+    station_max_age_days: int = Field(default=3, ge=1)
 
     # --- alarm in, consumers ---
     #: name of a source → its key

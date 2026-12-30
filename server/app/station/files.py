@@ -482,6 +482,30 @@ INDEX = "index"
 NO_PROBLEM: dict[str, Any] = {"reason": None, "code": None, "numbers": {}, "group": None, "sha256": None}
 
 
+#: What needs a person, the worst first. ``conflicts``: entries of the roster wait for a decision.
+Weak = Literal["refused", "held", "unreadable", "too_old", "conflicts"]
+
+
+def weak(detail: dict[str, Any]) -> Weak | None:
+    """The one word for the state of the station's files, by the detail of the last run. ⚠️ Until it is None, who is
+    new may be missing in an alarm, and who left may still get one."""
+    states = [state for kind, state in detail.items() if kind != INDEX]
+    unreadable = {s.get("code") for s in detail.values()} & {"unreadable", "needs_https"}
+    found: dict[Weak, bool] = {
+        "refused": any(s.get("state") == "refused" and s.get("code") != "unreadable" for s in states),
+        "held": any(s.get("state") == "held" for s in states),
+        "unreadable": bool(unreadable or detail.get(INDEX, {}).get("code")),
+        "too_old": bool(detail.get(INDEX, {}).get("too_old")),
+        "conflicts": any(s.get("conflicts") for s in states),
+    }
+    return next((word for word, yes in found.items() if yes), None)
+
+
+def _age(listed: index.Index) -> dict[str, Any]:
+    old = datetime.now(UTC) - listed.generated_at > timedelta(days=settings.station_max_age_days)
+    return {**NO_PROBLEM, "generated_at": listed.generated_at.isoformat(), "too_old": old}
+
+
 def _problem(e: ValueError) -> dict[str, Any]:
     known = e if isinstance(e, index.SourceError) else index.SourceError("invalid", str(e))
     return {
@@ -518,6 +542,7 @@ async def run(
         if isinstance(fetched, index.SourceError):
             raise fetched
         listed, raws = fetched
+        detail[INDEX] = _age(listed)
         for kind in ("roster", *KINDS):
             last = before.get(kind, {})
             entry = listed.entry(kind)
@@ -546,6 +571,8 @@ async def run(
     for kind, match in (await compare_with_roster(db, detail.get("roster"))).items():
         if match.changed:
             error = error or f"{kind} file: the roster knows {match.changed} of its people by other ids now"
+    if detail[INDEX].get("too_old"):
+        error = error or f"the publisher made the index more than {settings.station_max_age_days} days ago"
     await doors.came(db, doors.PEOPLE, error=error, detail=detail)
     await db.commit()
     if error:

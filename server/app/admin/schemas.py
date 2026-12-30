@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from ..comparison import ComparisonOut
 from ..crew.schemas import AnswersOut, StationAlarm
 from ..settings import PushMode
-from ..station.files import Match, Release
+from ..station.files import Match, Release, Weak
 from ..station.index import Problem
 from ..station.roster import Conflict, Decision
 
@@ -70,6 +70,11 @@ class PeopleDoor(BaseModel):
     last_success: datetime | None
     #: of the last read, in English, for IT
     last_error: str | None
+    #: What needs a person, the worst of it; None = all is well. ``unreadable``: a file, or the index. ``too_old``: it
+    #: can be read, and the publisher renews it no more. ``conflicts``: of the roster.
+    weak: Weak | None = None
+    #: when the publisher last renewed the index
+    published_at: datetime | None = None
     #: the index itself; what is wrong with one file stands there
     index: ReadProblem
     #: by kind: ``roster``, ``groups``, ``contacts``, ``agenda``

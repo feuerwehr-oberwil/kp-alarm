@@ -5842,6 +5842,36 @@
             ],
             "title": "Last Error"
           },
+          "weak": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "refused",
+                  "held",
+                  "unreadable",
+                  "too_old",
+                  "conflicts"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weak"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
           "index": {
             "$ref": "#/components/schemas/ReadProblem"
           },

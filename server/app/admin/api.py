@@ -321,6 +321,8 @@ async def _people_door(db: AsyncSession) -> PeopleDoor:
         last_attempt=door.last_attempt if door else None,
         last_success=door.last_success if door else None,
         last_error=door.last_error if door else None,
+        weak=files.weak(detail) if index.configured() else None,
+        published_at=detail.get(files.INDEX, {}).get("generated_at"),
         index=ReadProblem.model_validate(detail.get(files.INDEX, {})),
         files={kind: FileState.model_validate(state) for kind, state in detail.items() if kind != files.INDEX},
         roster=await files.compare_with_roster(db, detail.get("roster")),

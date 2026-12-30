@@ -14,7 +14,7 @@ database are fine, no phone rings twice for that.
 | Admin page | a person with the mark `admin`, by a link that works once | `/api/admin/*` |
 | Push out | Google FCM, also for iPhones | `PUSH_MODE` |
 | Mail out | the station's own mail service | `MAIL_URL` |
-| Notices out | one POST with a line of text when an alarm did not reach everybody | `NOTICE_URL` |
+| Notices out | one POST with a line of text when an alarm did not reach everybody, or the station's files need a person | `NOTICE_URL` |
 
 `openapi.json` has every body. `tests/test_doors.py` says who may call which route.
 
@@ -55,6 +55,7 @@ All from the environment. A wrong value stops the start. Lists and objects are J
 | `STATION_INDEX_URL`, `STATION_INDEX_TOKEN` | the station's `index.json` and its key | no files |
 | `STATION_INDEX_MINUTES` | how often it is read | 60 |
 | `STATION_MAX_LOST_PERCENT` | a file that takes away more waits for an admin | 20 |
+| `STATION_MAX_AGE_DAYS` | an `index.json` that the publisher made longer ago is a fault; it has to renew it also when nothing changed | 3 |
 | `INTAKE_KEYS` | `{"centre": "<key>"}`, at least 24 characters each | nobody |
 | `CONSUMER_KEYS` | `{"wall": {"key": "<key>", "rights": ["read"]}}` | nobody |
 | `PUSH_MODE` | `off`, `shadow` (decides and records, rings nobody) or `live` | `off` |
