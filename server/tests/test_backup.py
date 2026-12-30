@@ -1,5 +1,6 @@
 """The nightly copy, the way back, and what a restored server says."""
 
+import asyncio
 import json
 import os
 from datetime import UTC, datetime, timedelta
@@ -12,13 +13,14 @@ from app import backup, restore, ringing
 from app.models import AdminLink, AdminSession, DoorState, Invite, PhoneSession
 from app.settings import settings
 from tests.sharepoint import AT, SharePoint
-from tests.support import admin_browser, browser, configure, invitation, person, sign_in
+from tests.support import SOURCE_KEY, admin_browser, bearer, browser, configure, invitation, person, sign_in
+from tests.test_intake import fire
 
 NOW = datetime(2026, 7, 15, 2, 0, tzinfo=UTC)
 
 
-def copy_of(day: str) -> str:
-    return f"kp-alarm_{day}T020000Z.dump.age"
+def copy_of(day: str, server: str = "musterdorf") -> str:
+    return f"kp-alarm_{server}_{day}T020000Z.dump.age"
 
 
 @pytest.fixture
@@ -50,15 +52,27 @@ def test_a_month_of_copies_stays_and_the_first_one_of_each_month_for_a_year():
 
 
 async def test_one_copy_a_night_and_other_files_stay(folder, monkeypatch, told):
-    monkeypatch.setattr(backup, "dump", lambda _url, _recipient, to: to.write_bytes(b"encrypted"))
-    for name in (copy_of("2020-01-02"), copy_of("2020-01-03"), "somebody-elses.txt"):
+    """Also of two servers that run side by side during a deploy."""
+    made: list[None] = []
+    monkeypatch.setattr(backup, "dump", lambda _url, _recipient, to: made.append(to.write_bytes(b"encrypted")))
+    others = {copy_of("2020-01-02", "beispielwil"), "somebody-elses.txt"}
+    for name in (copy_of("2020-01-02"), copy_of("2020-01-03"), *others):
         (folder.root / name).write_bytes(b"old")
-    await backup.tick(folder.client())
+    await asyncio.gather(backup.tick(folder.client()), backup.tick(folder.client()))
     kept = folder.names()
-    assert len(kept) == 2 and "somebody-elses.txt" in kept
+    assert len(made) == 1 and len(kept) == 3 and others < set(kept)
     await backup.tick(folder.client(), datetime.now(UTC) + timedelta(hours=2))
     assert folder.names() == kept
     assert told == []
+
+
+async def test_old_copies_stay_when_the_new_one_did_not_arrive_whole(folder, monkeypatch, told, db):
+    monkeypatch.setattr(backup, "dump", lambda _url, _recipient, to: to.write_bytes(b"encrypted"))
+    (folder.root / copy_of("2020-01-02")).write_bytes(b"old")
+    folder.takes = 3
+    await backup.tick(folder.client())
+    assert copy_of("2020-01-02") in folder.names()
+    assert (await db.get(DoorState, backup.DOOR)).last_success is None
 
 
 async def test_a_night_without_a_copy_is_told_and_says_no_secret(folder, monkeypatch, told, db, caplog):
@@ -96,6 +110,30 @@ async def test_a_restored_server_ends_sign_ins_and_says_so_until_an_admin_confir
     assert (await admin.get("/api/admin/overview")).json()["restored"] is None
 
 
+async def test_no_push_of_a_copy_goes_out(client, google, village, db):
+    google.hangs = {"anna", "beat"}
+    r = await client.put("/api/intake/alarms/A-1", json=fire("RIC-1"), headers=bearer(SOURCE_KEY))
+    assert r.json()["phones"] == 2
+    google.crash()
+    await db.execute(text("update send_pushes set until = 0"))
+    for statement in filter(str.strip, restore.after(NOW).split(";")):
+        await db.execute(text(statement.replace(":", r"\:")))
+    await db.commit()
+    google.hangs = set()
+    await ringing.sender().take()
+    await google.settled()
+    assert google.took() == []
+
+
+def test_a_target_without_a_name_is_refused_and_no_other_is_taken(monkeypatch):
+    monkeypatch.setenv("PGHOST", "live.example.org")
+    assert restore.pg_environment("postgresql://a:b@db/x")["PGHOST"] == "db"
+    for url in ("postgresql:///x", "postgresql://db", "secret"):
+        with pytest.raises(restore.BackupError) as refused:
+            restore.pg_environment(url)
+        assert "secret" not in str(refused.value)
+
+
 def test_whom_the_copy_is_wrong_about():
     def who(name: str, *phones: str, active: bool = True):
         return {"name": name, "active": active, "phones": list(phones)}
@@ -122,7 +160,7 @@ def key(tmp_path, monkeypatch) -> Path:
 
 
 @pytest.mark.skipif("IN_IMAGE" not in os.environ, reason="needs age and pg_dump of the image")
-async def test_a_copy_comes_back_into_an_empty_database(folder, key, db):
+async def test_a_copy_comes_back_into_an_empty_database(folder, key, db, monkeypatch):
     anna, beat = await person(db, "Muster Anna", "1", rings=True), await person(db, "Muster Beat", "2")
     await sign_in(db, anna)
     await admin_browser(db, beat)
@@ -139,6 +177,16 @@ async def test_a_copy_comes_back_into_an_empty_database(folder, key, db):
     restore.ask(old, f'create database "{target}"')
     try:
         assert "can be read" in restore.restore(folder.root / name, key, "", check_only=True)
+        nowhere = server.set(database="nowhere").render_as_string(hide_password=False)
+        told = restore.restore(folder.root / name, key, new, nowhere)
+        assert told.startswith("Restored") and "could not be compared (psql failed: does not exist)" in told
+        restore.ask(new, "drop schema public cascade; create schema public")
+        # Another program was faster: the check of the transaction itself holds.
+        restore.ask(new, "create table others (id int)")
+        with monkeypatch.context() as m, pytest.raises(restore.BackupError, match="the database has tables"):
+            m.setattr(restore, "ask", lambda *_: "0")
+            restore.restore(folder.root / name, key, new)
+        restore.ask(new, "drop table others")
         told = restore.restore(folder.root / name, key, new, old)
         assert "does NOT ring until its owner signs in again. Send a new link: Muster Beat" in told
         people = "select json_agg(array[display_name, rings::text] order by display_name) from persons"

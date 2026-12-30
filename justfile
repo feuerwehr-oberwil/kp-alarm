@@ -123,8 +123,10 @@ image-test: image
     url=postgresql+asyncpg://alarm@localhost:5432
     docker run -d --name $db-app --network container:$db -e DATABASE_URL=$url/alarm -e SECRET_KEY -e PUSH_MODE=shadow kp-alarm >/dev/null
     at=http://$(docker port $db 8000 | head -1)
-    curl -fsS --retry 60 --retry-all-errors --retry-delay 1 --retry-max-time 60 -o /dev/null $at/api/health 2>/dev/null || { docker logs $db-app; exit 1; }
-    curl -fsS $at/api/health && curl -fsS $at/ | grep -q '<div id="root">' && echo " ✓ the image starts"
+    curl -fsS --max-time 5 --retry 60 --retry-all-errors --retry-delay 1 --retry-max-time 60 -o /dev/null $at/api/health 2>/dev/null || { docker logs $db-app; exit 1; }
+    page=$(curl -fsS --max-time 5 $at/)
+    [[ $page == *'<div id="root">'* ]] || { echo "✗ no page"; exit 1; }
+    echo "✓ the image starts"
     docker run --rm --network container:$db -e IN_IMAGE=1 -e TEST_DATABASE_URL=$url kp-alarm \
         sh -c 'uv sync -q --locked && pytest -q -p no:cacheprovider tests/test_backup.py'
 
@@ -145,10 +147,13 @@ previous-release ref="origin/main":
     docker exec $db createdb -U alarm started
     cd "$old/server" && uv sync -q --locked
     export DATABASE_URL=$TEST_DATABASE_URL/started PUSH_MODE=shadow
-    if [ -f app/migrate.py ]; then uv run python -m app.migrate; fi
-    port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-    uv run uvicorn app.main:app --port $port --log-level warning &
-    curl -fsS --retry 60 --retry-all-errors --retry-delay 1 --retry-max-time 60 http://127.0.0.1:$port/api/health 2>/dev/null
+    export PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+    # The start command of its image. One without app/migrate.py refuses newer tables: only the server itself is tried
+    start='exec uvicorn app.main:app --port $PORT'
+    if [ -f app/migrate.py ]; then start=$(sed -n 's/^CMD //p' ../Dockerfile | python3 -c 'import json, sys; print(json.load(sys.stdin)[2])'); fi
+    echo "$start"
+    uv run sh -c "$start" &
+    curl -fsS --max-time 5 --retry 60 --retry-all-errors --retry-delay 1 --retry-max-time 60 http://127.0.0.1:$PORT/api/health 2>/dev/null
     echo " ✓ {{ref}} starts on the new tables"
     unset PUSH_MODE
     uv run pytest -q -n 4 tests/test_intake.py tests/test_sending.py tests/test_alarms.py

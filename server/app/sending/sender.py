@@ -172,6 +172,9 @@ class Sender:
             return "an alarm is not stored"
         if self._fcm and not self._fcm.token_valid:
             return "Google does not sign us in"
+        phones = self.directory
+        if self.mode == "live" and not (phones and phones.would_ring(phones.everybody())):
+            return "nobody has a phone that rings"
         return ""
 
     async def _phone(self, person_id: str, device_id: str | None, since: float | None = None) -> rules.Device | None:

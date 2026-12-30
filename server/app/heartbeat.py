@@ -1,8 +1,8 @@
 """The dead-man ping: a GET each minute to an address outside, which raises the alarm when the pings stop.
 
-A server cannot report its own end, so silence is the signal. A ping says «an alarm would go out»: it needs the loop
-of sending, a database that takes a write, and in live mode a valid sign-in at Google. With ``PUSH_MODE=off`` there is
-no ping either: a mode that got lost is a fault like the others."""
+A server cannot report its own end, so silence is the signal. A ping says «an alarm would do what the mode says»: the
+loop of sending runs and the database takes a write. In live mode also: Google signs us in, and somebody has a phone
+that rings. With ``PUSH_MODE=off`` there is no ping: a mode that got lost is a fault like the others."""
 
 import asyncio
 import logging
@@ -11,6 +11,7 @@ import httpx
 from sqlalchemy.exc import SQLAlchemyError
 
 from . import doors, ringing
+from .clock import every_minute
 from .db import sessions
 from .settings import settings
 
@@ -19,6 +20,8 @@ logger = logging.getLogger(__name__)
 #: its row in ``door_states``
 DOOR = "heartbeat"
 LIMIT_S = 3
+#: How long a server that starts has to read its phones before the first ping.
+START_S = 60
 
 _held = ""
 
@@ -61,3 +64,12 @@ async def ping(client: httpx.AsyncClient | None = None) -> bool:
     if not answer.is_success:
         logger.warning("Heartbeat not taken: HTTP %d", answer.status_code)
     return answer.is_success
+
+
+async def run() -> None:
+    """The first ping goes out as soon as the server is ready: during a deploy the old one stops soon after."""
+    for _ in range(START_S):
+        if settings.push_mode == "off" or not ringing.sender().hindered():
+            break
+        await asyncio.sleep(1)
+    await every_minute(ping)

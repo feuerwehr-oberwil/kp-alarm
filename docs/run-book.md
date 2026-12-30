@@ -33,9 +33,12 @@ A server that runs without its database still rings from memory. Do not restart 
 
 ## Go back one release
 
+⚠️ Only to a release that has `server/app/migrate.py`. An older one refuses tables that a newer release changed, and
+does not start. When only such a one is left: repair forward, do not go back.
+
 1. Deploy the release before again. Change nothing in the database, and never run a `downgrade`: it deletes data.
-2. The log says `started without migrating`. That is right: a migration only adds, and CI proved that the release before
-   runs on the new tables.
+2. When the tables are newer, the log says `started without migrating`. That is right: a migration only adds, and CI
+   runs the release before on the new tables.
 3. Send a test alarm to one phone.
 
 ## Restore
@@ -43,32 +46,38 @@ A server that runs without its database still rings from memory. Do not restart 
 A copy brings back an older day. Everything after it is lost: phones that signed in, people who were switched on or off.
 Use it only when the database is gone or wrong.
 
-1. Prove the copy first. Put the newest file from the backup folder and the private key into one folder, and build the
-   image (`just image`):
+⚠️ The other way of alarming stays in use until the last step.
+
+1. Prove the copy first. Put the newest file from the backup folder and **a copy of** the private key into one folder,
+   and build the image (`just image`):
 
    ```bash
    docker run --rm --user 0 -v "$PWD:/copy" kp-alarm \
-     python -m app.restore /copy/kp-alarm_….dump.age --key /copy/key.txt --check
+     python -m app.restore /copy/kp-alarm_<name>_….dump.age --key /copy/key.txt --check
    ```
 
 2. Stop the server. Make a new, **empty** database. Keep the old one as it is, if it still exists.
 3. Restore. With the old database the command also lists whom the copy is wrong about:
 
    ```bash
-   export RESTORE_DATABASE_URL=postgresql://…   # the new one
+   export RESTORE_DATABASE_URL=postgresql://…   # the new one, with its host and name
    export OLD_DATABASE_URL=postgresql://…       # leave it out when it is gone
    docker run --rm --user 0 -v "$PWD:/copy" -e RESTORE_DATABASE_URL -e OLD_DATABASE_URL kp-alarm \
-     python -m app.restore /copy/kp-alarm_….dump.age --key /copy/key.txt
+     python -m app.restore /copy/kp-alarm_<name>_….dump.age --key /copy/key.txt
    ```
 
-   When it stops with an error, the new database is still empty.
-4. Set `DATABASE_URL` to the new database and start the server.
-5. All admins are signed out, and open links are gone. Make a link for the first one: `python -m app.admin "<name>"`.
+   `Restore stopped`: nothing is in the new database. `Restored`: it is done, also when the comparison did not work.
+   Admins are signed out then, links to sign in are gone, and no alarm that waited in the copy goes out.
+4. Set `DATABASE_URL` to the new database and **`PUSH_MODE=off`**, and start the server. It takes no alarm and sends
+   nothing, and the admin page works. The monitor of `HEARTBEAT_URL` reports: that is right.
+5. Make a link for the first admin: `python -m app.admin "<name>"`.
 6. On the admin page: who has the admin mark, and who is switched on? Both are as they were on the day of the copy.
 7. End the phones that were signed out since then, a lost one first. Send a new link to everybody who signed in since
    then: ⚠️ **their phone does not ring until they sign in again.**
-8. Send a test alarm to one phone, then confirm the restore on the admin page.
-9. Delete the private key and the readable files from the computer.
+8. When the right people have a phone that rings, set `PUSH_MODE` back to `live`.
+9. Send a test alarm to one phone. When it rings, confirm the restore on the admin page and tell the station that the
+   alarm app is back.
+10. Delete this folder: the copy of the key and the file. ⚠️ Never the two originals of the key.
 
 Practise steps 1 to 3 with an empty database once a year.
 
@@ -86,7 +95,7 @@ Change it at once, then look for traces. A changed setting needs a restart.
 | `MAIL_KEY`, `STATION_INDEX_TOKEN` | change it at the other service and here | nothing |
 | `HEARTBEAT_URL` | make a new check at the monitor. Whoever has the address can hide a dead server | nothing |
 | `client_secret` of `OFFSITE_BACKUP` | make a new secret in Microsoft Entra, delete the old one | nothing |
-| the private `age` key | make a new pair, set `age_recipient`. Whoever has the key and a copy reads it: delete the old copies once there is a new one | the old copies |
+| the private `age` key | make a new pair, set `age_recipient`, wait a night and [prove](#restore) the new copy with the new key. Only then delete the old copies, because whoever has the old key reads them, and the old key | the old copies |
 | a phone, or a link to sign in | end this person's phones on the admin page and send a new link | this person's sign-ins |
 | an admin's sign-in | another admin takes the admin mark away and gives it back | this person's sign-ins to the admin page |
 | a readable copy of the database | everything above that is stored in it: end the phones of all people and invite them again | all sign-ins |

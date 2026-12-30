@@ -41,6 +41,8 @@ class BackupFolder(BaseModel):
     """A folder on SharePoint and the program that may write into it (Microsoft Entra, only this folder)."""
 
     model_config = ConfigDict(extra="forbid")
+    #: of this server among others that use the same folder; it only removes copies with its own name
+    name: str = Field(pattern=r"^[a-z0-9-]{1,32}$")
     tenant_id: Id
     client_id: Id
     client_secret: SecretStr = Field(min_length=1)
@@ -93,7 +95,9 @@ class Settings(BaseSettings):
     notice_url: SecretStr = SecretStr("")
 
     # --- watch and backup ---
-    #: gets a GET each minute while an alarm would go out (heartbeat.py). Whoever has the address can fake it
+    #: Gets a GET each minute while all is well (heartbeat.py). ``live``: an alarm would ring somebody. ``shadow``: it
+    #: would be recorded; nobody rings. ``off``: never. ⚠️ So one check at the monitor per server, and a new one when a
+    #: trial ends. Whoever has the address can fake it
     heartbeat_url: SecretStr = SecretStr("")
     #: where the nightly copy of the database goes (backup.py); None = there is none
     offsite_backup: BackupFolder | None = None

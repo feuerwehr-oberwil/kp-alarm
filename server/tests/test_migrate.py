@@ -1,5 +1,6 @@
 """The step before the start, against databases of every kind."""
 
+import asyncio
 import os
 import subprocess
 import sys
@@ -46,6 +47,17 @@ async def test_it_starts_on_the_tables_of_a_newer_version_and_on_no_other(empty,
     await empty.execute(text("alter table persons drop column rings"))
     wrong = migrate()
     assert wrong.returncode != 0 and "persons.rings" in wrong.stderr
+
+
+async def test_several_servers_start_at_once(empty, migrate):
+    done = await asyncio.gather(*(asyncio.to_thread(migrate) for _ in range(3)))
+    assert [d.returncode for d in done] == [0, 0, 0]
+
+
+async def test_known_and_unknown_revisions_at_once_stop_the_start(empty, migrate):
+    assert migrate().returncode == 0
+    await empty.execute(text("insert into alembic_version values ('ffff')"))
+    assert "known and unknown" in migrate().stderr
 
 
 async def test_a_migration_that_fails_stops_the_start(empty, migrate):

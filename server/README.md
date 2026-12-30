@@ -14,7 +14,7 @@ database are fine, no phone rings twice for that.
 | Admin page | a person with the mark `admin`, by a link that works once | `/api/admin/*` |
 | Push out | Google FCM, also for iPhones | `PUSH_MODE` |
 | Mail out | the station's own mail service | `MAIL_URL` |
-| Watch | a GET each minute to a monitor outside, while an alarm would go out | `HEARTBEAT_URL` |
+| Watch | a GET each minute to a monitor outside, while all is well | `HEARTBEAT_URL` |
 | Backup out | a nightly encrypted copy to a folder on SharePoint | `OFFSITE_BACKUP` |
 | Notices out | one POST with a line of text when an alarm did not reach everybody | `NOTICE_URL` |
 
@@ -55,8 +55,8 @@ All from the environment. A wrong value stops the start. Lists and objects are J
 | `PUSH_MODE` | `off`, `shadow` (decides and records, rings nobody) or `live` | `off` |
 | `FCM_SERVICE_ACCOUNT` | the JSON of a Google service account | needed for `live` |
 | `NOTICE_URL` | gets the notices for IT | the log only |
-| `HEARTBEAT_URL` | a dead-man monitor, for example a check of Healthchecks with a period of 1 minute; it must raise the alarm when the pings stop. A secret | no ping |
-| `OFFSITE_BACKUP` | `{"tenant_id", "client_id", "client_secret", "drive_id", "folder_id", "age_recipient"}`, see below | no copy |
+| `HEARTBEAT_URL` | a dead-man monitor that raises the alarm when the pings stop, with a period of 1 minute and 5 minutes of grace for a deploy. One check per server, and a new one when a trial ends. A secret | no ping |
+| `OFFSITE_BACKUP` | `{"name", "tenant_id", "client_id", "client_secret", "drive_id", "folder_id", "age_recipient"}`, see below | no copy |
 | `MAIL_URL`, `MAIL_KEY` | gets `{purpose, external_ref, to, name, link, expires_at}` per mail; `purpose` is `invitation` or `admin` | links are shown only |
 | `PLAY_STORE_URL`, `APP_STORE_URL` | where members get the apps | no button |
 | `STATION_NAME`, `LOCALE`, `LOGO_URL`, `ACCENT`, `CENTER` | what `GET /api/config` says about the station | neutral |
@@ -136,10 +136,15 @@ that a host does not restart the one process that can still ring. `railway.json`
 process run until the new one is healthy.
 
 A version starts also on tables that a newer one made, without migrating, and says so in the log. So a release can be
-taken back, and the old process can restart during a deploy. Any other fault of a migration stops the start.
+taken back, and the old process can restart during a deploy. Any other fault of a migration stops the start. Servers
+that start at the same time migrate one after the other.
 
-The ping to `HEARTBEAT_URL` stops when the phones were not read for three minutes (the loop of sending hangs), an alarm
-is not stored, the database takes no write, or Google does not sign the server in. It also stops with `PUSH_MODE=off`.
+What a ping to `HEARTBEAT_URL` says depends on `PUSH_MODE`:
+
+- `live`: an alarm would ring. The phones were read within three minutes (the loop of sending runs), no alarm waits to
+  be stored, the database takes a write, Google signs the server in, and somebody has a phone that rings.
+- `shadow`: an alarm would be recorded. The same without Google and the phones: ⚠️ it says nothing about ringing.
+- `off`: no ping.
 
 [docs/run-book.md](../docs/run-book.md) says what to do when something is wrong.
 
@@ -148,6 +153,9 @@ is not stored, the database takes no write, or Google does not sign the server i
 Between 1 and 5 o'clock (`TIME_ZONE`) the server dumps the database, encrypts it with [age](https://age-encryption.org)
 and puts one file into the folder. Every copy of the last 30 days stays, and the first one of each month for a year.
 When it does not work for two nights, or never did, `NOTICE_URL` hears of it.
+
+`name` is this server's own in the folder (`a-z`, `0-9`, `-`): it is part of each file name, and the server removes only
+copies with its own. Two servers never have the same one.
 
 1. `age-keygen -o key.txt` on your own computer. The public key goes into `age_recipient`. Keep `key.txt` in two places
    outside the server: without it no copy can be read.

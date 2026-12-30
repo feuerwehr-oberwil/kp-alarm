@@ -13,54 +13,61 @@ from pathlib import Path
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import Connection, inspect, pool
+from sqlalchemy import Connection, inspect, pool, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from alembic import command
 
 from . import models  # noqa: F401 – registers the tables
 from .db import Base
+from .restore import LOCK
 from .settings import settings
 
 logger = logging.getLogger(__name__)
 SERVER = Path(__file__).parents[1]
 
 
-def _look(connection: Connection) -> tuple[set[str], list[str]]:
-    """The revision of the database, and what of the models it does not have."""
+def _missing(connection: Connection) -> list[str]:
+    """What of the models the database does not have."""
     has = inspect(connection)
     there = {table: {c["name"] for c in has.get_columns(table)} for table in has.get_table_names()}
-    missing = [
+    return [
         f"{table.name}.{column.name}"
         for table in Base.metadata.sorted_tables
         for column in table.columns
         if column.name not in there.get(table.name, ())
     ]
-    return set(MigrationContext.configure(connection).get_current_heads()), missing
 
 
-async def _state() -> tuple[set[str], list[str]]:
-    engine = create_async_engine(settings.database_url, poolclass=pool.NullPool, hide_parameters=True)
-    try:
-        async with engine.connect() as connection:
-            return await connection.run_sync(_look)
-    finally:
-        await engine.dispose()
-
-
-def main() -> None:
+def bring_up(connection: Connection) -> None:
+    """The look and the migration are one transaction under one lock: a second server that starts at the same time, and
+    a restore, wait for it."""
+    connection.execute(text("SELECT pg_advisory_xact_lock(:lock)"), {"lock": LOCK})
     config = Config(SERVER / "alembic.ini")
     config.set_main_option("script_location", str(SERVER / "alembic"))
-    revisions, missing = asyncio.run(_state())
+    config.attributes["connection"] = connection
+    revisions = set(MigrationContext.configure(connection).get_current_heads())
     known = {script.revision for script in ScriptDirectory.from_config(config).walk_revisions()}
-    if not (unknown := ", ".join(sorted(revisions - known))):
+    unknown = ", ".join(sorted(revisions - known))
+    if not unknown:
         command.upgrade(config, "head")
-    elif missing:
+    elif revisions & known:
+        sys.exit(f"The database is at known and unknown revisions at once ({unknown}): it needs a person")
+    elif missing := _missing(connection):
         sys.exit(f"The database is at the unknown revision {unknown} and lacks {', '.join(missing[:5])}: a wrong one?")
     else:
         logger.warning("The database is newer than this version (revision %s): started without migrating", unknown)
 
 
+async def main() -> None:
+    engine = create_async_engine(settings.database_url, poolclass=pool.NullPool, hide_parameters=True)
+    try:
+        async with engine.begin() as connection:
+            await connection.run_sync(bring_up)
+    finally:
+        await engine.dispose()
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    main()
+    asyncio.run(main())
