@@ -9,15 +9,14 @@ import { Icon } from '../lib/icons'
 import { onIphone, type CrewCheck, type CrewPhonePlugin } from '../lib/native/crewPhone'
 import { Sheet } from '../lib/overlays'
 import { confirmDialog, toast } from '../lib/ui'
-import { useFetched } from '../lib/useFetched'
 import { AppRows } from '../native/AppRows'
-import { turnAreaOff, turnAreaOn } from './areaSwitch'
 import { attempt, useCrew } from './context'
 import { CrewPage } from './CrewPage'
 import { readArea } from './myArea'
 import { setMuted } from './mute'
 import { CHECKS } from './phoneReady'
 import { TestAlarm } from './TestAlarm'
+import { useFetched } from './useFetched'
 import s from './Crew.module.css'
 
 const PrivacyText = lazy(() => import('../privacy/PrivacyText'))
@@ -65,9 +64,9 @@ function PhoneChecks() {
   const C = crewText()
   const muted = !!state.phone?.muted
   const ask = async (what: CrewCheck) => {
-    const { title, text } = C.setup.steps[what]
+    const { title, text, why } = C.setup.steps[what]
     // ⚠️ Google demands these words before each way to the system's question
-    if (what === 'location' && !await confirmDialog({ title, message: text, confirmLabel: C.setup.allow })) return
+    if (what === 'location' && !await confirmDialog({ title, message: [text, why, C.setup.always].join(' '), confirmLabel: C.setup.allow })) return
     await attempt(async () => { if (phone) store.setPhone(await phone.ask({ what })) })
   }
   return (
@@ -107,18 +106,18 @@ function Sounds({ phone, chosen }: { phone: CrewPhonePlugin; chosen: string }) {
 }
 
 function AreaSetting({ onEdit }: { onEdit: () => void }) {
-  const crew = useCrew()
-  const { state, api } = crew
-  const version = state.me?.home_area_version ?? null
-  const area = useFetched(() => readArea(api, version))
+  const { state, api, store } = useCrew()
+  const area = useFetched(() => readArea(api, state.me?.home_area_version ?? null))
   const C = crewText().settings
   const on = !!state.phone?.area.on
   if (!area.data) return null
   return (
     <ListGroup label={C.area}>
-      {(area.data.home || area.data.own) && <ListRow title={C.areaAuto} sub={!on ? C.areaOff : area.data.own ? C.areaOwn : C.areaStation}
-        end={<OnOff ariaLabel={C.areaAuto} value={on} onChange={(yes) => void attempt(() => (yes ? turnAreaOn(crew, version, area.data ?? undefined) : turnAreaOff(crew)))} />} />}
+      {/* the switch stays as long as the phone watches, whatever the station has by now */}
+      {(on || area.data.home || area.data.own) && <ListRow title={C.areaAuto} sub={!on ? C.areaOff : area.data.own ? C.areaOwn : C.areaStation}
+        end={<OnOff ariaLabel={C.areaAuto} value={on} onChange={(yes) => void attempt(async () => (yes ? store.area?.turnOn() : store.area?.turnOff()))} />} />}
       <ListRow lead={<Icon id="polygon" />} title={C.areaEdit} onClick={onEdit} />
+      <div className={s.pad}><p className="ip-hint">{crewText().setup.steps.location.why}</p></div>
     </ListGroup>
   )
 }

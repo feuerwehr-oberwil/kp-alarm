@@ -9,7 +9,7 @@ export const admin: AdminTexts = {
     modeWhere: 'Solo l’impostazione sul server cambia questo stato.',
     signOut: 'Esci',
     loadFailed: 'Impossibile caricare la pagina.',
-    old: 'Nessuna connessione. Stato: {when}',
+    old: 'Nessuna connessione · stato {when}',
   },
   door: {
     title: 'Amministrazione',
@@ -70,6 +70,8 @@ export const admin: AdminTexts = {
       shrinks: '{lost} voci su {before} sparirebbero.',
       group_gone: 'Il gruppo «{group}» manca nel nuovo file.',
       group_empty: 'Nel gruppo «{group}» non resterebbe nessuno dell’elenco del personale.',
+      group_kind: 'Il gruppo «{group}» cambierebbe tipo: allarme, funzione o test.',
+      unclear: 'Il server non sa con certezza chi è una persona dell’elenco. Fino alla decisione di un admin vale il vecchio file.',
       nobody_left: 'Dopo, l’elenco del personale sarebbe vuoto.',
     },
   },

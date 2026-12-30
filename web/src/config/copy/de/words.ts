@@ -8,7 +8,6 @@ export const words = {
   retry: 'Erneut versuchen',
   on: 'An',
   off: 'Aus',
-  timeOfDay: '{time} Uhr',
   offline: {
     title: 'Server nicht erreichbar',
     hint: 'Ohne Netz geht das nicht.',

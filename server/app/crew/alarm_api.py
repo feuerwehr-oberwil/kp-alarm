@@ -3,7 +3,7 @@
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Header, Path, Response, status
+from fastapi import APIRouter, Depends, Header, Path, Response, status
 from pydantic import Field
 
 from .. import ringing
@@ -12,13 +12,14 @@ from ..limits import Limiter
 from ..refusals import Refusal
 from ..settings import settings
 from . import alarms, availability, devices
-from .auth import CurrentMember
+from .auth import CurrentMember, Member, get_officer
 from .schemas import (
     AbsenceIn,
     AlarmOut,
     AnswerIn,
     AvailabilityOut,
     DeviceId,
+    EndIn,
     ExpectedMode,
     HomeAreaOut,
     PhoneTestOut,
@@ -54,11 +55,25 @@ async def put_answer(alarm_id: AlarmId, body: AnswerIn, member: CurrentMember, d
     return await alarms.one_of_member(db, member, alarm_id)
 
 
+@router.post("/alarms/{alarm_id}/end", response_model=AlarmOut)
+async def end_alarm(
+    alarm_id: AlarmId, body: EndIn, officer: Annotated[Member, Depends(get_officer)], db: Db
+) -> AlarmOut:
+    """An officer ends an alarm that they got: phones say so without a tone, and nobody rings for it any more. A
+    further group opens it again: then a repeat of this call answers 409 ``alarm_reopened``. An answer that comes later still counts."""
+    await alarms.require_own(db, officer, alarm_id)
+    await ringing.end(alarm_id, officer.person.id, body.rev)
+    return await alarms.one_of_member(db, officer, alarm_id)
+
+
 @router.post("/receipts", response_model=ReceiptsOut)
 async def post_receipts(
     body: Annotated[list[ReceiptIn], Field(max_length=200)], member: CurrentMember, db: Db
 ) -> ReceiptsOut:
-    return await alarms.receive(db, member, body)
+    out = await alarms.receive(db, member, body)
+    good = [r for r in body if r.device_id not in out.refused and r.alarm_id not in out.unknown]
+    await devices.heard(db, member, good)
+    return out
 
 
 @router.post("/devices/{device_id}/test", response_model=PhoneTestOut, status_code=status.HTTP_202_ACCEPTED)

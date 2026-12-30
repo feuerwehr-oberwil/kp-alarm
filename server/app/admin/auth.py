@@ -15,8 +15,9 @@ from fastapi import Cookie, Depends, HTTPException, Response, status
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .. import mail
 from ..crew import people
-from ..db import Db, execute_dml
+from ..db import Db, execute_dml, sessions
 from ..keys import hash_secret, set_cookie
 from ..limits import Limiter
 from ..models import AdminLink, AdminSession, Person
@@ -76,6 +77,22 @@ async def by_email(db: AsyncSession, email: str) -> tuple[Person, str] | None:
     )
     admins = found.all()
     return (admins[0], addresses[admins[0].id]) if len(admins) == 1 else None
+
+
+async def mail_link(email: str) -> None:
+    """Mail a link to the admin with this address, if there is one. After the answer, in a session of its own."""
+    async with sessions.begin() as db:
+        found = await by_email(db, email)
+        if found is None:
+            return
+        person, address = found
+        try:
+            mail_limiter.check(str(person.id))
+        except HTTPException:
+            return
+        link, url = await new_link(db, person)
+        letter = mail.Mail("admin", f"admin:{link.id}", address, person.display_name, url, link.expires_at)
+    await mail.send([letter])
 
 
 async def new_link(db: AsyncSession, person: Person) -> tuple[AdminLink, str]:

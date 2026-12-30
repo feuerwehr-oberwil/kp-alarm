@@ -1,7 +1,7 @@
 """The calendar a member subscribes to: their Termine as an RFC 5545 file, behind a secret address.
 
 A calendar program sends no cookie, so the address itself is the key. It opens this one file and
-nothing else, is stored as a hash, and a new address ends the old one.
+nothing else, is stored as a hash, and a new address ends the old one. It reminds of nothing: the app does (agenda.py).
 """
 
 import re
@@ -20,6 +20,7 @@ from ..keys import hash_secret
 from ..limits import Limiter, client_ip
 from ..models import Calendar, Person
 from ..refusals import Refusal
+from ..station.changes import local
 from ..station.files import last_day
 from .schemas import EventOut
 
@@ -86,8 +87,9 @@ def _event(event: EventOut, stamp: datetime) -> list[str]:
     if event.all_day:
         # DTEND is the first day that is no longer part of it. The file ends at 23:59 of the last
         # day; one that ends at midnight means the same.
-        last = last_day(event.start, event.end)
-        times = [f"DTSTART;VALUE=DATE:{_day(event.start.date())}", f"DTEND;VALUE=DATE:{_day(last + timedelta(days=1))}"]
+        start = local(event.start)
+        last = last_day(start, local(event.end))
+        times = [f"DTSTART;VALUE=DATE:{_day(start.date())}", f"DTEND;VALUE=DATE:{_day(last + timedelta(days=1))}"]
     else:
         times = [f"DTSTART:{_utc(event.start)}", f"DTEND:{_utc(event.end)}"]
     about = "\n\n".join(part for part in (event.note, event.text) if part)

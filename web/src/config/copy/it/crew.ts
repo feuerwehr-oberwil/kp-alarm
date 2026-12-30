@@ -39,11 +39,13 @@ export const crewCopy: Localizable<CrewCopy> = {
       later: 'Più tardi',
       done: 'Fatto',
       xiaomi: { notifications: 'Su Xiaomi servono due passi: prima accetta la domanda, poi tocca di nuovo «Consenti» e attiva «Mostra nella schermata di blocco».', battery: 'Su Xiaomi: scegli «Nessuna restrizione».' },
+      always: 'Scegli «Sempre».',
+      ownArea: 'Avevi disegnato una tua zona? Poi disegnala di nuovo nelle impostazioni.',
       steps: {
         notifications: { title: 'Mostrare gli allarmi', text: 'L’allarme appare sulla schermata di blocco. Puoi rispondere subito da lì.', why: 'Senza questo noti un allarme solo quando apri l’app.' },
         loud: { title: 'Forte, anche in silenzioso', text: 'L’allarme suona anche quando il telefono è in silenzioso o in «Non disturbare».', why: 'Di notte il telefono è quasi sempre in silenzioso.' },
         battery: { title: 'Funzionare in background', text: 'Altrimenti il telefono trattiene gli allarmi per risparmiare batteria.', why: 'Un allarme arriva spesso quando non usi il telefono da ore.' },
-        location: { title: 'Disponibile da solo', text: 'L’app controlla la posizione di questo telefono, anche quando è chiusa o non in uso. Così sa se sei nella tua zona. Solo «nella zona» o «fuori» lascia il telefono, mai il luogo. Scegli «Sempre».', why: 'Così «Chi c’è» è giusto senza che tu ci pensi.' },
+        location: { title: 'Disponibile da solo', text: 'L’app controlla la posizione di questo telefono, anche quando è chiusa o non in uso. Così sa se sei nella tua zona, e «Chi c’è» è giusto senza che tu ci pensi.', why: 'Viene salvato solo questo: nella zona, sì o no. La tua posizione resta sul telefono.' },
       },
     },
     test: {

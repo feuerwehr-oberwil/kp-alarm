@@ -13,7 +13,8 @@ import { withTimeout } from '../lib/withTimeout'
 import { mergeAlarms, type CrewAlarm, type PendingAnswer } from './alarms'
 import type { CrewApi } from './api'
 import type { CrewStatus, Me, ServerAlarm } from './types'
-import { forgetArea, readArea, watched } from './myArea'
+import { createAreaWatch } from './areaWatch'
+import { forgetArea } from './myArea'
 import { CHANGING, ENDING, isMemberPhone, setSignInMark, SIGN_IN, signInMark } from './start'
 
 const KEPT = 'crew.kept'
@@ -56,13 +57,15 @@ export interface CrewState {
   /** when the station last answered; `reached` false = it did not answer the last time */
   at: number
   reached: boolean
+  /** moves with each look at the station, answered or not */
+  looks: number
   /** the clock of the last change here: what the screen calls «now» */
   now: number
   /** the phone's last word: an alarm arrived or was tapped, id null = a tapped message; `n` tells two for one id apart */
   called: { id: string | null; n: number } | null
 }
 
-const EMPTY: CrewState = { ready: false, out: false, ending: false, me: null, phone: null, phoneRead: false, alarms: [], at: 0, reached: true, now: 0, called: null }
+const EMPTY: CrewState = { ready: false, out: false, ending: false, me: null, phone: null, phoneRead: false, alarms: [], at: 0, reached: true, looks: 0, now: 0, called: null }
 
 export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
   let state = EMPTY
@@ -131,15 +134,18 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     set({ phone: now ?? state.phone, phoneRead: !!now })
   }
 
+  const area = phone && createAreaWatch({ api, phone, limitMs: PHONE_MS, get: () => state, askPhone, refresh, ours })
+
   /** Nothing of the member stays in this page's memory. */
   function empty(then: Partial<CrewState>) {
     session++
+    void area?.halt()
     server = []; onPhone = []; pending = []; refusedAnswers = []
     unkept.clear()
     told = false; owed = null
     set({ ...EMPTY, ready: true, ...then })
   }
-  const wipe = () => Promise.all([idbDel(KEPT), idbDel(OWED), forgetArea()])
+  const wipe = () => Promise.all([idbDel(KEPT), idbDel(OWED), area ? area.forget() : forgetArea()])
 
   /** The member is out, on this device at once. `known`: the station said so itself; then a browser keeps the
    *  answers that wait, for a new sign-in of the same member. */
@@ -158,6 +164,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     if (!ours()) return false
     const mine = session
     try {
+      await area?.halt()
       await phone?.stop()
       if (!known) await api.signOut().catch((e: unknown) => { if (!isSignedOut(e)) throw e })
     } catch { return false }
@@ -181,8 +188,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     // a tone this app no longer has must not hold up the rest
     await phone?.chooseSound({ id: before.sound }).catch(() => undefined)
     if (before.muted) await phone?.setMuted({ muted: true })
-    const areas = before.area.on && watched(await readArea(api, state.me?.home_area_version ?? null))
-    if (areas) await phone?.setAreas({ areas })
+    if (before.area.on) await area?.restore()
     told = true; owed = null
     await idbDel(OWED)
     await askPhone()
@@ -261,13 +267,15 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
       if (mine !== session || !ours()) return
       if (!isMemberPhone()) sign(newId())
       server = alarms
-      set({ me, at: serverNow(), reached: true })
+      set({ me, at: serverNow(), reached: true, looks: state.looks + 1 })
       looked()
       await keep()
       if (owed?.person === me.person.id) await takeUp(owed.phone).catch(() => undefined)
       // not waited for: it may take a while, and an alarm must show at once
       else if (phone && !told) { told = true; void phone.register().then(askPhone, () => { told = false }) }
-    } catch { if (mine === session && ours()) set({ reached: false }) }
+      // the next refresh tries again
+      void area?.follow().catch(() => undefined)
+    } catch { if (mine === session && ours()) set({ reached: false, looks: state.looks + 1 }) }
   }
 
   async function start() {
@@ -301,6 +309,8 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
   window.addEventListener('storage', (e) => { if (e.key === SIGN_IN && started && !ours()) void refresh() })
 
   return {
+    /** what the phone watches; null in a browser */
+    area,
     get: () => state,
     subscribe(listener: () => void) {
       listeners.add(listener)
@@ -333,6 +343,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
           // ⚠️ the phone lets go of whoever was signed in before the new session is there: with the new
           // cookie it would send their answers and their area in the name of the new member
           if (before?.phone) await idbSet(OWED, { person: before.person, phone: before.phone } satisfies Owed)
+          await area?.halt()
           await phone?.stop()
           await api.signIn(invite)
         })

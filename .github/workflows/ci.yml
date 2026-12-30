@@ -1,9 +1,10 @@
-# The steps of `just ci` and `just e2e`, one job each. The iPhone app has its own workflow.
+# The steps of `just ci` and `just e2e`, one job each, and what is deployed and installed: the image, the way back to the
+# release before, and the Android release. The iPhone app has its own workflow.
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, next]
   pull_request:
 
 permissions:
@@ -47,7 +48,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [web-ci, sounds-test, android-ci]
+        check: [web-ci, sounds-test, android-ci, android-release]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,12 +69,53 @@ jobs:
         working-directory: web
       # `just android-ci` skips itself without these two, so a missing one must stop the job
       - name: JDK 21 and the Android SDK of the runner
-        if: matrix.check == 'android-ci'
+        if: startsWith(matrix.check, 'android')
         run: |
           test -d "$ANDROID_HOME"
           test -d "$JAVA_HOME_21_X64"
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-      - run: just ${{ matrix.check }}
+      - if: matrix.check != 'android-release'
+        run: just ${{ matrix.check }}
+      - name: just android-release, with a key for this run only
+        if: matrix.check == 'android-release'
+        run: |
+          key="$RUNNER_TEMP/key" word=$(openssl rand -hex 16)
+          "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$key.jks" -storepass "$word" -keypass "$word" \
+            -alias trial -keyalg RSA -keysize 2048 -validity 1 -dname CN=Trial
+          printf '%s\n' "storeFile=$key.jks" "storePassword=$word" keyAlias=trial "keyPassword=$word" > "$key.properties"
+          ANDROID_UPLOAD_KEY="$key.properties" just android-release --without-firebase
+
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+        with:
+          just-version: ${{ env.JUST_VERSION }}
+      - run: just image-test
+
+  previous-release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      # what is live while this change is deployed
+      PREVIOUS: ${{ github.ref == 'refs/heads/main' && github.event.before || 'refs/heads/main' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
+        with:
+          just-version: ${{ env.JUST_VERSION }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          cache-dependency-glob: server/uv.lock
+      - run: git fetch --depth 1 origin "$PREVIOUS"
+      - run: just previous-release FETCH_HEAD
 
   e2e:
     runs-on: ubuntu-24.04

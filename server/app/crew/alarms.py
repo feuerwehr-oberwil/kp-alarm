@@ -46,11 +46,12 @@ LIST_LIMIT = 50
 STATION_LIMIT = 200
 
 #: without a code: a push can be faster than the alarm it is about, so the phone tries again
-_not_found = HTTPException(status.HTTP_404_NOT_FOUND, "Alarm nicht gefunden")
+not_found = HTTPException(status.HTTP_404_NOT_FOUND, "Alarm nicht gefunden")
 
 
 async def keep(db: AsyncSession, copy: Copy) -> None:
-    """Store the alarm at this revision, in the step of sending that made it. An older one changes nothing."""
+    """Store the alarm at this revision, in the step of sending that made it. An older one changes nothing, and one that
+    ``failed`` only says so and adds its people."""
     values = {
         "number": copy.number,
         "rev": copy.rev,
@@ -62,15 +63,21 @@ async def keep(db: AsyncSession, copy: Copy) -> None:
         "origin": copy.origin,
         "opened_at": datetime.fromtimestamp(copy.opened_at, UTC),
         "dispatched_at": datetime.fromtimestamp(copy.dispatched_at, UTC),
+        "ordered_by": copy.ordered_by or None,
+        "closed_at": datetime.fromtimestamp(copy.closed_at, UTC) if copy.closed_at else None,
+        "closed_by": copy.closed_by or None,
     }
-    await db.execute(insert(Alarm).values(id=copy.alarm_id, revs=[copy.rev], **values).on_conflict_do_nothing())
+    await db.execute(
+        insert(Alarm).values(id=copy.alarm_id, revs=[copy.rev], failed=copy.failed, **values).on_conflict_do_nothing()
+    )
     alarm = await db.get_one(Alarm, copy.alarm_id, with_for_update=True, populate_existing=True)
-    alarm.revs = sorted({*alarm.revs, copy.rev})
-    if copy.rev > alarm.rev:
+    alarm.revs = sorted({*alarm.revs, copy.rev, *copy.revs})
+    alarm.failed = alarm.failed or copy.failed
+    if copy.rev > alarm.rev and not copy.failed:
         for name, value in values.items():
             setattr(alarm, name, value)
     await db.flush()
-    if copy.rev < alarm.rev or not copy.person_ids:
+    if (copy.rev < alarm.rev and not copy.failed) or not copy.person_ids:
         return
     await db.execute(
         insert(AlarmPerson)
@@ -107,6 +114,40 @@ async def _people(db: AsyncSession, alarm_ids: Iterable[str]) -> dict[str, list[
 def _counts(rows: Sequence[tuple[AlarmPerson, str]]) -> AlarmCounts:
     answers = [row.answer for row, _name in rows]
     return AlarmCounts(coming=answers.count("coming"), not_coming=answers.count("not_coming"), open=answers.count(None))
+
+
+async def _tally(db: AsyncSession, alarm_ids: Sequence[str]) -> dict[str, tuple[AlarmCounts, datetime | None]]:
+    """The counts of each alarm, and when somebody first answered. Counted by the database: every page of every
+    member asks for it."""
+    rows = await db.execute(
+        select(
+            AlarmPerson.alarm_id,
+            func.count(),
+            func.count().filter(AlarmPerson.answer == "coming"),
+            func.count().filter(AlarmPerson.answer == "not_coming"),
+            func.min(AlarmPerson.answered_at),
+        )
+        .where(AlarmPerson.alarm_id.in_(alarm_ids))
+        .group_by(AlarmPerson.alarm_id)
+    )
+    return {
+        alarm_id: (AlarmCounts(coming=coming, not_coming=not_coming, open=everybody - coming - not_coming), first)
+        for alarm_id, everybody, coming, not_coming, first in rows
+    }
+
+
+async def _coming(db: AsyncSession, alarm_ids: Sequence[str]) -> dict[str, list[str]]:
+    """⚠️ For an officer only: the names of who comes."""
+    rows = await db.execute(
+        select(AlarmPerson.alarm_id, Person.display_name)
+        .join(Person, Person.id == AlarmPerson.person_id)
+        .where(AlarmPerson.alarm_id.in_(alarm_ids), AlarmPerson.answer == "coming")
+        .order_by(Person.display_name)
+    )
+    out: dict[str, list[str]] = defaultdict(list)
+    for alarm_id, name in rows:
+        out[alarm_id].append(name)
+    return out
 
 
 def _running(alarm: Alarm, now: datetime) -> bool:
@@ -146,11 +187,22 @@ async def _call_out(db: AsyncSession, alarms: Iterable[Alarm]) -> dict[str, tupl
 async def _out(db: AsyncSession, member: Member, alarms: Sequence[Alarm]) -> list[AlarmOut]:
     if not alarms:
         return []
-    rows = await _people(db, [a.id for a in alarms])
+    ids = [a.id for a in alarms]
+    counts = await _tally(db, ids)
+    mine = dict(
+        (
+            await db.execute(
+                select(AlarmPerson.alarm_id, AlarmPerson.answer).where(
+                    AlarmPerson.alarm_id.in_(ids), AlarmPerson.person_id == member.person.id
+                )
+            )
+        ).all()
+    )
     groups = await people.groups(db)
     names = {g.key: g.name for g in groups}
     officer = any(g.officers and member.person.id in g.members for g in groups)
     call_out = await _call_out(db, alarms) if officer else {}
+    coming = await _coming(db, ids) if officer else {}
     nothing: tuple[None, None] = (None, None)
     now = datetime.now(UTC)
     return [
@@ -167,9 +219,9 @@ async def _out(db: AsyncSession, member: Member, alarms: Sequence[Alarm]) -> lis
             dispatched_at=a.dispatched_at,
             closed_at=a.closed_at,
             open=_running(a, now),
-            my_answer=next(r.answer for r, _name in rows[a.id] if r.person_id == member.person.id),
-            counts=_counts(rows[a.id]),
-            coming=[name for r, name in rows[a.id] if r.answer == "coming"] if officer else None,
+            my_answer=mine[a.id],
+            counts=counts[a.id][0],
+            coming=coming.get(a.id, []) if officer else None,
             alarm_groups=call_out.get(a.id, nothing)[0],
             next_group=call_out.get(a.id, nothing)[1],
         )
@@ -196,10 +248,16 @@ async def open_of_member(db: AsyncSession, member: Member) -> list[AlarmOut]:
     return await _out(db, member, (await db.execute(stmt)).scalars().all())
 
 
+async def require_own(db: AsyncSession, member: Member, alarm_id: str) -> None:
+    """404 when this member did not get this alarm."""
+    if await db.scalar(_own(member).with_only_columns(Alarm.id).where(Alarm.id == alarm_id)) is None:
+        raise not_found
+
+
 async def one_of_member(db: AsyncSession, member: Member, alarm_id: str) -> AlarmOut:
     alarm = (await db.execute(_own(member).where(Alarm.id == alarm_id))).scalar_one_or_none()
     if alarm is None:
-        raise _not_found
+        raise not_found
     return (await _out(db, member, [alarm]))[0]
 
 
@@ -215,7 +273,7 @@ async def answer(db: AsyncSession, member: Member, alarm_id: str, body: AnswerIn
         )
     ).scalar_one_or_none()
     if row is None:
-        raise _not_found
+        raise not_found
     at, row.early = press.moment(row.early, body.answer, body.at, datetime.now(UTC))
     if press.wins(at, body.answer == "coming", row.answered_at, row.answer == "coming"):
         row.answer, row.answered_at = body.answer, at
@@ -226,10 +284,11 @@ async def receive(db: AsyncSession, member: Member, receipts: Sequence[ReceiptIn
     """Store what this person's own phones report about revisions that phones got. A receipt that
     came before its alarm or revision is handed back in ``unknown``.
 
-    One row per phone and revision, with the time of the first word. That the phone rang is final: it
-    replaces an earlier «did not ring», never the other way round."""
+    One row per phone and revision, with the time of the first word and the newest ring. That the phone rang is
+    final: it replaces an earlier «did not ring», never the other way round."""
     phones = {d.id for d in await devices.of_person(db, member)}
-    known = {a.id: a.revs for a in (await db.execute(_own(member))).scalars()}
+    named = _own(member).with_only_columns(Alarm.id, Alarm.revs).where(Alarm.id.in_({r.alarm_id for r in receipts}))
+    known = dict((await db.execute(named)).all())
     stored, unknown, refused = 0, set(), set()
     # one order for all calls, so two of them never wait for each other
     for r in sorted(receipts, key=lambda r: (r.alarm_id, r.device_id, r.rev)):
@@ -246,8 +305,12 @@ async def receive(db: AsyncSession, member: Member, receipts: Sequence[ReceiptIn
             await db.execute(
                 stmt.on_conflict_do_update(
                     index_elements=[Receipt.alarm_id, Receipt.device_id, Receipt.rev],
-                    set_={"rang": True},
-                    where=stmt.excluded.rang & (Receipt.person_id == stmt.excluded.person_id),
+                    set_={
+                        "rang": Receipt.rang | stmt.excluded.rang,
+                        "r": func.greatest(Receipt.r, stmt.excluded.r),
+                    },
+                    where=(stmt.excluded.rang | (stmt.excluded.r > Receipt.r))
+                    & (Receipt.person_id == stmt.excluded.person_id),
                 )
             )
             stored += 1
@@ -260,7 +323,7 @@ async def _find(db: AsyncSession, name: str) -> Alarm:
     if alarm is None:
         alarm = await db.scalar(select(Alarm).where(Alarm.number == name).order_by(Alarm.opened_at.desc()).limit(1))
     if alarm is None:
-        raise _not_found
+        raise not_found
     return alarm
 
 
@@ -286,7 +349,7 @@ async def answers(db: AsyncSession, alarm_id: str) -> AnswersOut:
     """Every person of the alarm, for the station."""
     alarm = await db.get(Alarm, alarm_id)
     if alarm is None:
-        raise _not_found
+        raise not_found
     receipts: dict[uuid.UUID, list[Receipt]] = defaultdict(list)
     for receipt in (await db.execute(select(Receipt).where(Receipt.alarm_id == alarm_id))).scalars():
         receipts[receipt.person_id].append(receipt)
@@ -326,22 +389,7 @@ async def of_station(db: AsyncSession, *, days: int = 400, running: bool = False
         stmt = stmt.where(Alarm.kind == "alarm", Alarm.closed_at.is_(None), Alarm.opened_at > now - OPEN_FOR["alarm"])
     rows = (await db.scalars(stmt.order_by(Alarm.opened_at.desc()).limit(STATION_LIMIT))).all()
     ids = [a.id for a in rows]
-    said = {
-        alarm_id: (AlarmCounts(coming=coming, not_coming=not_coming, open=everybody - coming - not_coming), first)
-        for alarm_id, everybody, coming, not_coming, first in (
-            await db.execute(
-                select(
-                    AlarmPerson.alarm_id,
-                    func.count(),
-                    func.count().filter(AlarmPerson.answer == "coming"),
-                    func.count().filter(AlarmPerson.answer == "not_coming"),
-                    func.min(AlarmPerson.answered_at),
-                )
-                .where(AlarmPerson.alarm_id.in_(ids))
-                .group_by(AlarmPerson.alarm_id)
-            )
-        )
-    }
+    said = await _tally(db, ids)
     heard = {
         alarm_id: (received, rang)
         for alarm_id, received, rang in (

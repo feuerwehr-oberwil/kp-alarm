@@ -8,7 +8,7 @@ export const admin = {
     modeWhere: 'Diesen Stand ändert nur die Einstellung auf dem Server.',
     signOut: 'Abmelden',
     loadFailed: 'Die Seite konnte nicht geladen werden.',
-    old: 'Keine Verbindung. Stand: {when}',
+    old: 'Keine Verbindung · Stand {when} Uhr',
   },
   door: {
     title: 'Verwaltung',
@@ -69,6 +69,8 @@ export const admin = {
       shrinks: '{lost} von {before} Einträgen würden wegfallen.',
       group_gone: 'Die Gruppe «{group}» fehlt in der neuen Datei.',
       group_empty: 'In der Gruppe «{group}» wäre niemand mehr von der Personalliste.',
+      group_kind: 'Die Gruppe «{group}» hätte eine andere Art: Alarm, Funktion oder Test.',
+      unclear: 'Der Server weiss nicht sicher, wer jemand in der Liste ist. Bis ein Admin entscheidet, gilt die alte.',
       nobody_left: 'Danach wäre die Personalliste leer.',
     },
   },

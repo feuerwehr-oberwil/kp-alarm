@@ -9,17 +9,20 @@ the token and the station's data belong to that one place.
 
 import asyncio
 import hashlib
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Literal
 
 import httpx
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, model_validator
 
 from ..settings import settings
 
 MAX_BYTES = 5_000_000
 #: for one whole file, however slowly it comes
 LIMIT_S = 30.0
+#: how far the clock of a publisher may run ahead
+FUTURE = timedelta(minutes=5)
 
 Provider = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{1,31}$")]
 #: segments of letters, digits, «.», «_» and «-», none of them «.» or «..»
@@ -46,7 +49,9 @@ Problem = Literal[
     "shrinks",  # {lost, before}
     "group_gone",
     "group_empty",
+    "group_kind",  # it was an alarm group, a function or a test, and is another of them now
     "nobody_left",
+    "unclear",  # {entries} of the roster that fit nobody for sure
 ]
 
 
@@ -59,6 +64,14 @@ class SourceError(ValueError):
         self.numbers = numbers
 
 
+def _time_or_none(value: object) -> datetime | None:
+    try:
+        at = datetime.fromisoformat(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+    return at if at and at.tzinfo and at <= datetime.now(UTC) + FUTURE else None
+
+
 class IndexFile(BaseModel):
     model_config = ConfigDict(extra="ignore")
     kind: str = Field(pattern=r"^[a-z][a-z0-9_-]{1,31}$")
@@ -66,6 +79,9 @@ class IndexFile(BaseModel):
     #: the contract the file is written to, e.g. ``roster-snapshot/1``
     schema_: str = Field(alias="schema", max_length=64)
     sha256: Sha256
+    #: When the publisher last found this file to be true; it need not write the file again for that. A value that is
+    #: no time with a zone, or of the future, is as good as none.
+    checked_at: Annotated[datetime | None, BeforeValidator(_time_or_none)] = None
 
 
 class Index(BaseModel):

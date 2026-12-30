@@ -1,11 +1,10 @@
 // The personal links made since the page opened. ⚠️ A link signs its reader in: it stands here until the page
 // closes, and in no log.
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from '../components/Button'
 import { cx } from '../lib/cx'
 import { Icon } from '../lib/icons'
 import { confirmDialog, toast } from '../lib/ui'
-import { useFetched } from '../lib/useFetched'
 import type { Invite } from './state'
 import { adminText } from './text'
 import s from './Admin.module.css'
@@ -43,7 +42,10 @@ function InviteRow({ invite: { name, state, mail, url }, open, onNew }: { invite
 }
 
 function QrCode({ url }: { url: string }) {
-  // white around it in the dark too: a camera needs the quiet zone
-  const { data } = useFetched(async () => (await import('qrcode')).toDataURL(url, { width: 480, margin: 2 }))
-  return data ? <img className={s.qr} src={data} alt={adminText().people.qr} width="240" height="240" /> : <span className={s.qr} />
+  const [image, setImage] = useState('')
+  useEffect(() => {
+    // white around it in the dark too: a camera needs the quiet zone
+    void import('qrcode').then((qr) => qr.toDataURL(url, { width: 480, margin: 2 })).then(setImage, () => undefined)
+  }, [url])
+  return image ? <img className={s.qr} src={image} alt={adminText().people.qr} width="240" height="240" /> : <span className={s.qr} />
 }

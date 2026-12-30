@@ -10,7 +10,7 @@ import base64
 import json
 import time
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from cryptography.hazmat.primitives import hashes, serialization
@@ -23,6 +23,8 @@ SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
 WARM_S = 20 * 60
 RETRY_FIRST_S = 0.5
 RETRY_MAX_S = 4.0
+# With these Google never saw the push.
+NOT_ASKED = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 
 
 class Fcm:
@@ -45,6 +47,11 @@ class Fcm:
     def signed_in(self) -> bool:
         """Google took this account at least once."""
         return bool(self._token)
+
+    @property
+    def token_valid(self) -> bool:
+        """A push could go out now."""
+        return bool(self._token) and self._expires > time.time()
 
     def _assertion(self) -> str:
         """The signed JWT. Reading the key takes some milliseconds: call it in a thread."""
@@ -121,6 +128,22 @@ class Fcm:
             await asyncio.sleep(delay)
             delay = min(delay * 2, RETRY_MAX_S)
         return "timeout", None
+
+    async def once(self, body: dict[str, Any]) -> Literal["sent", "failed", "waiting", "unsure"]:
+        """One try of a push that must not come twice; the caller has called `warm`. `waiting`: Google did not take it.
+        `unsure`: it can have it, also when something between Google and us says 5xx."""
+        try:
+            response = await self._client.post(self._url, json=body, headers={"Authorization": f"Bearer {self._token}"})
+        except NOT_ASKED:
+            return "waiting"
+        except httpx.HTTPError:
+            return "unsure"
+        status = response.status_code
+        if status == 401:
+            self._expires = 0.0
+        if status in (401, 429):
+            return "waiting"
+        return "sent" if status == 200 else "unsure" if status >= 500 else "failed"
 
 
 def _unregistered(response: httpx.Response) -> bool:

@@ -1,0 +1,6 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["src/native/main.tsx"],
+  "ignoreExportsUsedInFile": true,
+  "include": ["files", "exports", "types"]
+}

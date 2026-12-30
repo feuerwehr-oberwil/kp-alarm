@@ -13,7 +13,7 @@ const alarmGroups = [
   { key: 'g1', name: 'Alarmgruppe 1', short: null, available: 3, total: 5, alarmed: true }, { key: 'g2', name: 'Alarmgruppe 2', short: null, available: 2, total: 2, alarmed: false },
 ]
 function show(more: Partial<CrewAlarm>) {
-  const state = { now: Date.now(), me: null, phone: null, alarms: [] }
+  const state = { now: Date.now(), me: null, phone: null, alarms: [], reached: true }
   const crew = { api: {}, phone: null, store: { get: () => state, subscribe: () => () => undefined } } as unknown as Crew
   render(<CrewContext.Provider value={crew}><AlarmScreen alarm={{ ...alarm, ...more }} onOther={() => undefined} onBack={() => undefined} onAnswer={async () => undefined} /></CrewContext.Provider>)
 }

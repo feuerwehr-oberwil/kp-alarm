@@ -37,6 +37,7 @@ LIMITERS = (
     alarm_api.test_limiter,
     calendar.limiter,
     crew_auth.invite_limiter,
+    crew_auth.link_limiter,
     messages.write_limiter,
 )
 
@@ -121,7 +122,7 @@ async def village(db) -> dict[str, models.Person]:
     who = {}
     for n, name in enumerate(("anna", "beat", "carla", "dora"), 1):
         who[name] = await support.person(db, f"Muster {name.title()}", str(n), rings=True, other=f"o-{n}")
-        await support.give_phone(db, who[name], name)
+        await support.give_phone(db, who[name], name, proto=2)
     await support.set_groups(
         db,
         [

@@ -38,12 +38,15 @@ export const crewCopy = {
       later: 'Später',
       done: 'Fertig',
       xiaomi: { notifications: 'Auf Xiaomi braucht es zwei Schritte: zuerst die Frage erlauben, dann nochmals «Erlauben» tippen und unter «Andere Berechtigungen» die «Anzeige auf dem Sperrbildschirm» erlauben.', battery: 'Auf Xiaomi: Wähle «Keine Beschränkungen».' },
+      always: 'Wähle «Immer».',
+      ownArea: 'Hast du ein eigenes Gebiet gezeichnet? Zeichne es danach in den Einstellungen neu.',
       steps: {
         notifications: { title: 'Alarme anzeigen', text: 'Der Alarm erscheint auf dem Sperrbildschirm. Dort kannst du gleich antworten.', why: 'Ohne das merkst du einen Alarm erst, wenn du die App öffnest.' },
         loud: { title: 'Laut, auch auf stumm', text: 'Der Alarm klingelt auch, wenn das Telefon stumm ist oder «Nicht stören» läuft.', why: 'Nachts liegt das Telefon meist auf stumm.' },
         battery: { title: 'Im Hintergrund laufen', text: 'Sonst hält das Telefon Alarme zurück, um Akku zu sparen.', why: 'Ein Alarm kommt oft, wenn du das Telefon seit Stunden nicht gebraucht hast.' },
-        // ⚠️ Google demands that this names the closed app, before Android asks
-        location: { title: 'Von selbst verfügbar', text: 'Die App prüft den Standort dieses Telefons, auch wenn sie geschlossen ist oder nicht benutzt wird. So merkt sie, ob du in deinem Gebiet bist. Nur «im Gebiet» oder «ausserhalb» verlässt das Telefon, nie der Ort. Wähle «Immer».', why: 'So stimmt «Wer ist da», ohne dass du daran denkst.' },
+        // ⚠️ Google demands that this names the closed app, before Android asks. The `why` stands wherever a member
+        // meets the automatic status.
+        location: { title: 'Von selbst verfügbar', text: 'Die App prüft den Standort dieses Telefons, auch wenn sie geschlossen ist oder nicht benutzt wird. So merkt sie, ob du in deinem Gebiet bist, und «Wer ist da» stimmt, ohne dass du daran denkst.', why: 'Gespeichert wird nur: im Gebiet ja oder nein. Dein Standort bleibt auf dem Telefon.' },
       },
     },
     test: {

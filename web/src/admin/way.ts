@@ -69,13 +69,13 @@ function people({ people: all, overview: { people: door } }: AdminData, now: num
   }
 }
 
-function intake({ byHandAt, overview: { sources, last_alarm: last } }: AdminData, now: number): Step {
+function intake({ alarms, overview: { sources, last_alarm: last } }: AdminData, now: number): Step {
   const T = adminText().overview, C = T.intake
   const today = last && isToday(last.dispatched_at, now)
   return {
     id: 'intake', weak: !sources.length, state: sources.length ? T.ready : C.none,
     big: !last ? '–' : today ? formatTime(new Date(last.dispatched_at)) : ago(last.dispatched_at, now), unit: !last ? C.unitNone : today ? C.unitToday : C.unit,
-    lines: [...sources.map((s): [string, string] => [sourceName(s.name), ago(s.last_at, now)]), [originName(BY_HAND), ago(byHandAt, now)]],
+    lines: [...sources.map((s): [string, string] => [sourceName(s.name), ago(s.last_at, now)]), [originName(BY_HAND), ago(alarms.find((a) => a.origin === BY_HAND)?.dispatched_at ?? null, now)]],
     action: T.people.look,
   }
 }

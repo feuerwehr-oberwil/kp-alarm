@@ -6,7 +6,7 @@ on:
   pull_request:
     paths: &paths ['ios/**', 'web/**', 'sounds/**', 'brand.json', 'push/**', '.github/workflows/ios.yml']
   push:
-    branches: [ios]
+    branches: [main, next, ios]
     paths: *paths
   workflow_dispatch:
 

@@ -12,6 +12,7 @@ function Page() {
 
 /** `/datenschutz`, for everybody and without a sign-in: the stores ask for its address. */
 export async function startPrivacy() {
-  await bootStation()
+  // who answers for the data must be right, so this page waits for the station's own word
+  await bootStation(undefined, true)
   show(<Page />)
 }

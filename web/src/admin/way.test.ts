@@ -9,7 +9,7 @@ const phone = { id: 'd', platform: 'android', app_version: '1', checks: { notifi
 const member = (id: string, more: Partial<Member> = {}) => ({ person_id: id, name: id, rings: true, muted: false, groups: [], invite_open_until: null, devices: [phone], ...more }) as unknown as Member
 const last = { id: 'a', kind: 'alarm', mode: 'live', title: 'Brand', address: '', dispatched_at: at(30), closed_at: null, counts: { coming: 1, not_coming: 0, open: 1 }, phones: 2, received: 2, rang: 2, first_answer_at: new Date(NOW - 30 * 60_000 + 31_000).toISOString() }
 const good = {
-  me: { mode: 'live' }, groups: [], byHandAt: null, at: NOW, people: [member('a'), member('b')],
+  me: { mode: 'live' }, groups: [], alarms: [], at: NOW, people: [member('a'), member('b')],
   overview: { mode: 'live', mail: true, last_push: { at: at(30), kind: 'alarm', outcome: 'sent' }, sources: [{ name: 'centre', last_at: at(30), alarm_id: 'a' }], last_alarm: last,
     people: { configured: true, last_attempt: at(6), last_success: at(6), last_error: null, roster: {}, files: { roster: file('applied'), groups: file('applied') } } },
 } as unknown as AdminData
@@ -33,7 +33,7 @@ describe('the weak step', () => {
 })
 
 it('names the last alarm by hand beside the sources', () => {
-  expect(step('intake', {}, { byHandAt: at(14 * 1440) })?.lines).toEqual([['Centre', 'vor 30 min'], ['Von Hand', '19.12.']])
+  expect(step('intake', {}, { alarms: [{ origin: 'by_hand', dispatched_at: at(14 * 1440) }] as never })?.lines).toEqual([['Centre', 'vor 30 min'], ['Von Hand', '19.12.']])
 })
 
 describe('why a file was not taken', () => {

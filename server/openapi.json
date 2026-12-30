@@ -99,6 +99,46 @@
         }
       }
     },
+    "/api/crew/invites/mail": {
+      "post": {
+        "tags": [
+          "crew"
+        ],
+        "summary": "Mail Me A Link",
+        "description": "A new personal link for a member who got a new phone. ⚠️ The answer is the same for every address, and as\nfast: it tells nobody who is a member.",
+        "operationId": "mail_me_a_link_api_crew_invites_mail_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkByMailIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/crew/me": {
       "get": {
         "tags": [
@@ -203,6 +243,57 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "crew"
+        ],
+        "summary": "End Device",
+        "description": "One of the member's own phones: it is signed out and stops ringing. The others stay.",
+        "operationId": "end_device_api_crew_devices__device_id__delete",
+        "parameters": [
+          {
+            "name": "device_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{8,64}$",
+              "title": "Device Id"
+            }
+          },
+          {
+            "name": "crew_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Crew Session"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -371,6 +462,76 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/AnswerIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlarmOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/crew/alarms/{alarm_id}/end": {
+      "post": {
+        "tags": [
+          "crew"
+        ],
+        "summary": "End Alarm",
+        "description": "An officer ends an alarm that they got: phones say so without a tone, and nobody rings for it any more. A\nfurther group opens it again: then a repeat of this call answers 409 ``alarm_reopened``. An answer that comes later still counts.",
+        "operationId": "end_alarm_api_crew_alarms__alarm_id__end_post",
+        "parameters": [
+          {
+            "name": "alarm_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "title": "Alarm Id"
+            }
+          },
+          {
+            "name": "crew_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Crew Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndIn"
               }
             }
           }
@@ -1971,7 +2132,7 @@
           "admin"
         ],
         "summary": "Ask For Link",
-        "description": "Mail a sign-in link. The answer is the same for every address, so that it tells nobody who is an admin.",
+        "description": "Mail a sign-in link. The answer is the same for every address, and as fast: it tells nobody who is an admin.",
         "operationId": "ask_for_link_api_admin_link_post",
         "requestBody": {
           "content": {
@@ -2246,13 +2407,111 @@
         }
       }
     },
+    "/api/admin/people/ring-all": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Whom Ring All Means",
+        "description": "What «switch everybody on» would do now, for the question before it.",
+        "operationId": "whom_ring_all_means_api_admin_people_ring_all_get",
+        "parameters": [
+          {
+            "name": "admin_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Admin Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RingAllOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Ring All",
+        "description": "After the trial: switch on everybody but whom an admin switched off. 409 while ``TRIAL`` is on.",
+        "operationId": "ring_all_api_admin_people_ring_all_post",
+        "parameters": [
+          {
+            "name": "admin_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Admin Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RingAllOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/people/{person_id}/phones": {
       "delete": {
         "tags": [
           "admin"
         ],
         "summary": "End All Phones",
-        "description": "Sign this member out everywhere. They need a new invitation.",
+        "description": "Sign this member out everywhere, also in browsers and on the admin page. They need a new invitation.",
         "operationId": "end_all_phones_api_admin_people__person_id__phones_delete",
         "parameters": [
           {
@@ -2362,13 +2621,76 @@
         }
       }
     },
+    "/api/admin/people/{person_id}/sessions/{session_id}": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "End One Browser",
+        "description": "One of ``browsers``.",
+        "operationId": "end_one_browser_api_admin_people__person_id__sessions__session_id__delete",
+        "parameters": [
+          {
+            "name": "person_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Person Id"
+            }
+          },
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "admin_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Admin Session"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/admin/invites": {
       "post": {
         "tags": [
           "admin"
         ],
         "summary": "Invite",
-        "description": "Make personal links, and mail them where the station has a mail service (mail.py). The\nadmin gets each link too, for the QR code. Who has an open link keeps it. The same\n``operation_id`` again answers for the same people and makes no new link.",
+        "description": "Make personal links, and mail them where the station has a mail service (mail.py). The\nadmin gets each link too, for the QR code. For one person it is a new link, and ends an open one; everybody\nwithout a phone leaves out who has an open link. The same ``operation_id`` again answers for the same people and\nmakes no new link.",
         "operationId": "invite_api_admin_invites_post",
         "parameters": [
           {
@@ -2463,132 +2785,6 @@
                     "$ref": "#/components/schemas/TargetGroup"
                   },
                   "title": "Response Groups Api Admin Groups Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/admin/alarms": {
-      "get": {
-        "tags": [
-          "admin"
-        ],
-        "summary": "Last Alarms",
-        "description": "The alarms of the last days, newest first, also those of a trial (``shadow``).",
-        "operationId": "last_alarms_api_admin_alarms_get",
-        "parameters": [
-          {
-            "name": "days",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "maximum": 400,
-              "minimum": 1,
-              "default": 14,
-              "title": "Days"
-            }
-          },
-          {
-            "name": "admin_session",
-            "in": "cookie",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Admin Session"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/StationAlarm"
-                  },
-                  "title": "Response Last Alarms Api Admin Alarms Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/admin/alarms/{alarm_id}/answers": {
-      "get": {
-        "tags": [
-          "admin"
-        ],
-        "summary": "Alarm Answers",
-        "description": "Per person: the answer, and whether a phone of theirs confirmed the alarm and rang. Also whom other alarm\nsystems addressed, and why they did not ring here.",
-        "operationId": "alarm_answers_api_admin_alarms__alarm_id__answers_get",
-        "parameters": [
-          {
-            "name": "alarm_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "maxLength": 120,
-              "title": "Alarm Id"
-            }
-          },
-          {
-            "name": "admin_session",
-            "in": "cookie",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Admin Session"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AlarmAnswersOut"
                 }
               }
             }
@@ -2721,7 +2917,7 @@
           "admin"
         ],
         "summary": "Sync Now",
-        "description": "Read the station's files now. ``release`` takes one file that was held back, and only that one.",
+        "description": "Read the station's files now. ``release`` takes one file that was held back, and only that one. ``decision``\nsays who an open entry of the held roster is; the file is taken with the last one. 409, with the reason, when it\ncannot be taken.",
         "operationId": "sync_now_api_admin_sync_post",
         "parameters": [
           {
@@ -2761,6 +2957,292 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/alarms": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Last Alarms",
+        "description": "The alarms of the last days, newest first, also those of a trial (``shadow``).",
+        "operationId": "last_alarms_api_admin_alarms_get",
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 400,
+              "minimum": 1,
+              "default": 14,
+              "title": "Days"
+            }
+          },
+          {
+            "name": "admin_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Admin Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/StationAlarm"
+                  },
+                  "title": "Response Last Alarms Api Admin Alarms Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/alarms/proof": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Proof",
+        "description": "Every real alarm that is kept, newest first: whether this system alone would have been enough. No tests and\nno trial.",
+        "operationId": "proof_api_admin_alarms_proof_get",
+        "parameters": [
+          {
+            "name": "admin_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Admin Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AlarmProof"
+                  },
+                  "title": "Response Proof Api Admin Alarms Proof Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/alarms/{alarm_id}/answers": {
+      "get": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Alarm Answers",
+        "description": "Per person: the answer, what became of the push, and whether a phone of theirs confirmed the alarm and rang. Who\nof the alarmed groups was not rung, and why. Also whom other alarm systems addressed.",
+        "operationId": "alarm_answers_api_admin_alarms__alarm_id__answers_get",
+        "parameters": [
+          {
+            "name": "alarm_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "title": "Alarm Id"
+            }
+          },
+          {
+            "name": "admin_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Admin Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlarmAnswersOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/alarms/{alarm_id}/end": {
+      "post": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "End Alarm",
+        "description": "End an alarm, also one that this admin did not get. Phones say so without a tone. A further group opens it\nagain, and an answer that comes later still counts.",
+        "operationId": "end_alarm_api_admin_alarms__alarm_id__end_post",
+        "parameters": [
+          {
+            "name": "alarm_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "title": "Alarm Id"
+            }
+          },
+          {
+            "name": "admin_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Admin Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EndIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/restored": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Confirm",
+        "description": "An admin has checked who left, signed out or signed in since the copy.",
+        "operationId": "confirm_api_admin_restored_delete",
+        "parameters": [
+          {
+            "name": "admin_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Admin Session"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -2884,6 +3366,11 @@
               "live"
             ],
             "title": "Mode"
+          },
+          "trial": {
+            "type": "boolean",
+            "title": "Trial",
+            "default": true
           }
         },
         "type": "object",
@@ -2921,10 +3408,66 @@
           },
           "people": {
             "items": {
-              "$ref": "#/components/schemas/AnsweredPerson"
+              "$ref": "#/components/schemas/PersonOfAlarm"
             },
             "type": "array",
             "title": "People"
+          },
+          "not_rung": {
+            "items": {
+              "$ref": "#/components/schemas/NotRung"
+            },
+            "type": "array",
+            "title": "Not Rung"
+          },
+          "rev": {
+            "type": "integer",
+            "title": "Rev"
+          },
+          "unknown_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unknown Codes"
+          },
+          "failed": {
+            "type": "boolean",
+            "title": "Failed"
+          },
+          "ordered_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ordered By"
+          },
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed At"
+          },
+          "closed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed By"
           },
           "comparisons": {
             "items": {
@@ -2941,6 +3484,13 @@
           "mode",
           "counts",
           "people",
+          "not_rung",
+          "rev",
+          "unknown_codes",
+          "failed",
+          "ordered_by",
+          "closed_at",
+          "closed_by",
           "comparisons"
         ],
         "title": "AlarmAnswersOut"
@@ -3175,6 +3725,71 @@
         "title": "AlarmOut",
         "description": "An alarm as the member's phone shows it."
       },
+      "AlarmProof": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "number": {
+            "type": "string",
+            "title": "Number"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "origin": {
+            "type": "string",
+            "title": "Origin"
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Opened At"
+          },
+          "people": {
+            "type": "integer",
+            "title": "People"
+          },
+          "answered": {
+            "type": "integer",
+            "title": "Answered"
+          },
+          "rang": {
+            "type": "integer",
+            "title": "Rang"
+          },
+          "shown": {
+            "type": "integer",
+            "title": "Shown"
+          },
+          "nothing": {
+            "type": "integer",
+            "title": "Nothing"
+          },
+          "failed": {
+            "type": "boolean",
+            "title": "Failed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "number",
+          "title",
+          "origin",
+          "opened_at",
+          "people",
+          "answered",
+          "rang",
+          "shown",
+          "nothing",
+          "failed"
+        ],
+        "title": "AlarmProof",
+        "description": "One alarm, and how many of its people are proved to have got it. Each person counts once, by their ``Sign``."
+      },
       "AnswerIn": {
         "properties": {
           "answer": {
@@ -3405,6 +4020,33 @@
         "title": "AvailabilityOut",
         "description": "Who is there: numbers per alarm group for everybody, names for officers."
       },
+      "BrowserOut": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Session Id"
+          },
+          "signed_in_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Signed In At"
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Seen At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "signed_in_at",
+          "last_seen_at"
+        ],
+        "title": "BrowserOut",
+        "description": "A sign-in without a phone: a browser, or an app that never registered. It shows a member's page and rings\nnowhere."
+      },
       "CalendarOut": {
         "properties": {
           "url": {
@@ -3463,12 +4105,34 @@
               }
             ],
             "title": "Location"
+          },
+          "time_sensitive": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Sensitive"
+          },
+          "unused": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unused"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "title": "Checks",
-        "description": "What the phone found out about itself. None = not known."
+        "description": "What the phone found out about itself. None = not known. crew/people.py · ``phone_rings`` says which count."
       },
       "ChoiceIn": {
         "properties": {
@@ -3532,6 +4196,29 @@
               }
             ],
             "title": "Answered At"
+          },
+          "push": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "waiting",
+                  "sending",
+                  "sent",
+                  "shadow",
+                  "unsure",
+                  "no_phone",
+                  "switched_off",
+                  "left",
+                  "failed",
+                  "expired"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Push"
           }
         },
         "type": "object",
@@ -3718,6 +4405,38 @@
               }
             ],
             "title": "App Store Url"
+          },
+          "min_app": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MinAppOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "privacy_contact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Privacy Contact"
+          },
+          "privacy_hosting": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Privacy Hosting"
           }
         },
         "type": "object",
@@ -3730,6 +4449,102 @@
         ],
         "title": "ConfigOut",
         "description": "What the station says about itself to anybody. Never anything about people or doors."
+      },
+      "Conflict": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{1,31}$",
+            "title": "Provider"
+          },
+          "external_id": {
+            "type": "string",
+            "title": "External Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "ids",
+              "name"
+            ],
+            "title": "Reason"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/MayBe"
+            },
+            "type": "array",
+            "title": "People"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "external_id",
+          "name",
+          "active",
+          "reason",
+          "people"
+        ],
+        "title": "Conflict",
+        "description": "An entry that fits nobody for sure. An admin decides (`Decision`)."
+      },
+      "Decision": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{1,31}$",
+            "title": "Provider"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256"
+          },
+          "external_id": {
+            "type": "string",
+            "maxLength": 255,
+            "title": "External Id"
+          },
+          "what": {
+            "type": "string",
+            "enum": [
+              "same",
+              "new",
+              "left"
+            ],
+            "title": "What"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "sha256",
+          "external_id",
+          "what"
+        ],
+        "title": "Decision",
+        "description": "What an admin says about an entry in conflict. ``same``: it is this person. ``new``: it is none of them.\n``left``: this person left; an active entry is somebody new. Whoever loses an id by it is judged like everybody\nwho is missing from the file."
       },
       "DeviceIn": {
         "properties": {
@@ -3763,6 +4578,44 @@
             "type": "string",
             "maxLength": 32,
             "title": "App Version"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "build": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMaximum": 2147483648.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build"
+          },
+          "proto": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMaximum": 2147483648.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proto"
           },
           "checks": {
             "$ref": "#/components/schemas/Checks"
@@ -3803,12 +4656,56 @@
             ],
             "title": "Platform"
           },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
           "app_version": {
             "type": "string",
             "title": "App Version"
           },
+          "build": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build"
+          },
+          "proto": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proto"
+          },
           "checks": {
             "$ref": "#/components/schemas/Checks"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "shown_only",
+              "unknown",
+              "silent"
+            ],
+            "title": "State",
+            "default": "unknown"
           },
           "rings": {
             "type": "boolean",
@@ -3822,10 +4719,34 @@
             "type": "boolean",
             "title": "Muted"
           },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
           "last_seen_at": {
             "type": "string",
             "format": "date-time",
             "title": "Last Seen At"
+          },
+          "last_rang_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Rang At"
           }
         },
         "type": "object",
@@ -3870,7 +4791,6 @@
           "title": {
             "type": "string",
             "maxLength": 200,
-            "minLength": 1,
             "title": "Title"
           },
           "address": {
@@ -4000,6 +4920,21 @@
         ],
         "title": "DispatchOut",
         "description": "To how many phones the alarm was sent. Sent is not received: ``GET …/alarms/{id}/answers`` says who\nconfirmed it. ``mode`` other than ``live`` = no phone rings."
+      },
+      "EndIn": {
+        "properties": {
+          "rev": {
+            "type": "integer",
+            "exclusiveMaximum": 9.223372036854776e+18,
+            "minimum": 0.0,
+            "title": "Rev"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rev"
+        ],
+        "title": "EndIn"
       },
       "EventOut": {
         "properties": {
@@ -4131,7 +5066,9 @@
                   "shrinks",
                   "group_gone",
                   "group_empty",
-                  "nobody_left"
+                  "group_kind",
+                  "nobody_left",
+                  "unclear"
                 ]
               },
               {
@@ -4231,6 +5168,22 @@
             "type": "integer",
             "title": "Unclear",
             "default": 0
+          },
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/Conflict"
+            },
+            "type": "array",
+            "title": "Conflicts",
+            "default": []
+          },
+          "pending": {
+            "items": {
+              "$ref": "#/components/schemas/Decision"
+            },
+            "type": "array",
+            "title": "Pending",
+            "default": []
           }
         },
         "type": "object",
@@ -4445,6 +5398,31 @@
             "type": "string",
             "format": "date-time",
             "title": "Dispatched At"
+          },
+          "occurrence": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9._:-]{1,90}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurrence"
+          },
+          "seq": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMaximum": 9.223372036854776e+18,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seq"
           }
         },
         "type": "object",
@@ -4627,6 +5605,21 @@
         ],
         "title": "InviteOut"
       },
+      "LinkByMailIn": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "Email"
+          }
+        },
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "title": "LinkByMailIn"
+      },
       "LinkIn": {
         "properties": {
           "email": {
@@ -4660,6 +5653,30 @@
         ],
         "title": "Match",
         "description": "A file in use beside the roster of now."
+      },
+      "MayBe": {
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Person Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "person_id",
+          "name",
+          "active"
+        ],
+        "title": "MayBe"
       },
       "MeOut": {
         "properties": {
@@ -4808,6 +5825,27 @@
             "type": "boolean",
             "title": "Rings"
           },
+          "rings_set_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rings Set By"
+          },
+          "off_on_purpose": {
+            "type": "boolean",
+            "title": "Off On Purpose",
+            "default": false
+          },
+          "phone_but_off": {
+            "type": "boolean",
+            "title": "Phone But Off",
+            "default": false
+          },
           "has_email": {
             "type": "boolean",
             "title": "Has Email"
@@ -4830,6 +5868,23 @@
           "phone_ready": {
             "type": "boolean",
             "title": "Phone Ready"
+          },
+          "phone_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ready",
+                  "shown_only",
+                  "unknown",
+                  "silent"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone State"
           },
           "available": {
             "type": "boolean",
@@ -4869,6 +5924,14 @@
             },
             "type": "array",
             "title": "Devices"
+          },
+          "browsers": {
+            "items": {
+              "$ref": "#/components/schemas/BrowserOut"
+            },
+            "type": "array",
+            "title": "Browsers",
+            "default": []
           }
         },
         "type": "object",
@@ -4966,7 +6029,6 @@
           "title": {
             "type": "string",
             "maxLength": 200,
-            "minLength": 1,
             "title": "Title"
           },
           "text": {
@@ -5128,6 +6190,14 @@
             },
             "type": "array",
             "title": "Unknown"
+          },
+          "left": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Left",
+            "default": []
           }
         },
         "type": "object",
@@ -5137,6 +6207,25 @@
           "unknown"
         ],
         "title": "MessageSentOut"
+      },
+      "MinAppOut": {
+        "properties": {
+          "android": {
+            "type": "integer",
+            "title": "Android"
+          },
+          "ios": {
+            "type": "integer",
+            "title": "Ios"
+          }
+        },
+        "type": "object",
+        "required": [
+          "android",
+          "ios"
+        ],
+        "title": "MinAppOut",
+        "description": "Build numbers. An older app says «Bitte aktualisieren», and rings."
       },
       "NamedPerson": {
         "properties": {
@@ -5208,6 +6297,39 @@
         ],
         "title": "NamedReason"
       },
+      "NotRung": {
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Person Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "rings",
+              "not_on_list",
+              "no_phone",
+              "phone_does_not_ring",
+              "switched_off",
+              "other_group"
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "person_id",
+          "name",
+          "reason"
+        ],
+        "title": "NotRung",
+        "description": "Somebody of the alarmed groups for whom no phone was called."
+      },
       "OverviewOut": {
         "properties": {
           "mode": {
@@ -5247,6 +6369,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/StationAlarm"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "restored": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RestoredOut"
               },
               {
                 "type": "null"
@@ -5306,6 +6438,36 @@
               }
             ],
             "title": "Last Error"
+          },
+          "weak": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "refused",
+                  "held",
+                  "missing",
+                  "unreadable",
+                  "too_old"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weak"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
           },
           "index": {
             "$ref": "#/components/schemas/ReadProblem"
@@ -5395,6 +6557,128 @@
         ],
         "title": "PersonAvailability"
       },
+      "PersonOfAlarm": {
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Person Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "identities": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalId"
+            },
+            "type": "array",
+            "title": "Identities"
+          },
+          "answer": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "coming",
+                  "not_coming"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer"
+          },
+          "answered_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answered At"
+          },
+          "received": {
+            "type": "boolean",
+            "title": "Received"
+          },
+          "rev": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rev"
+          },
+          "received_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Received At"
+          },
+          "rang": {
+            "type": "boolean",
+            "title": "Rang"
+          },
+          "rang_rev": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rang Rev"
+          },
+          "sign": {
+            "type": "string",
+            "enum": [
+              "answered",
+              "rang",
+              "shown",
+              "nothing"
+            ],
+            "title": "Sign"
+          },
+          "phones": {
+            "items": {
+              "$ref": "#/components/schemas/PhoneOfAlarm"
+            },
+            "type": "array",
+            "title": "Phones"
+          }
+        },
+        "type": "object",
+        "required": [
+          "person_id",
+          "name",
+          "identities",
+          "answer",
+          "answered_at",
+          "received",
+          "rev",
+          "received_at",
+          "rang",
+          "rang_rev",
+          "sign",
+          "phones"
+        ],
+        "title": "PersonOfAlarm"
+      },
       "PersonOut": {
         "properties": {
           "id": {
@@ -5413,6 +6697,67 @@
           "name"
         ],
         "title": "PersonOut"
+      },
+      "PhoneOfAlarm": {
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "title": "Device Id"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "sent",
+              "would_ring",
+              "failed",
+              "timeout",
+              "dead_token",
+              "expired",
+              "superseded"
+            ],
+            "title": "Outcome"
+          },
+          "rings": {
+            "type": "integer",
+            "title": "Rings"
+          },
+          "checks": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Checks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "device_id",
+          "platform",
+          "outcome",
+          "rings",
+          "checks"
+        ],
+        "title": "PhoneOfAlarm",
+        "description": "What became of the alarm on the way to one phone."
       },
       "PhoneTestOut": {
         "properties": {
@@ -5440,7 +6785,8 @@
               "alarm",
               "update",
               "test",
-              "message"
+              "message",
+              "ended"
             ],
             "title": "Kind"
           },
@@ -5483,7 +6829,9 @@
                   "shrinks",
                   "group_gone",
                   "group_empty",
-                  "nobody_left"
+                  "group_kind",
+                  "nobody_left",
+                  "unclear"
                 ]
               },
               {
@@ -5553,6 +6901,13 @@
           "rang": {
             "type": "boolean",
             "title": "Rang"
+          },
+          "r": {
+            "type": "integer",
+            "exclusiveMaximum": 2147483648.0,
+            "minimum": 1.0,
+            "title": "R",
+            "default": 1
           }
         },
         "type": "object",
@@ -5614,6 +6969,57 @@
         ],
         "title": "Release",
         "description": "The held file an admin looked at. A newer one of the same kind is held again."
+      },
+      "RestoredOut": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "copied_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Copied At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "at",
+          "copied_at"
+        ],
+        "title": "RestoredOut",
+        "description": "The database is a copy that somebody brought back."
+      },
+      "RingAllOut": {
+        "properties": {
+          "switched_on": {
+            "type": "integer",
+            "title": "Switched On"
+          },
+          "undecided": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Undecided",
+            "default": []
+          },
+          "left_off": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Left Off"
+          }
+        },
+        "type": "object",
+        "required": [
+          "switched_on",
+          "left_off"
+        ],
+        "title": "RingAllOut",
+        "description": "``GET``: what the switch would do. ``POST``: what it did."
       },
       "SessionIn": {
         "properties": {
@@ -6007,6 +7413,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Release"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Decision"
               },
               {
                 "type": "null"

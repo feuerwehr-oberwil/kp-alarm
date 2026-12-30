@@ -18,5 +18,3 @@ export function noteServerTime(iso: string | null, receivedAt: number, sentAt: n
 
 export const serverNow = () => Date.now() - (ahead ?? 0)
 export const serverNowIso = () => new Date(serverNow()).toISOString()
-/** Tests only. */
-export const resetServerClock = () => { ahead = null }
