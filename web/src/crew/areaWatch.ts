@@ -46,13 +46,18 @@ export function createAreaWatch({ api, phone: whole, limitMs, get, askPhone, ref
     if (mine !== turn) return false
     const watches = on ?? (await phone.state()).area.on
     if (mine !== turn) return false
-    if (own !== undefined) await keepOwn(own)
-    if (mine !== turn) return false
-    if (on === false) { await endArea(phone); return true }
-    if (!watches || await giveArea(phone, known)) return true
+    // the phone first: the page must not show a shape that the phone refused
+    if (on === false) await endArea(phone)
+    const watched = on === false || !watches || await giveArea(phone, known).catch((e: unknown) => {
+      // it may have taken the shape without saying so: back to what the page shows
+      if (own !== undefined) void (get().phone?.area.on ? restore() : alone(async () => { if (mine === turn) await endArea(phone) })).catch(() => undefined)
+      throw e
+    })
     // back to a boundary that the station removed meanwhile
-    if (on === undefined && !homeVersion()) await endArea(phone)
-    return false
+    if (!watched && on === undefined && !homeVersion()) await endArea(phone)
+    if (mine !== turn) return false
+    if (own !== undefined) await keepOwn(own)
+    return watched
   }
 
   /** False = there is no shape to watch, or the member is out. */
@@ -89,6 +94,14 @@ export function createAreaWatch({ api, phone: whole, limitMs, get, askPhone, ref
     return line
   }
 
+  /** The phone watches again what is kept here: after a shape that it did not confirm, and after it let go for a
+   *  sign-in that failed. */
+  async function restore() {
+    const mine = turn
+    const known = await readArea(api, homeVersion())
+    await alone(async () => { if (mine === turn) await giveArea(phone, known) })
+  }
+
   let following = false
   /** The station moved or removed its boundary: a phone that watches it follows. */
   async function follow() {
@@ -123,12 +136,7 @@ export function createAreaWatch({ api, phone: whole, limitMs, get, askPhone, ref
      *  starts to watch: whoever draws an area then wants it on. */
     save: (own: Area | null) => change(own && !homeVersion() ? { own, on: true } : { own }),
     follow,
-    /** The phone let go for a sign-in that failed: it watches again what it did. */
-    async restore() {
-      const mine = turn
-      const known = await readArea(api, homeVersion())
-      await alone(async () => { if (mine === turn) await giveArea(phone, known) })
-    },
+    restore,
     halt,
     forget() { void halt(); return alone(forgetArea) },
   }

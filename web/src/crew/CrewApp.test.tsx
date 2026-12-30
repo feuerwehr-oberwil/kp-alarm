@@ -313,7 +313,7 @@ it('the open list loads again at once when the page comes back, while the statio
   expect(api.messages).toHaveBeenCalledTimes(1)
 })
 
-it('the look at the station after coming back asks for the open list no second time', async () => {
+it('a look during the request after coming back asks for the open list once more after it, not beside it', async () => {
   render(<CrewApp />)
   await home()
   act(() => phone.heard.message({}))
@@ -323,10 +323,14 @@ it('the look at the station after coming back asks for the open list no second t
   api.messages.mockClear().mockReturnValue(new Promise((done) => { answer = done }))
   act(() => { document.dispatchEvent(new Event('visibilitychange')) })
   act(() => phone.heard.alarm({ id: 'x' }))
+  act(() => phone.heard.message({}))
   await pause()
   expect(api.messages).toHaveBeenCalledTimes(1)
-  answer([message('Strasse gesperrt')])
+  api.messages.mockResolvedValue([message('Strasse gesperrt'), message('Kurs')])
+  answer([message('Kurs')])
   await screen.findByText('Strasse gesperrt')
+  await pause()
+  expect(api.messages).toHaveBeenCalledTimes(2)
 })
 
 it('says beside the counts of an alarm that they are old', async () => {

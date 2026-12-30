@@ -122,3 +122,30 @@ it('a phone that does not answer holds nobody up: the tap fails, and the next on
   await area.turnOff()
   expect(wrote).toEqual([null])
 })
+
+it.each(['refuses', 'takes without a word'])('a shape that the phone %s is not kept, and the phone watches the one before', async (how) => {
+  const { area, part, wrote } = await member()
+  await area.save(A)
+  wrote.length = 0
+  part.setAreas.mockImplementationOnce(async ({ areas }) => {
+    if (how === 'refuses') throw new Error('no')
+    wrote.push(corner(areas))
+    await never()
+  })
+  await expect(area.save(B)).rejects.toThrow()
+  await pause()
+  expect(await idbGet('crew.ownArea')).toEqual(A)
+  expect(wrote.at(-1)).toBe(7)
+})
+
+it('a shape that a phone without a watch did not confirm leaves it without one', async () => {
+  const { store, area, part, me, wrote } = await member()
+  await area.turnOff()
+  me.home_area_version = null
+  await store.refresh()
+  part.setAreas.mockImplementationOnce(async ({ areas }) => { wrote.push(corner(areas)); throw new Error('no') })
+  await expect(area.save(A)).rejects.toThrow()
+  await pause()
+  expect(await idbGet('crew.ownArea')).toBeNull()
+  expect(wrote.at(-1)).toBeNull()
+})
