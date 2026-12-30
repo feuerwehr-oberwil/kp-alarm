@@ -297,25 +297,42 @@ async def given(db: AsyncSession, kind: str) -> dict[uuid.UUID, dict[str, str]]:
     return {uuid.UUID(p): theirs for p, theirs in given_by(row).items() if p in active} if row else {}
 
 
-def held(roster_state: dict[str, Any], made: datetime) -> set[str]:
-    """⚠️ Whose groups, address and Termine no file of this time changes: whom an open entry of the roster can mean,
-    and when that is over, until a file that was made after it. Then they are judged like everybody."""
+def held(roster_state: dict[str, Any], true_at: datetime) -> set[str]:
+    """⚠️ Whose groups, address and Termine a file that was true at this time does not change: whom an open entry of
+    the roster can mean, and when that is over, until a file that was true after it. Then they are judged like
+    everybody."""
     closed = roster_state.get("closed", {}).items()
-    return {*roster_state.get("frozen", ()), *(p for p, at in closed if made <= datetime.fromisoformat(at))}
+    return {*roster_state.get("frozen", ()), *(p for p, at in closed if true_at <= datetime.fromisoformat(at))}
+
+
+def _judged_at(last: dict[str, Any]) -> datetime:
+    """The time that the file in use was true at when it was last taken."""
+    return datetime.fromisoformat(last.get("true_at") or last["generated_at"])
+
+
+def _judge_again(entry: index.IndexFile, last: dict[str, Any], roster_state: dict[str, Any]) -> bool:
+    """The file in use did not change, but was found true after an entry of the roster was closed: it counts now for
+    people who were held when it was taken."""
+    if entry.kind == "roster" or entry.checked_at is None or last.get("used") != entry.sha256:
+        return False
+    return bool(held(roster_state, _judged_at(last)) - held(roster_state, entry.checked_at))
 
 
 async def complete(
-    db: AsyncSession, roster_state: dict[str, Any] | None = None, decisions: Sequence[roster.Decision] = ()
+    db: AsyncSession, detail: dict[str, Any] | None = None, decisions: Sequence[roster.Decision] = ()
 ) -> None:
     """Fill in who came to the roster after the file that names them. Nobody is taken out or exchanged. An id that a
     decision gave to somebody else brings them the alarms of the file in use; for a right or an address they wait for
-    the next one. The caller commits."""
+    one that was true after it. ``detail``: of the run. The caller commits."""
+    detail = detail or {}
     there = {str(p) for p in await db.scalars(select(Person.id))}
     for kind in KINDS:
         row = await db.get(Snapshot, kind, with_for_update=True, populate_existing=True)
         if row is None:
             continue
-        now, waits = await roster_ids(db, row.provider), held(roster_state or {}, row.generated_at)
+        now = await roster_ids(db, row.provider)
+        true_at = _judged_at(detail[kind]) if detail.get(kind, {}).get("used") else row.generated_at
+        waits = held(detail.get("roster", {}), true_at)
         # an address stays with who had the id, also when they are gone
         people = {e: p for e, p in row.people.items() if p in there or kind == "contacts"}
         fresh = {e: now[e] for e in KINDS[kind].ids(row.doc) if e in now and e not in people}
@@ -461,7 +478,7 @@ def _stamp(file: roster.RosterSnapshot) -> str:
 
 
 async def _take(
-    db: AsyncSession, kind: str, raw: bytes, released: bool, roster_state: dict[str, Any]
+    db: AsyncSession, kind: str, raw: bytes, checked_at: datetime | None, released: bool, roster_state: dict[str, Any]
 ) -> dict[str, Any]:
     old = await db.get(Snapshot, kind, populate_existing=True)
     new, now = _parse(kind, KINDS[kind].model, raw), datetime.now(UTC)
@@ -469,14 +486,20 @@ async def _take(
     # An id that the roster lacks right now, for example in the middle of an import, stays who it was.
     known = (old.people if old and old.provider == new.provider else {}) | await roster_ids(db, new.provider)
     who = {e: known[e] for e in KINDS[kind].ids(doc) if e in known}
-    after, frozen = dict(KINDS[kind].gives(doc, who)), held(roster_state, new.generated_at)
+    true_at = checked_at or new.generated_at
+    after, frozen = dict(KINDS[kind].gives(doc, who)), held(roster_state, true_at)
     if old:
         before = given_by(old)
         uids = {e["uid"] for e in doc.get("events", ())}
         for person_id in frozen:
             theirs = before.get(person_id, {})
             after[person_id] = {k: v for k, v in theirs.items() if kind != "agenda" or k in uids}
-    result: dict[str, Any] = {"state": "applied", "count": new.count, "generated_at": doc["generated_at"]}
+    result: dict[str, Any] = {
+        "state": "applied",
+        "count": new.count,
+        "generated_at": doc["generated_at"],
+        "true_at": true_at.isoformat(),
+    }
     try:
         check(kind, old, new, now)
         if old:
@@ -500,8 +523,9 @@ async def _take(
 Raw = bytes | index.SourceError
 
 
-async def _fetch(before: dict[str, Any]) -> tuple[index.Index, dict[str, Raw]]:
-    """The index, and by kind each listed file that is not in use yet, or why it could not be read."""
+async def _fetch(before: dict[str, Any], *, again: bool) -> tuple[index.Index, dict[str, Raw]]:
+    """The index, and by kind each listed file that is to be taken, or why it could not be read. ``again``: the
+    roster too, also when it is in use."""
     listed = await index.read_index()
 
     async def one(entry: index.IndexFile) -> Raw:
@@ -510,7 +534,13 @@ async def _fetch(before: dict[str, Any]) -> tuple[index.Index, dict[str, Raw]]:
         except index.SourceError as e:
             return e
 
-    new = [e for e in listed.files if e.kind in ("roster", *KINDS) and before.get(e.kind, {}).get("used") != e.sha256]
+    def wanted(e: index.IndexFile) -> bool:
+        last = before.get(e.kind, {})
+        if last.get("used") != e.sha256 or (again and e.kind == "roster"):
+            return True
+        return _judge_again(e, last, before.get("roster", {}))
+
+    new = [e for e in listed.files if e.kind in ("roster", *KINDS) and wanted(e)]
     return listed, dict(zip((e.kind for e in new), await asyncio.gather(*map(one, new)), strict=True))
 
 
@@ -529,7 +559,8 @@ async def _read(
         raise RefusedError(
             "other_version", f"index lists {entry.kind} as {entry.schema_!r}; this version reads {schema!r}"
         )
-    if last.get("used") == entry.sha256 and decision is None and not (released and last.get("pending")):
+    again = decision is not None or (released and last.get("pending")) or _judge_again(entry, last, roster_state)
+    if last.get("used") == entry.sha256 and not again:
         if last.get("pending"):  # ⚠️ still to be released, whatever happened since
             waits = {"code": "shrinks", "numbers": last["pending_numbers"], "sha256": entry.sha256}
             return {**last, "state": "held", **NO_PROBLEM, **waits}
@@ -541,7 +572,7 @@ async def _read(
     if entry.kind == "roster":
         result = await _take_roster(db, raw, entry.sha256, last, released, decision)
     else:
-        result = await _take(db, entry.kind, raw, released, roster_state)
+        result = await _take(db, entry.kind, raw, entry.checked_at, released, roster_state)
     return {**result, "used": entry.sha256, "at": datetime.now(UTC).isoformat()}
 
 
@@ -603,8 +634,8 @@ async def run(
     fetched: tuple[index.Index, dict[str, Raw]] | index.SourceError
     try:
         seen = door.detail if door else {}
-        again = decision or (release and release.kind == "roster")
-        fetched = await _fetch({**seen, "roster": {}} if again else seen)
+        again = decision is not None or (release is not None and release.kind == "roster")
+        fetched = await _fetch(seen, again=again)
     except index.SourceError as e:
         fetched = e
     await db.execute(text("select pg_advisory_xact_lock(:lock)"), {"lock": LOCK})
@@ -654,7 +685,7 @@ async def run(
         state, taken = detail.get("roster", {}), []
         if state.get("state") == "applied" and (row := await stored(db, "roster")):
             taken = roster.Case.model_validate(row.doc).decisions
-        await complete(db, state, taken)
+        await complete(db, detail, taken)
     except ValueError as e:
         error = str(e)[:400]
         detail[INDEX] = _problem(e)

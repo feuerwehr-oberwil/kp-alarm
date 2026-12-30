@@ -349,20 +349,43 @@ def g(*members: str, **more: tuple) -> dict:
             ],
             id="their id is of somebody new",
         ),
+        pytest.param(
+            [
+                ({"roster": REUSED, **g("1", "10", officers=("10",))}, {"g1": "1 10", "officers": ""}),
+                ("true", {"g1": "1 10", "officers": ""}),
+                ("new", {"g1": "1 neu", "officers": ""}),
+                ("true", {"g1": "1 neu", "officers": "neu"}),
+            ],
+            id="the same file counts when it was true after the decision",
+        ),
+        pytest.param(
+            [
+                ({"roster": OPEN, "groups": [named("g2", "2", "99")]}, {"g1": "10", "g2": "2"}, "release"),
+                ("same", {"g1": "10", "g2": "2"}),
+                ("true", {"g1": "10", "g2": "2"}, "held"),
+                ("true", {"g2": "2 10"}, "release"),
+            ],
+            id="and then has to pass the guards",
+        ),
     ],
 )
 async def test_the_groups_after_each_step(roster, db, steps):
     await roster(*BOTH, **g("1", "10"))
     page = await admin_browser(db)
     ten = (await _named(db, "Muster 10")).id
+    published: dict = {}
     for step, want, *how in steps:
-        if isinstance(step, str):
+        if step in ("same", "new"):
             entry_id = "10" if steps[0][0]["roster"] is REUSED else "99"
             r = await _decide(page, step, entry_id, ten if step == "same" else None)
             assert r.json()["files"]["roster"]["conflicts"] == []
         else:
-            others = dict(step)
-            await roster(*others.pop("roster"), release=how == ["release"], **others)
+            if step == "true":  # the same files, which the publisher found true just now
+                published["checked"] = datetime.now(UTC).isoformat()
+            else:
+                published = {**step, "at": datetime.now(UTC)}
+            others = {k: v for k, v in published.items() if k != "roster"}
+            await roster(*published["roster"], release=how == ["release"], **others)
         door = await db.get_one(DoorState, "people", populate_existing=True)
         assert (door.detail["groups"]["state"] == "held") is (how == ["held"]), (step, door.detail["groups"])
         numbers = {p.id: p.display_name.removeprefix("Muster ") for p in await db.scalars(select(Person))}
@@ -397,5 +420,8 @@ async def test_an_id_for_somebody_new_brings_no_old_address_and_ends_the_links(r
     new = await _named(db, "Muster Neu")
     assert new.id not in await people.emails(db) and "p10@example.org" not in (await people.emails(db)).values()
     assert (await db.scalars(select(Invite))).all() == []
+    # the same file, but the publisher found it true after the decision
+    await roster(*REUSED, at=at, checked=datetime.now(UTC).isoformat(), contacts=MAILS)
+    assert (await people.emails(db))[new.id] == "p10@example.org"
     await roster(*REUSED, contacts=[*MAILS[:9], {"external_id": "10", "email": "neu@example.org"}])
     assert (await people.emails(db))[new.id] == "neu@example.org"
