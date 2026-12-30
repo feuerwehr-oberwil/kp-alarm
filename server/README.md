@@ -1,6 +1,6 @@
 # The server
 
-FastAPI and Postgres. It starts with `alembic upgrade head` and one `uvicorn` process; more processes on the same
+FastAPI and Postgres. It starts with `python -m app.migrate` and one `uvicorn` process; more processes on the same
 database are fine, no phone rings twice for that.
 
 ## Doors
@@ -14,6 +14,8 @@ database are fine, no phone rings twice for that.
 | Admin page | a person with the mark `admin`, by a link that works once | `/api/admin/*` |
 | Push out | Google FCM, also for iPhones | `PUSH_MODE` |
 | Mail out | the station's own mail service | `MAIL_URL` |
+| Watch | a GET each minute to a monitor outside, while all is well | `HEARTBEAT_URL` |
+| Backup out | a nightly encrypted copy to a folder on SharePoint | `OFFSITE_BACKUP` |
 | Notices out | one POST with some text when IT must look: see «Notices» | `NOTICE_URL` |
 
 `openapi.json` has every body. `tests/test_doors.py` says who may call which route.
@@ -114,10 +116,13 @@ All from the environment. A wrong value stops the start. Lists and objects are J
 | `IPHONE_RINGS` | how often an iPhone rings while nobody answers, 1 to 3 | 1 |
 | `MIN_APP_ANDROID`, `MIN_APP_IOS` | the oldest build that still works; `GET /api/config` says it as `min_app` | none |
 | `TRIAL` | `true`: a new person rings only once an admin switches them on. `false`: they ring by themselves | `true` |
+| `HEARTBEAT_URL` | a dead-man monitor that raises the alarm when the pings stop, with a period of 1 minute and 5 minutes of grace for a deploy. One check per server. A secret | no ping |
+| `OFFSITE_BACKUP` | `{"name", "tenant_id", "client_id", "client_secret", "drive_id", "folder_id", "age_recipient"}`, see below | no copy |
 | `MAIL_URL`, `MAIL_KEY` | gets one `POST` per mail (below) | links are shown only, and nobody hears of a silent phone |
 | `PLAY_STORE_URL`, `APP_STORE_URL` | where members get the apps | no button |
 | `STATION_NAME`, `LOCALE`, `LOGO_URL`, `ACCENT`, `CENTER` | what `GET /api/config` says about the station | neutral |
 | `EINSATZ_URL` | where officers open the incident | no button |
+| `PRIVACY_CONTACT`, `PRIVACY_HOSTING` | sentences of the privacy page: whom to ask, and where the server stands | left out |
 | `HOME_AREA` | GeoJSON (Multi)Polygon for the automatic status | none |
 | `NEXT_GROUP` | which group officers see as the next to call (`app/station/next_group.py`) | none |
 | `TIME_ZONE` | for the rule above | `Europe/Zurich` |
@@ -215,6 +220,36 @@ runs the migrations and then the server. `GET /api/health` answers 200 only when
 `PUSH_MODE=live` Google must have taken the account. It stays 200 (`"memory"`) when the database goes away later, so
 that a host does not restart the one process that can still ring. `railway.json` sets that check and lets the old
 process run until the new one is healthy.
+
+A version starts also on tables that a newer one made, without migrating, and says so in the log. So a release can be
+taken back, and the old process can restart during a deploy. Any other fault of a migration stops the start. Servers
+that start at the same time migrate one after the other.
+
+What a ping to `HEARTBEAT_URL` says depends on `PUSH_MODE`:
+
+- `live`: sign-in and phones are ready. The phones were read within three minutes (the loop of sending runs), no alarm waits to
+  be stored, the database takes a write, Google signs the server in, and somebody has a phone that rings.
+  Whether Google takes a push shows only when one is sent; one that it refuses makes a notice.
+- `shadow`: the server records alarms. The same without Google and the phones, and only while `TRIAL` is true: after the
+  trial a server that only records is a fault.
+- `off`: no ping.
+
+[docs/run-book.md](../docs/run-book.md) says what to do when something is wrong.
+
+## The nightly copy
+
+Between 1 and 5 o'clock (`TIME_ZONE`) the server dumps the database, encrypts it with [age](https://age-encryption.org)
+and puts one file into the folder. Every copy of the last 30 days stays, and the first one of each month for a year.
+When it does not work for two nights, or never did, `NOTICE_URL` hears of it.
+
+`name` is this server's own in the folder (`a-z`, `0-9`, `-`): it is part of each file name, and the server removes only
+copies with its own. Two servers never have the same one.
+
+1. `age-keygen -o key.txt` on your own computer. The public key goes into `age_recipient`. Keep `key.txt` in two places
+   outside the server: without it no copy can be read.
+2. A folder on SharePoint, and an app registration in Microsoft Entra that may write into this one folder only. Its
+   secret runs out: note the date.
+3. Set `OFFSITE_BACKUP`, wait a night, and prove the copy ([run book](../docs/run-book.md#restore)).
 
 ## Known limits
 

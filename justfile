@@ -109,3 +109,70 @@ migration what: _db
 # The image as it is deployed
 image:
     docker build -t kp-alarm .
+
+# The image starts on an empty database, serves the pages, and a nightly copy comes back with its own programs
+image-test: image
+    #!/usr/bin/env bash
+    set -euo pipefail
+    db=alarm_image_$$
+    trap 'docker rm -f $db-app >/dev/null 2>&1; docker rm -f $db >/dev/null 2>&1' EXIT
+    docker run -d --name $db -p 127.0.0.1::8000 --tmpfs /var/lib/postgresql \
+        -e POSTGRES_USER=alarm -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18-alpine >/dev/null
+    for _ in {1..60}; do docker exec $db pg_isready -qh localhost -U alarm && break; sleep 0.5; done
+    # In the network of the database, so that both find it at localhost
+    url=postgresql+asyncpg://alarm@localhost:5432
+    docker run -d --name $db-app --network container:$db -e DATABASE_URL=$url/alarm -e SECRET_KEY -e PUSH_MODE=shadow kp-alarm >/dev/null
+    at=http://$(docker port $db 8000 | head -1)
+    curl -fsS --max-time 5 --retry 60 --retry-all-errors --retry-delay 1 --retry-max-time 60 -o /dev/null $at/api/health 2>/dev/null || { docker logs $db-app; exit 1; }
+    page=$(curl -fsS --max-time 5 $at/)
+    [[ $page == *'<div id="root">'* ]] || { echo "✗ no page"; exit 1; }
+    echo "✓ the image starts"
+    docker run --rm --network container:$db -e IN_IMAGE=1 -e TEST_DATABASE_URL=$url kp-alarm \
+        sh -c 'uv sync -q --locked && pytest -q -p no:cacheprovider tests/test_backup.py'
+
+# The release before this one starts on the new tables, and its alarm path works: so a deploy can go back
+previous-release ref="origin/main":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    old=$(mktemp -d) db=alarm_previous_$$
+    trap 'kill %1 2>/dev/null || true; docker rm -f $db >/dev/null 2>&1; rm -rf "$old"' EXIT
+    git archive {{ref}} | tar x -C "$old"
+    docker run -d --name $db -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql \
+        -e POSTGRES_USER=alarm -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18-alpine \
+        -c fsync=off -c max_connections=300 >/dev/null
+    for _ in {1..60}; do docker exec $db pg_isready -qh localhost -U alarm && break; sleep 0.5; done
+    export TEST_DATABASE_URL=postgresql+asyncpg://alarm@$(docker port $db 5432 | head -1)
+    # In template1: every database that is made from now on has the new tables, also those of the old tests
+    (cd server && DATABASE_URL=$TEST_DATABASE_URL/template1 uv run alembic upgrade head)
+    docker exec $db createdb -U alarm started
+    cd "$old/server" && uv sync -q --locked
+    export DATABASE_URL=$TEST_DATABASE_URL/started PUSH_MODE=shadow
+    key=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+    export INTAKE_KEYS="{\"centre\": \"$key\"}"
+    export PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+    # The start command of its image. One without app/migrate.py refuses newer tables: only the server itself is tried
+    start='exec uvicorn app.main:app --port $PORT'
+    if [ -f app/migrate.py ]; then start=$(sed -n 's/^CMD //p' ../Dockerfile | python3 -c 'import json, sys; print(json.load(sys.stdin)[2])'); fi
+    echo "$start"
+    uv run sh -c "$start" &
+    curl -fsS --max-time 5 --retry 60 --retry-all-errors --retry-delay 1 --retry-max-time 60 http://127.0.0.1:$PORT/api/health 2>/dev/null
+    echo " ✓ {{ref}} starts on the new tables"
+    # One person with a phone, and one alarm through the running server
+    uv run python - <<'PY'
+    import asyncio
+    from app.db import sessions
+    from tests import support
+    async def main():
+        async with sessions() as db:
+            anna = await support.person(db, "Muster Anna", "1", rings=True)
+            await support.give_phone(db, anna, "anna")
+            await support.set_groups(db, [support.group("g1", "1", codes=["RIC-1"])])
+    asyncio.run(main())
+    PY
+    said=$(curl -fsS --max-time 10 -X PUT http://127.0.0.1:$PORT/api/intake/alarms/A-1 \
+        -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
+        -d '{"title": "Brand", "address": "Beispielweg 1", "text": "", "codes": ["RIC-1"], "kind": "alarm", "dispatched_at": "2026-01-01T03:12:00+01:00"}')
+    echo "$said"
+    [[ $said == *'"phones":1,'* ]] || { echo "✗ the alarm would ring no phone"; exit 1; }
+    unset PUSH_MODE INTAKE_KEYS
+    uv run pytest -q -n 4 tests/test_intake.py tests/test_sending.py tests/test_alarms.py

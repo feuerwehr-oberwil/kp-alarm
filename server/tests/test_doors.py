@@ -96,6 +96,7 @@ MAY = {
     "POST /api/admin/dispatch": {"admin"},
     "GET /api/admin/overview": {"admin"},
     "POST /api/admin/sync": {"admin"},
+    "DELETE /api/admin/restored": {"admin"},
 }
 
 

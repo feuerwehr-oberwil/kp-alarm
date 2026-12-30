@@ -26,7 +26,8 @@ just dev     # database, server on :8100, web on :5180
 just ci      # every check
 ```
 
-[server/README.md](server/README.md) has the settings and the doors.
+[server/README.md](server/README.md) has the settings and the doors, [docs/run-book.md](docs/run-book.md) what to do
+when something is wrong.
 
 The shown name, the app id and the repository name stand in `brand.json` and nowhere else.
 

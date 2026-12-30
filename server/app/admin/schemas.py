@@ -112,6 +112,14 @@ class PushState(BaseModel):
     outcome: Literal["sent", "would_ring", "failed", "timeout", "dead_token"]
 
 
+class RestoredOut(BaseModel):
+    """The database is a copy that somebody brought back."""
+
+    at: datetime
+    #: when the copy was made: everything after that is lost
+    copied_at: datetime
+
+
 class OverviewOut(BaseModel):
     """The way of an alarm: people, sources, phones, answers. Phones and open invitations: ``GET people``."""
 
@@ -123,3 +131,5 @@ class OverviewOut(BaseModel):
     mail: bool
     #: with its receipts and the time of the first answer; no tests
     last_alarm: StationAlarm | None
+    #: until an admin confirms it (``DELETE restored``)
+    restored: RestoredOut | None = None

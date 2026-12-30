@@ -74,6 +74,8 @@ END_WAITS_S = 10
 RING_GATHER_S = 0.5
 # Google takes our sign-in no more for this long: IT hears of it, also without an alarm.
 SIGN_IN_S = 300
+# Without a new look at the phones for this long `maintain` hangs, or the database does not answer it.
+LOOP_LIMIT_S = 180
 SHUTDOWN_S = 5
 # Then it writes the results and sends the notices that wait, all within this.
 LAST_WORDS_S = 4
@@ -225,6 +227,19 @@ class Sender:
     def ready(self) -> bool:
         """An alarm would ring, also when the database goes away now: the phones were read, and Google knows us."""
         return self.directory is not None and (self._fcm is None or self._fcm.signed_in)
+
+    def hindered(self) -> str:
+        """Why an alarm of now would not go out as it should, for the ping to the watch outside; "" when it would."""
+        if time.monotonic() - self._read_at > LOOP_LIMIT_S:
+            return "the phones were not read lately"
+        if self._unwritten:
+            return "an alarm is not stored"
+        if self._fcm and not self._fcm.token_valid:
+            return "Google does not sign us in"
+        phones = self.directory
+        if self.mode == "live" and not (phones and phones.would_ring(phones.everybody())):
+            return "nobody has a phone that rings"
+        return ""
 
     async def _phone(self, person_id: str, device_id: str | None, since: float | None = None) -> rules.Device | None:
         """The phone as it is now – or by a read that began after `since` – and None when it is not this person's
