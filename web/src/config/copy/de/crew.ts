@@ -53,7 +53,7 @@ export const crewCopy = {
       done: 'Fertig',
       withoutTest: 'Ohne Test beenden',
       iphoneAnswer: 'Der Alarm erscheint auf dem Sperrbildschirm. Halte ihn gedrückt, dann kannst du antworten.',
-      xiaomi: { notifications: 'Auf Xiaomi braucht es zwei Schritte: zuerst die Frage erlauben, dann nochmals «Erlauben» tippen und unter «Andere Berechtigungen» die «Anzeige auf dem Sperrbildschirm» erlauben.', battery: 'Auf Xiaomi: Wähle «Keine Beschränkungen».' },
+      xiaomi: { notifications: 'Auf Xiaomi braucht es zwei Schritte: zuerst die Frage erlauben, dann nochmals «Erlauben» tippen und unter «Andere Berechtigungen» die «Anzeige auf dem Sperrbildschirm» erlauben.', battery: 'Auf Xiaomi: Wähle «Keine Beschränkungen». Nach einem Neustart: Entsperre das Telefon einmal, vorher kann kein Alarm klingeln.' },
       always: 'Wähle «Immer».',
       ownArea: 'Hast du ein eigenes Gebiet gezeichnet? Zeichne es danach in den Einstellungen neu.',
       steps: {

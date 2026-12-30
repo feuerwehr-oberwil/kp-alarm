@@ -36,6 +36,13 @@ input, textarea { user-select: text; -webkit-user-select: text; }
 }
 :where(*)::-webkit-scrollbar-thumb:hover { background: var(--ink-45); background-clip: content-box; }
 .ip-sheet > .ip-body { scrollbar-gutter: stable; }
+/* the head and the foot keep the same room, so that all right edges stand in one line */
+.ip-sheet > :is(.ip-head, .ip-actions) { scrollbar-gutter: stable; overflow: hidden; }
+/* a finger needs no bar, and some Androids draw one that takes room */
+@media (pointer: coarse) {
+  :where(*) { scrollbar-width: none; }
+  :where(*)::-webkit-scrollbar { display: none; }
+}
 input, textarea, select { scroll-margin-block: 16px 24px; }
 input[type='number']::-webkit-outer-spin-button, input[type='number']::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 input[type='number'] { -moz-appearance: textfield; appearance: textfield; }
@@ -195,7 +202,7 @@ input[type='number'] { -moz-appearance: textfield; appearance: textfield; }
   box-sizing: border-box; min-height: var(--tap); padding: var(--sp-2) var(--sp-4);
   border: 1px solid var(--glass-edge); border-radius: var(--r-sm); background: var(--surface); color: var(--ink);
   font: var(--fw-bold) var(--fs-2)/var(--lh-2) var(--body);
-  text-align: center; text-decoration: none; overflow-wrap: break-word; cursor: pointer;
+  text-align: center; text-decoration: none; overflow-wrap: anywhere; cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
 @media (hover: hover) {

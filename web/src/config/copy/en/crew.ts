@@ -54,7 +54,7 @@ export const crewCopy: Localizable<CrewCopy> = {
       done: 'Done',
       withoutTest: 'Finish without a test',
       iphoneAnswer: 'The alarm appears on the lock screen. Hold it down, then you can answer.',
-      xiaomi: { notifications: 'On a Xiaomi it takes two steps: first accept the question, then tap “Allow” again and switch on “Show on Lock screen”.', battery: 'On a Xiaomi: choose “No restrictions”.' },
+      xiaomi: { notifications: 'On a Xiaomi it takes two steps: first accept the question, then tap “Allow” again and switch on “Show on Lock screen”.', battery: 'On a Xiaomi: choose “No restrictions”. After a restart, unlock the phone once: before that no alarm can ring.' },
       always: 'Choose “Always”.',
       ownArea: 'Did you draw an area of your own? Then draw it again in the settings.',
       steps: {

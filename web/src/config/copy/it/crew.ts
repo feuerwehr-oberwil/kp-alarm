@@ -54,7 +54,7 @@ export const crewCopy: Localizable<CrewCopy> = {
       done: 'Fatto',
       withoutTest: 'Finisci senza prova',
       iphoneAnswer: 'L’allarme appare sulla schermata di blocco. Tienilo premuto per poter rispondere.',
-      xiaomi: { notifications: 'Su Xiaomi servono due passi: prima accetta la domanda, poi tocca di nuovo «Consenti» e attiva «Mostra nella schermata di blocco».', battery: 'Su Xiaomi: scegli «Nessuna restrizione».' },
+      xiaomi: { notifications: 'Su Xiaomi servono due passi: prima accetta la domanda, poi tocca di nuovo «Consenti» e attiva «Mostra nella schermata di blocco».', battery: 'Su Xiaomi: scegli «Nessuna restrizione». Dopo un riavvio, sblocca il telefono una volta: prima nessun allarme può suonare.' },
       always: 'Scegli «Sempre».',
       ownArea: 'Avevi disegnato una tua zona? Poi disegnala di nuovo nelle impostazioni.',
       steps: {

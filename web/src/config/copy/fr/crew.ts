@@ -54,7 +54,7 @@ export const crewCopy: Localizable<CrewCopy> = {
       done: 'Terminé',
       withoutTest: 'Terminer sans test',
       iphoneAnswer: 'L’alarme apparaît sur l’écran verrouillé. Garde le doigt dessus pour pouvoir répondre.',
-      xiaomi: { notifications: 'Sur Xiaomi, il faut deux étapes: accepte d’abord la question, puis touche encore «Autoriser» et active «Afficher sur l’écran de verrouillage».', battery: 'Sur Xiaomi: choisis «Aucune restriction».' },
+      xiaomi: { notifications: 'Sur Xiaomi, il faut deux étapes: accepte d’abord la question, puis touche encore «Autoriser» et active «Afficher sur l’écran de verrouillage».', battery: 'Sur Xiaomi: choisis «Aucune restriction». Après un redémarrage, déverrouille le téléphone une fois: avant cela, aucune alarme ne peut sonner.' },
       always: 'Choisis «Toujours».',
       ownArea: 'Tu avais dessiné ta propre zone? Dessine-la ensuite de nouveau dans les réglages.',
       steps: {

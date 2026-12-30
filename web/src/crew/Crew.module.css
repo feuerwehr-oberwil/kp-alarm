@@ -9,7 +9,7 @@
 .page :global(.list-card), .cards :global(.list-card) { box-shadow: none; }
 .page { padding: var(--safe-top) 0 calc(var(--sp-5) + env(safe-area-inset-bottom)); }
 .body { display: flex; flex-direction: column; gap: var(--sp-4); padding: 0 var(--head-pad-x); }
-.pageTitle { margin: 0; font: var(--fw-heavy) var(--fs-5)/var(--lh-5) var(--body); overflow-wrap: break-word; hyphens: auto; }
+.pageTitle { margin: 0; font: var(--fw-heavy) var(--fs-5)/var(--lh-5) var(--body); overflow-wrap: break-word; }
 .lead { margin: 0; font-size: var(--fs-3); line-height: var(--lh-3); color: var(--ink-dim); overflow-wrap: break-word; }
 .stack { display: flex; flex-direction: column; gap: var(--sp-3); }
 .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3); }
@@ -29,6 +29,8 @@
 .setup { overflow: hidden; }
 .setupBody { flex: 1; min-height: 0; overflow: hidden auto; display: flex; flex-direction: column; gap: var(--sp-4); }
 .setupBody > * { flex: none; }
+/* no bar beside what stands in one line with the head and the buttons */
+.setupBody, .alarmBody { scrollbar-width: none; }
 .setupBody > .hero { flex: 1 1 0; min-height: 0; container-type: size; display: grid; place-items: center; overflow: hidden; }
 .hero span { height: min(152px, 72cqh); aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; color: var(--green-strong); background: var(--green-12);
   box-shadow: 0 0 0 min(28px, 13cqh) color-mix(in srgb, var(--green) 6%, transparent); }
@@ -143,7 +145,7 @@ button.pill > :last-child { width: 14px; height: 14px; }
 .clock { flex: none; margin-left: auto; font: var(--fw-heavy) var(--fs-3) var(--body); font-variant-numeric: tabular-nums; }
 .other { flex: none; width: auto; margin: 0 var(--sp-4) var(--sp-2); }
 .alarmBody { flex: 1; min-height: 0; overflow: hidden auto; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-1) var(--sp-4) var(--sp-3); }
-.alarmTitle { margin: 0; font: var(--fw-heavy) var(--fs-6)/var(--lh-6) var(--body); overflow-wrap: break-word; hyphens: auto; }
+.alarmTitle { margin: 0; font: var(--fw-heavy) var(--fs-6)/var(--lh-6) var(--body); overflow-wrap: break-word; }
 .address { margin: var(--sp-1) 0; font: var(--fw-bold) var(--fs-4)/var(--lh-4) var(--body); overflow-wrap: break-word; user-select: text; }
 .note { margin: 0; padding: var(--sp-3) var(--sp-4); border-radius: var(--r-sm); background: var(--fill-soft); font-size: var(--fs-3); }
 .place { position: relative; flex: 1 0 140px; border-radius: var(--r-sm); overflow: hidden; background: var(--map-bg); }
@@ -203,7 +205,7 @@ button.pill > :last-child { width: 14px; height: 14px; }
 .editorFoot { flex: none; display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4) var(--head-pad-x) calc(var(--sp-4) + env(safe-area-inset-bottom)); }
 .editorTitle { margin: 0; font: var(--fw-heavy) var(--fs-4)/var(--lh-4) var(--body); }
 .pair { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-2); }
-.pair > * { flex: 1 1 40%; }
+.pair > * { flex: 1 1 40%; min-width: min(100%, 9em); }
 /* a finger's target around a dot it does not hide */
 .grip { width: var(--tap); height: var(--tap); padding: 0; border: 0; background: none; display: grid; place-items: center; color: var(--green-strong); touch-action: none; cursor: grab; }
 .grip i { width: 20px; height: 20px; border-radius: 50%; background: var(--surface); border: 3px solid var(--green); }
