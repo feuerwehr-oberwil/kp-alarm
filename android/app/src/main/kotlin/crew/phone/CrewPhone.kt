@@ -133,7 +133,7 @@ class CrewPhone : Plugin() {
         // without a member no channel is made, so nothing is looked at
         .put("checks", if (CrewStore.active(context)) CrewChecks.all(context) else JSONObject().put("notifications", false).put("loud", false).put("battery", false).put("location", false))
         .put("xiaomi", Xiaomi.here).put("sound", CrewStore.sound(context)).put("muted", CrewStore.muted(context))
-        .put("area", JSObject().put("on", CrewStore.areas(context) != null).put("inside", CrewStore.inside(context) ?: JSONObject.NULL))
+        .put("area", JSObject().put("on", CrewStore.areas(context) != null).put("inside", CrewStore.inside(context) ?: JSONObject.NULL).put("version", CrewStore.areaVersion(context) ?: JSONObject.NULL))
         .put("waiting", CrewStore.words(context).count { it.key.startsWith("answer:") }))
 
     /** After the sign-in and at each start. The first call makes the key: from then on the phone rings. */
@@ -260,7 +260,7 @@ class CrewPhone : Plugin() {
         val shape = call.getObject("areas")
         val coordinates = shape?.optJSONArray("coordinates")?.toString()
         if (shape != null && (shape.optString("type") != "MultiPolygon" || coordinates == null || CrewArea.read(coordinates) == null)) return call.reject("Not an area")
-        CrewAreas.set(context, coordinates)
+        CrewAreas.set(context, coordinates, if (coordinates == null) null else call.getString("version"))
         call.resolve()
     }
 

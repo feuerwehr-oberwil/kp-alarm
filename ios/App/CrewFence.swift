@@ -32,9 +32,11 @@ final class CrewFence: NSObject {
     }
 
     /// Nil = off.
-    func set(_ areas: [[[[Double]]]]?) {
+    func set(_ areas: [[[[Double]]]]?, version: String?) {
         guard let areas else { return off(tell: true) }
-        box.area = .init(areas: areas, inside: nil)
+        // the same shape keeps its answer
+        let before = box.area
+        box.area = .init(areas: areas, inside: before?.areas == areas ? before?.inside : nil, version: version)
         ready()
         watch()
     }

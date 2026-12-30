@@ -207,6 +207,9 @@ object CrewStore {
     fun areas(context: Context, areas: String?) { prefs(context).edit().putString("areas", areas).remove("inside").commit() }
     fun inside(context: Context, inside: Boolean) { prefs(context).edit().putBoolean("inside", inside).commit() }
 
+    fun areaVersion(context: Context) = prefs(context).getString("area-version", null)
+    fun areaVersion(context: Context, version: String?) { prefs(context).edit().putString("area-version", version).commit() }
+
     /** What is watched now, and for whom: an answer about anything older is dropped. */
     fun watch(context: Context) = "${device(context)} ${areas(context).hashCode()}"
 

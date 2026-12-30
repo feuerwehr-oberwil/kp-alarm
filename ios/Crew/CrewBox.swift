@@ -42,8 +42,9 @@ struct CrewBox {
     /// `after`: the last exact time of an earlier press
     struct Answer: Codable { var alarmId: String, answer: String, at: Date, exact = false, after: Date?, count = 0, sent = false, refused = false }
     struct Status: Codable { var available: Bool, at: Date, count = 0, sent = false }
-    /// `areas`: polygons as in GeoJSON; `inside`: the last sure answer
-    struct Area: Codable { var areas: [[[[Double]]]], inside: Bool? }
+    /// `areas`: polygons as in GeoJSON; `inside`: the last sure answer; `version`: of the station's
+    /// boundary, nil = the member drew them
+    struct Area: Codable { var areas: [[[[Double]]]], inside: Bool?, version: String? = nil }
     /// `signedOut`: a push that still comes makes no tone (Notify). `muted`: the same, by the member's own switch
     /// `token`: the last good push token, also while Apple or Google give none. `told`: what the station has taken.
     /// `tries`: how often it did not get through since.

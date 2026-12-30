@@ -1068,10 +1068,11 @@ class CrewTest {
     @Test fun `the same areas again keep the answer`() {
         CrewAreas.set(context, square)
         CrewAreas.seen(context, 47.002, 7.002, 20.0)
-        CrewAreas.set(context, square)
-        assertEquals(true, CrewStore.inside(context))
+        CrewAreas.set(context, square, "v2")
+        assertEquals("a new version of the same shape", true to "v2", CrewStore.inside(context) to CrewStore.areaVersion(context))
         CrewAreas.set(context, JSONArray(square).apply { remove(1) }.toString())
         assertNull(CrewStore.inside(context))
+        assertNull("drawn by the member", CrewStore.areaVersion(context))
     }
 
     @Test fun `a border of an area that is no longer watched says nothing`() {

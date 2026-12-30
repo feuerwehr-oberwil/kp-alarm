@@ -273,7 +273,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
             let now = await Self.present(), setup = Self.box.setup, area = Self.box.area
             call.resolve([
                 "deviceId": setup.deviceId ?? "", "registered": Self.box.registered(now), "muted": now.muted, "checks": now.checks, "sound": setup.sound ?? CrewAlarm.sound,
-                "area": ["on": area != nil, "inside": area?.inside.map { $0 as Any } ?? NSNull()], "waiting": Self.box.unsent().count,
+                "area": ["on": area != nil, "inside": area?.inside.map { $0 as Any } ?? NSNull(), "version": area?.version.map { $0 as Any } ?? NSNull()], "waiting": Self.box.unsent().count,
             ])
         }
     }
@@ -376,7 +376,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         let areas = (call.getObject("areas")?["coordinates"] as? [[[[NSNumber]]]])?.map { $0.map { $0.map { $0.map(\.doubleValue) } } }
         DispatchQueue.main.async {
             guard Self.box.active, call.getObject("areas") == nil || areas.flatMap(CrewArea.init) != nil else { return call.reject("No area", "failed") }
-            MainActor.assumeIsolated { CrewFence.shared.set(areas) }
+            MainActor.assumeIsolated { CrewFence.shared.set(areas, version: call.getString("version")) }
             Self.tell("state")
             call.resolve()
         }

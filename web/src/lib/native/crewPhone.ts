@@ -22,8 +22,8 @@ export interface CrewPhoneState {
   xiaomi?: boolean
   /** id of the chosen sound (`sounds()`) */
   sound: string
-  /** `inside` null = not known yet; the answer for ANY of the areas */
-  area: { on: boolean; inside: boolean | null }
+  /** `inside` null = not known yet; the answer for ANY of the areas. `version`: the one that `setAreas` gave */
+  area: { on: boolean; inside: boolean | null; version?: string | null }
   /** answers the station has not taken yet */
   waiting: number
   /** the member switched the alarms off on this phone (`setMuted`) */
@@ -74,8 +74,9 @@ export interface CrewPhonePlugin {
    *  arrives does not ring, `alarms()` has it all the same. The phone keeps it and tells the station
    *  (`muted` in `PUT /api/crew/devices/{id}`). Being away never does this: such a phone rings. */
   setMuted(o: { muted: boolean }): Promise<CrewPhoneState>
-  /** GeoJSON, WGS84 `[lng, lat]`. null = the phone watches nothing. */
-  setAreas(o: { areas: MultiPolygon | null }): Promise<void>
+  /** GeoJSON, WGS84 `[lng, lat]`. null = the phone watches nothing. `version`: of the station's boundary
+   *  (`home_area_version`), null or absent = the member drew the areas. */
+  setAreas(o: { areas: MultiPolygon | null; version?: string | null }): Promise<void>
   /** Opens KP Front on this phone, without it `url` in the browser. Rejects when neither opens. */
   openEinsatz(o: { url: string }): Promise<void>
   /** The member is out: key, alarms, queue, areas and fences go. */

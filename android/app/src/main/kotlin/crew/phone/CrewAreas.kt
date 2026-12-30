@@ -109,14 +109,15 @@ object CrewAreas {
     /** Android's fences; a test puts its own list here. */
     internal var fence: (Context, List<Fence>) -> Unit = ::toAndroid
 
-    /** The member's choice, null = off. */
-    fun set(context: Context, coordinates: String?): Unit = synchronized(CrewAlarms) {
+    /** The member's choice, null = off. [version]: of the station's boundary, null = the member drew them. */
+    fun set(context: Context, coordinates: String?, version: String? = null): Unit = synchronized(CrewAlarms) {
         if (coordinates != CrewStore.areas(context)) {
             forget(context)
             CrewStore.areas(context, coordinates)
             // a last «out» must not stay when nobody watches any more
             if (coordinates == null) say(context, true)
         }
+        CrewStore.areaVersion(context, version)
         if (coordinates != null) arm(context)
     }
 
