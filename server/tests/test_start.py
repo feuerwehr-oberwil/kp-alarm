@@ -19,14 +19,17 @@ async def test_anybody_reads_which_station_this_is(client, monkeypatch):
         "center": None,
         "play_store_url": None,
         "app_store_url": None,
+        "privacy_contact": None,
+        "privacy_hosting": None,
     }
     store = "https://play.example.org/app"
     configure(
         monkeypatch, station_name="Feuerwehr Musterdorf", accent="#aa0000", center=[7.5, 47.5], play_store_url=store
     )
+    configure(monkeypatch, privacy_contact="datenschutz@example.org")
     got = (await client.get("/api/config")).json()
     assert (got["name"], got["accent"], got["center"]) == ("Feuerwehr Musterdorf", "#aa0000", [7.5, 47.5])
-    assert got["play_store_url"] == store
+    assert (got["play_store_url"], got["privacy_contact"]) == (store, "datenschutz@example.org")
 
 
 @pytest.mark.parametrize(
@@ -43,6 +46,8 @@ async def test_anybody_reads_which_station_this_is(client, monkeypatch):
         {"consumer_keys": {"wall": {"key": SOURCE_KEY, "rights": ["everything"]}}},
         {"center": [47.5, 97.5]},
         {"accent": "red;"},
+        {"heartbeat_url": "http://watch.example.org/ping"},
+        {"offsite_backup": {"tenant_id": "t"}},
     ],
 )
 def test_a_wrong_setting_stops_the_start(wrong):

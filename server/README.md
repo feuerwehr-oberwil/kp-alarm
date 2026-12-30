@@ -1,6 +1,6 @@
 # The server
 
-FastAPI and Postgres. It starts with `alembic upgrade head` and one `uvicorn` process; more processes on the same
+FastAPI and Postgres. It starts with `python -m app.migrate` and one `uvicorn` process; more processes on the same
 database are fine, no phone rings twice for that.
 
 ## Doors
@@ -14,6 +14,8 @@ database are fine, no phone rings twice for that.
 | Admin page | a person with the mark `admin`, by a link that works once | `/api/admin/*` |
 | Push out | Google FCM, also for iPhones | `PUSH_MODE` |
 | Mail out | the station's own mail service | `MAIL_URL` |
+| Watch | a GET each minute to a monitor outside, while an alarm would go out | `HEARTBEAT_URL` |
+| Backup out | a nightly encrypted copy to a folder on SharePoint | `OFFSITE_BACKUP` |
 | Notices out | one POST with a line of text when an alarm did not reach everybody | `NOTICE_URL` |
 
 `openapi.json` has every body. `tests/test_doors.py` says who may call which route.
@@ -53,10 +55,13 @@ All from the environment. A wrong value stops the start. Lists and objects are J
 | `PUSH_MODE` | `off`, `shadow` (decides and records, rings nobody) or `live` | `off` |
 | `FCM_SERVICE_ACCOUNT` | the JSON of a Google service account | needed for `live` |
 | `NOTICE_URL` | gets the notices for IT | the log only |
+| `HEARTBEAT_URL` | a dead-man monitor, for example a check of Healthchecks with a period of 1 minute; it must raise the alarm when the pings stop. A secret | no ping |
+| `OFFSITE_BACKUP` | `{"tenant_id", "client_id", "client_secret", "drive_id", "folder_id", "age_recipient"}`, see below | no copy |
 | `MAIL_URL`, `MAIL_KEY` | gets `{purpose, external_ref, to, name, link, expires_at}` per mail; `purpose` is `invitation` or `admin` | links are shown only |
 | `PLAY_STORE_URL`, `APP_STORE_URL` | where members get the apps | no button |
 | `STATION_NAME`, `LOCALE`, `LOGO_URL`, `ACCENT`, `CENTER` | what `GET /api/config` says about the station | neutral |
 | `EINSATZ_URL` | where officers open the incident | no button |
+| `PRIVACY_CONTACT`, `PRIVACY_HOSTING` | sentences of the privacy page: whom to ask, and where the server stands | left out |
 | `HOME_AREA` | GeoJSON (Multi)Polygon for the automatic status | none |
 | `NEXT_GROUP` | which group officers see as the next to call (`app/station/next_group.py`) | none |
 | `TIME_ZONE` | for the rule above | `Europe/Zurich` |
@@ -129,6 +134,26 @@ runs the migrations and then the server. `GET /api/health` answers 200 only when
 `PUSH_MODE=live` Google must have taken the account. It stays 200 (`"memory"`) when the database goes away later, so
 that a host does not restart the one process that can still ring. `railway.json` sets that check and lets the old
 process run until the new one is healthy.
+
+A version starts also on tables that a newer one made, without migrating, and says so in the log. So a release can be
+taken back, and the old process can restart during a deploy. Any other fault of a migration stops the start.
+
+The ping to `HEARTBEAT_URL` stops when the phones were not read for three minutes (the loop of sending hangs), an alarm
+is not stored, the database takes no write, or Google does not sign the server in. It also stops with `PUSH_MODE=off`.
+
+[docs/run-book.md](../docs/run-book.md) says what to do when something is wrong.
+
+## The nightly copy
+
+Between 1 and 5 o'clock (`TIME_ZONE`) the server dumps the database, encrypts it with [age](https://age-encryption.org)
+and puts one file into the folder. Every copy of the last 30 days stays, and the first one of each month for a year.
+When it does not work for two nights, or never did, `NOTICE_URL` hears of it.
+
+1. `age-keygen -o key.txt` on your own computer. The public key goes into `age_recipient`. Keep `key.txt` in two places
+   outside the server: without it no copy can be read.
+2. A folder on SharePoint, and an app registration in Microsoft Entra that may write into this one folder only. Its
+   secret runs out: note the date.
+3. Set `OFFSITE_BACKUP`, wait a night, and prove the copy ([run book](../docs/run-book.md#restore)).
 
 ## Known limits
 

@@ -2775,6 +2775,49 @@
         }
       }
     },
+    "/api/admin/restored": {
+      "delete": {
+        "tags": [
+          "admin"
+        ],
+        "summary": "Confirm",
+        "description": "An admin has checked who left, signed out or signed in since the copy.",
+        "operationId": "confirm_api_admin_restored_delete",
+        "parameters": [
+          {
+            "name": "admin_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Admin Session"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "summary": "Health",
@@ -3718,6 +3761,28 @@
               }
             ],
             "title": "App Store Url"
+          },
+          "privacy_contact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Privacy Contact"
+          },
+          "privacy_hosting": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Privacy Hosting"
           }
         },
         "type": "object",
@@ -5252,6 +5317,16 @@
                 "type": "null"
               }
             ]
+          },
+          "restored": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RestoredOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -5614,6 +5689,27 @@
         ],
         "title": "Release",
         "description": "The held file an admin looked at. A newer one of the same kind is held again."
+      },
+      "RestoredOut": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "copied_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Copied At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "at",
+          "copied_at"
+        ],
+        "title": "RestoredOut",
+        "description": "The database is a copy that somebody brought back."
       },
       "SessionIn": {
         "properties": {

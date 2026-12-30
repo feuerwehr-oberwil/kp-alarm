@@ -30,7 +30,7 @@ from ..models import AdminSession, Device, DoorState, Invite, Person, PhoneSessi
 from ..sending.store import last_push
 from ..settings import settings
 from ..station import files, index
-from . import auth
+from . import auth, restored
 from .auth import CurrentAdmin
 from .schemas import (
     AdminOut,
@@ -309,6 +309,7 @@ async def overview(_admin: CurrentAdmin, db: Db) -> OverviewOut:
         else None,
         mail=mail.available(),
         last_alarm=last,
+        restored=await restored.mark(db),
     )
 
 

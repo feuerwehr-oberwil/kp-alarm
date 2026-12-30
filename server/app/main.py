@@ -12,8 +12,10 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import brand, jobs, limits, ringing, web
+from . import backup, brand, heartbeat, jobs, limits, ringing, web
 from .admin import api as admin_api
+from .admin import restored
+from .clock import every_minute
 from .crew import agenda_api, alarm_api
 from .crew import api as crew_api
 from .db import engine, sessions
@@ -41,7 +43,9 @@ logging.getLogger("uvicorn.access").addFilter(without_secrets)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
-    running = [asyncio.create_task(jobs.run())]
+    running = [
+        asyncio.create_task(job) for job in (jobs.run(), every_minute(heartbeat.ping), every_minute(backup.tick))
+    ]
     if settings.push_mode != "off":
         running.append(asyncio.create_task(ringing.sender().maintain()))
     logging.getLogger(__name__).info("Sending is %s", settings.push_mode.upper())
@@ -56,7 +60,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
 app = FastAPI(title=brand.NAME, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 limits.guard(app)
 web.guard(app)
-for part in (crew_api, alarm_api, agenda_api, intake, consumers, admin_api):
+for part in (crew_api, alarm_api, agenda_api, intake, consumers, admin_api, restored):
     app.include_router(part.router)
 
 
@@ -96,6 +100,8 @@ class ConfigOut(BaseModel):
     center: Center | None
     play_store_url: str | None = None
     app_store_url: str | None = None
+    privacy_contact: str | None = None
+    privacy_hosting: str | None = None
 
 
 @app.get("/api/config", response_model=ConfigOut)
@@ -109,6 +115,8 @@ async def config() -> ConfigOut:
         center=settings.center,
         play_store_url=settings.play_store_url or None,
         app_store_url=settings.app_store_url or None,
+        privacy_contact=settings.privacy_contact or None,
+        privacy_hosting=settings.privacy_hosting or None,
     )
 
 

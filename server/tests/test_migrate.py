@@ -1,0 +1,53 @@
+"""The step before the start, against databases of every kind."""
+
+import os
+import subprocess
+import sys
+import uuid
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from sqlalchemy import make_url, text
+from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
+
+from tests.conftest import SERVER, _admin
+
+FOLDER = Path(__file__).parents[1]
+
+
+@pytest.fixture
+async def empty() -> AsyncConnection:
+    """A connection to a database without tables."""
+    name = f"alarm_migrate_{uuid.uuid4().hex[:12]}"
+    await _admin(f'create database "{name}"')
+    engine = create_async_engine(make_url(f"{SERVER}/{name}"), isolation_level="AUTOCOMMIT")
+    async with engine.connect() as connection:
+        yield connection
+    await engine.dispose()
+    await _admin(f'drop database "{name}" with (force)')
+
+
+@pytest.fixture
+def migrate(empty) -> Callable[[], subprocess.CompletedProcess[str]]:
+    env = {**os.environ, "DATABASE_URL": empty.engine.url.render_as_string(hide_password=False)}
+    command = [sys.executable, "-m", "app.migrate"]
+    return lambda: subprocess.run(command, cwd=FOLDER, env=env, capture_output=True, text=True)  # noqa: S603
+
+
+async def test_it_starts_on_the_tables_of_a_newer_version_and_on_no_other(empty, migrate):
+    assert migrate().returncode == 0
+    await empty.execute(text("alter table persons add column of_the_next_version int"))
+    await empty.execute(text("update alembic_version set version_num = 'ffff'"))
+    newer = migrate()
+    assert (newer.returncode, newer.stderr.count("started without migrating")) == (0, 1)
+    assert await empty.scalar(text("select version_num from alembic_version")) == "ffff"
+
+    await empty.execute(text("alter table persons drop column rings"))
+    wrong = migrate()
+    assert wrong.returncode != 0 and "persons.rings" in wrong.stderr
+
+
+async def test_a_migration_that_fails_stops_the_start(empty, migrate):
+    await empty.execute(text("create table persons (id int)"))
+    assert migrate().returncode != 0

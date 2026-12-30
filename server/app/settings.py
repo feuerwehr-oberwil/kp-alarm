@@ -27,12 +27,27 @@ _LOCAL = ("http://localhost", "http://127.0.0.1")
 Center = tuple[Annotated[float, Field(ge=-180, le=180)], Annotated[float, Field(ge=-90, le=90)]]
 KeyName = Annotated[str, Field(pattern=r"^[a-z0-9_-]{1,32}$")]
 Key = Annotated[SecretStr, Field(min_length=24)]
+#: a part of an address at Microsoft
+Id = Annotated[str, Field(pattern=r"^[A-Za-z0-9!._-]+$")]
 
 
 class Consumer(BaseModel):
     model_config = ConfigDict(extra="forbid")
     key: Key
     rights: list[Right] = Field(min_length=1)
+
+
+class BackupFolder(BaseModel):
+    """A folder on SharePoint and the program that may write into it (Microsoft Entra, only this folder)."""
+
+    model_config = ConfigDict(extra="forbid")
+    tenant_id: Id
+    client_id: Id
+    client_secret: SecretStr = Field(min_length=1)
+    drive_id: Id
+    folder_id: Id
+    #: ⚠️ the public key, ``age1…``. The private one never comes near the server
+    age_recipient: str = Field(pattern=r"^age1[02-9ac-hj-np-z]{58}$")
 
 
 def _https(url: str, *, local: bool = False) -> str:
@@ -77,6 +92,12 @@ class Settings(BaseSettings):
     #: gets a POST with one line of German text when an alarm did not reach everybody; no names
     notice_url: SecretStr = SecretStr("")
 
+    # --- watch and backup ---
+    #: gets a GET each minute while an alarm would go out (heartbeat.py). Whoever has the address can fake it
+    heartbeat_url: SecretStr = SecretStr("")
+    #: where the nightly copy of the database goes (backup.py); None = there is none
+    offsite_backup: BackupFolder | None = None
+
     # --- mail out ---
     mail_url: str = ""
     mail_key: SecretStr = SecretStr("")
@@ -101,6 +122,9 @@ class Settings(BaseSettings):
     #: which group officers see marked as the next to call; None = no mark
     next_group: NextGroupRule | None = None
     time_zone: str = "Europe/Zurich"
+    #: Sentences of the privacy page: whom to ask, and where the server stands. Unset = the page leaves them out
+    privacy_contact: str = Field(default="", max_length=300)
+    privacy_hosting: str = Field(default="", max_length=300)
 
     @field_validator("database_url")
     @classmethod
@@ -119,6 +143,12 @@ class Settings(BaseSettings):
     @classmethod
     def _secure(cls, url: str) -> str:
         return _https(url)
+
+    @field_validator("heartbeat_url")
+    @classmethod
+    def _secret_address(cls, url: SecretStr) -> SecretStr:
+        _https(url.get_secret_value())
+        return url
 
     @field_validator("time_zone")
     @classmethod
