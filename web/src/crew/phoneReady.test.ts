@@ -17,6 +17,11 @@ describe('phoneReady', () => {
     expect(ready({})).toEqual({ is: 'rings' })
   })
 
+  it('says that no alarm ever came to this phone, but only when the station knows that', () => {
+    expect(ready({ station: { last_rang_at: null } })).toEqual({ is: 'untested' })
+    expect(ready({ station: { last_rang_at: '2030-01-01T00:00:00Z' } })).toEqual({ is: 'rings' })
+  })
+
   it('says a phone switched off by its member before every other reason', () => {
     expect(ready({ phone: { muted: true, registered: false, checks: quiet }, station: { registered: false } })).toEqual({ is: 'muted' })
   })

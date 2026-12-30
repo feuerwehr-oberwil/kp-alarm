@@ -10,17 +10,17 @@ import { setInvite, setSignInMark } from './start'
 
 const CHECKS = vi.hoisted(() => ({ notifications: true, loud: true, battery: true, location: true }))
 /** what this phone received and allows, and what the page called on it */
-const phone = vi.hoisted(() => ({ heard: {} as Record<string, (data: unknown) => void>, alarms: [] as unknown[], checks: {}, watched: false, place: true, areas: [] as unknown[], waiting: 0, asked: [] as string[], slow: undefined as Promise<void> | undefined }))
+const phone = vi.hoisted(() => ({ heard: {} as Record<string, (data: unknown) => void>, alarms: [] as unknown[], checks: {}, watched: false, version: undefined as string | null | undefined, place: true, areas: [] as unknown[], waiting: 0, asked: [] as string[], opened: vi.fn(async (_: { alarmId: string }) => undefined), slow: undefined as Promise<void> | undefined }))
 const api = vi.hoisted(() => ({ version: 'v' as string | null, messages: vi.fn(), alarms: vi.fn(async (): Promise<unknown[]> => []), signIn: vi.fn(), testAlarm: vi.fn(), homeArea: vi.fn() }))
 vi.mock('../lib/native/crewPhone', async (original) => {
   // `slow`: it read what it says before the wait
   const state = async () => { const now = read(); await phone.slow; return now }
-  const read = () => ({ deviceId: 'd', registered: true, checks: { ...phone.checks, location: phone.place }, sound: 'pager', area: { on: phone.watched, inside: null }, waiting: phone.waiting, muted: false })
+  const read = () => ({ deviceId: 'd', registered: true, checks: { ...phone.checks, location: phone.place }, sound: 'pager', area: { on: phone.watched, inside: null, version: phone.version }, waiting: phone.waiting, muted: false })
   return {
     ...await original<typeof import('../lib/native/crewPhone')>(),
     crewPhone: () => ({
       state, register: async () => undefined, stop: async () => undefined, ask: async ({ what }: { what: string }) => { phone.asked.push(what); phone.place = true; return state() },
-      setAreas: async ({ areas }: { areas: unknown }) => { phone.watched = !!areas; phone.areas.push(areas) }, alarms: async () => ({ alarms: phone.alarms }),
+      opened: phone.opened, setAreas: async ({ areas, version }: { areas: unknown; version?: string | null }) => { phone.watched = !!areas; phone.version = version; phone.areas.push(areas) }, alarms: async () => ({ alarms: phone.alarms }),
       addListener: async (event: string, listener: (data: unknown) => void) => { phone.heard[event] = listener; return { remove: async () => undefined } },
     }),
   }
@@ -31,7 +31,7 @@ vi.mock('./api', async (original) => ({
     me: async () => ({ person: { id: 'p', name: 'Muster Eva' }, groups: [], officer: false, rings: true, devices: [{ id: 'd', registered: true }], home_area_version: api.version, next_events: [], messages: [], alarms_open: [], status: { available: true, source: 'default', since: null, until: null, absences: [] } }),
   },
 }))
-vi.mock('./CrewMaps', () => ({ TownMap: () => null, PlaceMap: () => null }))
+vi.mock('./CrewMaps', () => ({ TownMap: () => null, PlaceMap: () => null, AreaMap: () => null }))
 
 const received = (id: string, more: Partial<CrewPhoneAlarm> = {}): CrewPhoneAlarm => ({ id, rev: 1, kind: 'alarm', title: `Alarm ${id}`, address: '', text: '', group: '', lat: null, lng: null, received_at: serverNowIso(), rang: true, ...more })
 const message = (title: string) => ({ id: title, title, text: '', author: 'Muster Max', mine: false, created_at: '2030-01-01T00:00:00Z', choices: [], answer_until: null, read: true, my_choice: null })
@@ -41,11 +41,11 @@ const home = () => screen.findByRole('heading', { name: 'Verfügbar' })
 
 beforeEach(async () => {
   api.alarms.mockResolvedValue([])
-  Object.assign(phone, { alarms: [], checks: CHECKS, watched: true, place: true, areas: [], waiting: 0, asked: [], slow: undefined })
+  Object.assign(phone, { alarms: [], checks: CHECKS, watched: true, version: undefined, place: true, areas: [], waiting: 0, asked: [], slow: undefined })
   api.version = 'v'
   api.messages.mockResolvedValue([message('Kurs')])
   api.homeArea.mockResolvedValue(boundary('v', 8))
-  await Promise.all(['crew.kept', 'crew.homeArea', 'crew.ownArea', 'crew.areaGiven'].map(idbDel))
+  await Promise.all(['crew.kept', 'crew.homeArea', 'crew.ownArea'].map(idbDel))
 })
 afterEach(() => { cleanup(); setInvite(''); setSignInMark(null) })
 
@@ -72,16 +72,16 @@ it('says that the station refused an answer, never shows it as given, and lets t
   phone.alarms = [received('A', { answer: 'coming', refused: true })]
   render(<CrewApp />)
   await screen.findByText('Die Feuerwehr hat deine Antwort nicht angenommen. Bitte antworte nochmals.')
-  expect(screen.getByRole('button', { name: /^Ich komme(?! nicht)/ })).toHaveProperty('disabled', false)
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Ich komme(?! nicht)/ })).toHaveProperty('disabled', false))
   expect(screen.getByRole('button', { name: /^Ich komme nicht/ })).toHaveProperty('disabled', false)
-  expect(screen.queryByText(/Noch nicht gesendet/)).toBeNull()
+  expect(screen.queryByText(/noch nicht gesendet/)).toBeNull()
 })
 
 it('shows an answer that still waits as given and not sent yet', async () => {
   Object.assign(phone, { alarms: [received('A', { answer: 'coming' })], waiting: 1 })
   render(<CrewApp />)
   fireEvent.click((await screen.findAllByText('Alarm A'))[0])
-  await screen.findByText(/Noch nicht gesendet/)
+  await screen.findByText('Du kommst – noch nicht gesendet')
   expect(screen.queryByText(/nicht angenommen/)).toBeNull()
 })
 
@@ -153,7 +153,7 @@ it('the settings say what the place check does before the system asks, and ask n
   render(<CrewApp />)
   await home()
   fireEvent.click(screen.getByRole('button', { name: 'Einstellungen' }))
-  const row = await screen.findByRole('button', { name: /^Von selbst verfügbar.*fehlt/ })
+  const row = await screen.findByRole('button', { name: /^Standort «Immer».*fehlt/ })
   fireEvent.click(row)
   await screen.findByText(/auch wenn sie geschlossen ist oder nicht benutzt wird/)
   fireEvent.click(screen.getByRole('button', { name: 'Abbrechen' }))
@@ -167,7 +167,8 @@ it.each([
   ['the phone watches a new boundary of the station', null, 1],
   ['the phone keeps the area that the member drew', [[[7, 47], [7.1, 47], [7.1, 47.1]]], 0],
 ])('%s', async (_, own, given) => {
-  await Promise.all([idbSet('crew.areaGiven', 'v'), own && idbSet('crew.ownArea', own)])
+  phone.version = 'v'
+  if (own) await idbSet('crew.ownArea', own)
   render(<CrewApp />)
   await home()
   api.version = 'w'
@@ -184,7 +185,7 @@ it.each([
 })
 
 it('an area drawn while the new boundary loads stays', async () => {
-  await idbSet('crew.areaGiven', 'v')
+  phone.version = 'v'
   render(<CrewApp />)
   await home()
   api.version = 'w'
@@ -199,7 +200,7 @@ it('an area drawn while the new boundary loads stays', async () => {
 })
 
 it('a tap on «off» while a new boundary is on its way to the phone wins', async () => {
-  await idbSet('crew.areaGiven', 'v')
+  phone.version = 'v'
   render(<CrewApp />)
   await home()
   fireEvent.click(screen.getByRole('button', { name: 'Einstellungen' }))
@@ -229,7 +230,7 @@ it('a tap on «off» while a new boundary is on its way to the phone wins', asyn
 })
 
 it('the newest boundary counts when another one comes while the first still loads', async () => {
-  await idbSet('crew.areaGiven', 'v')
+  phone.version = 'v'
   render(<CrewApp />)
   await home()
   api.version = 'w'
@@ -249,10 +250,11 @@ it('the newest boundary counts when another one comes while the first still load
 })
 
 it.each([
-  ['a boundary that the station removed ends on the phone', { 'crew.areaGiven': 'v' }, false],
-  ['a removed boundary leaves the area that the member drew', { 'crew.ownArea': [[[7, 47], [7.1, 47], [7.1, 47.1]]] }, true],
-])('%s', async (_, kept, watched) => {
-  await Promise.all(Object.entries(kept).map(([key, value]) => idbSet(key, value)))
+  ['a boundary that the station removed ends on the phone', { version: 'v' }, false],
+  ['a removed boundary leaves the area that the member drew', { own: [[[7, 47], [7.1, 47], [7.1, 47.1]]] }, true],
+])('%s', async (_, { version, own }: { version?: string; own?: number[][][] }, watched) => {
+  phone.version = version
+  if (own) await idbSet('crew.ownArea', own)
   api.version = null
   render(<CrewApp />)
   await home()
@@ -343,4 +345,31 @@ it('says beside the counts of an alarm that they are old', async () => {
   api.alarms.mockRejectedValue(new ApiError(0, ''))
   act(() => phone.heard.alarm({ id: 'A' }))
   await waitFor(() => expect(counts?.textContent).toMatch(/3 kommen.*Keine Verbindung · Stand \d\d:\d\d Uhr/))
+})
+
+it('a double tap on «Ändern» does not hit the answer that comes to the same place', async () => {
+  phone.alarms = [received('A', { answer: 'coming' })]
+  render(<CrewApp />)
+  fireEvent.click((await screen.findAllByText('Alarm A'))[0])
+  fireEvent.click(await screen.findByRole('button', { name: 'Ändern' }))
+  expect(screen.getByRole('button', { name: /^Ich komme nicht/ })).toHaveProperty('disabled', true)
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Ich komme nicht/ })).toHaveProperty('disabled', false))
+})
+
+it('tells the phone that somebody saw the alarm only after a touch, not because it stands there', async () => {
+  phone.opened.mockClear()
+  phone.alarms = [received('A')]
+  render(<CrewApp />)
+  const title = await screen.findByRole('heading', { name: 'Alarm A' })
+  await pause()
+  expect(phone.opened).not.toHaveBeenCalled()
+  fireEvent.pointerDown(title)
+  expect(phone.opened).toHaveBeenCalledWith({ alarmId: 'A' })
+})
+
+it('a tapped notice about the Termine opens the Termine', async () => {
+  render(<CrewApp />)
+  await home()
+  act(() => phone.heard.message({ page: 'events' }))
+  await screen.findByRole('heading', { name: 'Alle Termine' })
 })

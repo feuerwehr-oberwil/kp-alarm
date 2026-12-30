@@ -1,9 +1,11 @@
 import { brand } from '../../brand'
 import { crewCopy } from './crew'
 
-/** What the app and its server keep, and who sees it. German only: this text counts. `{station}` = the brigade. */
+/** What the app and its server keep, and who sees it. German only: this text counts. `{station}` = the brigade; `{hosting}` and `{contact}` = its own
+ *  sentences (PRIVACY_HOSTING, PRIVACY_CONTACT). */
 export const privacy = {
   title: 'Datenschutz',
+  contact: 'Wende dich dafür an deine Feuerwehr.',
   intro: `${brand.name} alarmiert die Mitglieder von {station} auf ihrem Telefon. Verantwortlich für die Daten ist {station}.`,
   parts: [
     { title: 'Was gespeichert wird', lines: [
@@ -29,15 +31,17 @@ export const privacy = {
       'Alarme und Mitteilungen gehen über den Dienst von Google auf das Telefon, beim iPhone auch über Apple. Titel, Adresse und Text sind verschlüsselt. Beide sehen, an welches Telefon etwas geht, welcher Art es ist, zum Beispiel Alarm, Test oder Mitteilung, eine Nummer und die Zeit. Beim iPhone steht das auch in Worten dabei, zum Beispiel «Alarm – Feuerwehr».',
       'Verschickt die Feuerwehr Links zum Anmelden per Mail, bekommt ihr Mailversand deinen Namen, deine Mailadresse und den Link.',
       'Die Karten kommen vom Bundesamt für Landestopografie (swisstopo). Es sieht dabei die Internetadresse deines Geräts und den Ausschnitt der Karte.',
+      '{hosting}',
       'Es gibt keine Werbung, keine Auswertung deines Verhaltens und keinen Verkauf von Daten.',
     ] },
     { title: 'Wie lange', lines: [
       'Der Server löscht Alarme, Antworten und Mitteilungen nach 400 Tagen. Ist eine Abwesenheit vorbei, löscht er sie beim nächsten Aufräumen, in der Regel innert einer Stunde.',
+      'Verschlüsselte Sicherungskopien bleiben bis zu einem Jahr bestehen. Auch wer gelöscht ist, steht so lange noch darin.',
       'Wenn du dich abmeldest, löscht die App alles auf dem Telefon, und es klingelt nicht mehr.',
       'Wer nicht mehr auf der Personalliste steht, ist abgemeldet. Der Server löscht Status und Abwesenheiten sofort, die Person und ihre Antworten nach 400 Tagen. Was in den Listen der Feuerwehr steht, löscht die Feuerwehr dort.',
     ] },
     { title: 'Deine Rechte', lines: [
-      'Du kannst verlangen, dass dir {station} deine Daten zeigt, sie berichtigt oder löscht. Wende dich dafür an deine Feuerwehr.',
+      'Du kannst verlangen, dass dir {station} deine Daten zeigt, sie berichtigt oder löscht. {contact}',
     ] },
   ],
 }

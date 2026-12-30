@@ -6,24 +6,30 @@ import type { MultiPolygon } from 'geojson'
 
 export type CrewAnswer = 'coming' | 'not_coming'
 export type CrewCheck = 'notifications' | 'loud' | 'battery' | 'location'
+/** Only on one platform. `time_sensitive` (iPhone): a focus lets the alarm through. `unused` (Android): the system does
+ *  not put the app to sleep when nobody opens it for months. */
+export type CrewExtraCheck = 'time_sensitive' | 'unused'
 
 /** What the phone knows about itself. */
 export interface CrewPhoneState {
   deviceId: string
   /** the station has this phone with its present push token */
   registered: boolean
-  /** `true` = in order, and for what this platform does not have */
-  checks: Record<CrewCheck, boolean>
+  /** `true` = in order, and for what this platform does not have. A `CrewExtraCheck` is absent where it does not exist, in an
+   *  older app, and while it is not known. */
+  checks: Record<CrewCheck, boolean> & Partial<Record<CrewExtraCheck, boolean>>
   /** a Xiaomi phone: it has switches of its own, and the set-up names them */
   xiaomi?: boolean
   /** id of the chosen sound (`sounds()`) */
   sound: string
-  /** `inside` null = not known yet; the answer for ANY of the areas */
-  area: { on: boolean; inside: boolean | null }
+  /** `inside` null = not known yet; the answer for ANY of the areas. `version`: the one that `setAreas` gave */
+  area: { on: boolean; inside: boolean | null; version?: string | null }
   /** answers the station has not taken yet */
   waiting: number
   /** the member switched the alarms off on this phone (`setMuted`) */
   muted: boolean
+  /** the number of this build, only growing: the page compares it with the server's `min_app`. Absent in an older app */
+  build?: number
 }
 
 /** An alarm as this phone received it, readable without the station. Times are ISO 8601. */
@@ -31,7 +37,8 @@ export interface CrewPhoneAlarm {
   id: string
   /** only grows; compare it, it does not start at 1 */
   rev: number
-  kind: 'alarm' | 'standdown' | 'test'
+  /** `ended`: over, by the newest word this phone has */
+  kind: 'alarm' | 'ended' | 'test'
   title: string
   address: string
   text: string
@@ -53,12 +60,16 @@ export interface CrewPhonePlugin {
    *  Never asks the member anything. The phone also does it by itself when its push token changes. */
   register(): Promise<void>
   /** The system's question, or the settings page after a refusal. Resolves with the state after it. */
-  ask(o: { what: CrewCheck }): Promise<CrewPhoneState>
+  ask(o: { what: CrewCheck | CrewExtraCheck }): Promise<CrewPhoneState>
   /** Everything this phone received and still keeps, newest first. */
   alarms(): Promise<{ alarms: CrewPhoneAlarm[] }>
+  /** The page shows this alarm: its ring ends, and a repeat of it stays silent. ⚠️ Only from the alarm's own screen: an alarm that
+   *  nobody saw must ring again. */
+  opened(o: { alarmId: string }): Promise<void>
   /** Through the phone's queue, like the buttons on the lock screen, and it stops the ringing.
-   *  `sent` false = kept, and tried again until the station has it, unless it `refused`. `at` is ISO 8601. */
-  answer(o: { alarmId: string; answer: CrewAnswer; at: string }): Promise<{ sent: boolean; refused?: boolean }>
+   *  `sent` false = kept, and tried again until the station has it, unless it `refused`. The phone
+   *  stamps the answer itself, by the station's clock; an `at` counts for nothing. */
+  answer(o: { alarmId: string; answer: CrewAnswer; at?: string }): Promise<{ sent: boolean; refused?: boolean }>
   sounds(): Promise<{ sounds: { id: string; name: string }[] }>
   /** At the alarm's volume, until its end or `stopSound`. Playing another one ends the first. */
   playSound(o: { id: string }): Promise<void>
@@ -68,17 +79,18 @@ export interface CrewPhonePlugin {
    *  arrives does not ring, `alarms()` has it all the same. The phone keeps it and tells the station
    *  (`muted` in `PUT /api/crew/devices/{id}`). Being away never does this: such a phone rings. */
   setMuted(o: { muted: boolean }): Promise<CrewPhoneState>
-  /** GeoJSON, WGS84 `[lng, lat]`. null = the phone watches nothing. */
-  setAreas(o: { areas: MultiPolygon | null }): Promise<void>
+  /** GeoJSON, WGS84 `[lng, lat]`. null = the phone watches nothing. `version`: of the station's boundary
+   *  (`home_area_version`), null or absent = the member drew the areas. */
+  setAreas(o: { areas: MultiPolygon | null; version?: string | null }): Promise<void>
   /** Opens KP Front on this phone, without it `url` in the browser. Rejects when neither opens. */
   openEinsatz(o: { url: string }): Promise<void>
-  /** The member is out: key, alarms, queue, areas and fences go. */
+  /** The member is out: key, alarms, queue, areas, fences and shared files go. */
   stop(): Promise<void>
   /** An alarm arrived, changed or was tapped – also the tap that started the app: the phone keeps
    *  that one until somebody listens (`retainUntilConsumed`). */
   addListener(event: 'alarm', listener: (o: { id: string }) => void): Promise<PluginListenerHandle>
-  /** Somebody tapped a message, also the tap that started the app: the page opens the list of them. */
-  addListener(event: 'message', listener: () => void): Promise<PluginListenerHandle>
+  /** Somebody tapped a message, also the tap that started the app: `page` is what it is about. */
+  addListener(event: 'message', listener: (o: { page: 'events' | 'messages' }) => void): Promise<PluginListenerHandle>
   /** Answered on the lock screen, or an answer of the queue reached the station. */
   addListener(event: 'answer', listener: (o: { alarmId: string; answer: CrewAnswer; sent: boolean; refused?: boolean }) => void): Promise<PluginListenerHandle>
   /** `state()` has something new. */

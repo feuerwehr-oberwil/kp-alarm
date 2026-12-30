@@ -3,14 +3,14 @@ import { useState, useSyncExternalStore } from 'react'
 import { Button } from '../components/Button'
 import { cx } from '../lib/cx'
 import { fillTemplate } from '../lib/format'
-import { Icon } from '../lib/icons'
+import { Icon, type IconId } from '../lib/icons'
 import { phoneCount } from './RingSheet'
 import { useAdmin } from './state'
 import { adminText } from './text'
 import { ago, originName, wayOf, type LastAlarm, type Step, type StepId } from './way'
 import s from './Admin.module.css'
 
-const ICONS: Record<StepId, string> = { people: 'people', intake: 'radio', phones: 'device', answers: 'check' }
+const ICONS: Record<StepId, IconId> = { people: 'people', intake: 'radio', phones: 'device', answers: 'check' }
 
 const narrow = window.matchMedia('(max-width: 700px)')
 const useNarrow = () => useSyncExternalStore((changed) => { narrow.addEventListener('change', changed); return () => narrow.removeEventListener('change', changed) }, () => narrow.matches)

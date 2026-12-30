@@ -17,7 +17,7 @@ const alarm = (more: Partial<ServerAlarm> = {}): ServerAlarm => ({
 const me = { person: { id: 'p', name: 'Muster Eva' }, alarms_open: [alarm()] } as unknown as Me
 const station = (more: Partial<CrewApi> = {}) => ({ me: async () => me, alarms: async () => [alarm()], signIn: async () => undefined, signOut: async () => undefined, ...more }) as unknown as CrewApi
 /** what the station itself says to a session that ended */
-const signedOut = async () => { throw new ApiError(401, 'Nicht angemeldet') }
+const signedOut = async () => { throw new ApiError(401, 'Nicht angemeldet', 'signed_out') }
 /** the station's requests, answered by whatever stands before it */
 const answersWith = (status: number, body: string) => vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status })))
 const unreached = async () => { throw new ApiError(0, '') }
@@ -82,7 +82,7 @@ describe('what the member\'s part knows', () => {
   })
 
   it.each([
-    ['the station', '{"detail":"Nicht angemeldet"}', true],
+    ['the station', '{"detail":{"code":"signed_out","message":"Nicht angemeldet"}}', true],
     ['a proxy', 'Unauthorized', false], ['a proxy with JSON', '{"detail":"Unauthorized"}', false], ['a login page', '<html><body>Login</body></html>', false],
   ])('a 401 of /me from %s ends the sign-in and the ringing only if it is the station\'s own', async (_, body, ends) => {
     setSignInMark('m')
@@ -92,6 +92,25 @@ describe('what the member\'s part knows', () => {
     await store.refresh()
     expect(part.stop).toHaveBeenCalledTimes(ends ? 1 : 0)
     expect([store.get().out, isMemberPhone(), store.get().reached]).toEqual([ends, !ends, ends])
+  })
+
+  it('keeps everything and lets the phone ring when the station does not know the sign-in', async () => {
+    setSignInMark('m')
+    const { part } = phonePart()
+    const api = station()
+    const store = createCrewStore(api, part)
+    await store.refresh()
+    api.me = async () => { throw new ApiError(401, '', 'session_unknown') }
+    await store.refresh()
+    expect(part.stop).not.toHaveBeenCalled()
+    expect(store.get()).toMatchObject({ out: false, unknown: true, me, alarms: [{ id: 'a' }] })
+    // a used link must not make it silent either
+    api.signIn = async () => { throw new ApiError(410, '') }
+    await expect(store.signIn('used')).rejects.toMatchObject({ status: 410 })
+    expect(part.stop).not.toHaveBeenCalled()
+    api.signIn = async () => { api.me = async () => me; return new Response() }
+    expect(await store.signIn('new')).toBe(0)
+    expect(store.get()).toMatchObject({ unknown: false, me })
   })
 
   it('stays signed in when another route says «Nicht angemeldet» and /me does not', async () => {
@@ -109,7 +128,7 @@ describe('what the member\'s part knows', () => {
     answersWith(401, 'Unauthorized')
     await store.signOut()
     expect(store.get()).toMatchObject({ out: true, ending: true })
-    answersWith(401, '{"detail":"Nicht angemeldet"}')
+    answersWith(401, '{"detail":{"code":"signed_out","message":"Nicht angemeldet"}}')
     await store.refresh()
     expect(store.get()).toMatchObject({ out: true, ending: false })
   })
@@ -122,7 +141,7 @@ describe('what the member\'s part knows', () => {
     const old = store.refresh()
     await vi.waitFor(() => expect(answers).toHaveLength(1))
     await store.signIn('invite')
-    refuse(new ApiError(401, 'Nicht angemeldet'))
+    refuse(new ApiError(401, 'Nicht angemeldet', 'signed_out'))
     await old
     expect(store.get()).toMatchObject({ out: false, me })
   })
@@ -269,7 +288,7 @@ describe('what the member\'s part knows', () => {
     const old = store.refresh()
     await vi.waitFor(() => expect(asked).toBe(true))
     setSignInMark('next')
-    refuse(new ApiError(401, 'Nicht angemeldet'))
+    refuse(new ApiError(401, 'Nicht angemeldet', 'signed_out'))
     await old
     expect(signInMark()).toBe('next')
   })
@@ -423,7 +442,7 @@ describe('what the member\'s part knows', () => {
     const store = createCrewStore(station({ answer: vi.fn() }), part)
     await store.refresh()
     await store.answer('a', 'not_coming')
-    expect(part.answer).toHaveBeenCalledWith({ alarmId: 'a', answer: 'not_coming', at: expect.any(String) })
+    expect(part.answer).toHaveBeenCalledWith({ alarmId: 'a', answer: 'not_coming' })
     expect(store.get().alarms[0]).toMatchObject({ answer: 'not_coming', unsent: true })
   })
 
@@ -433,6 +452,6 @@ describe('what the member\'s part knows', () => {
     heard.alarm({ id: 'a' } as never)
     await vi.waitFor(() => expect(store.get().called).toEqual({ id: 'a', n: 1 }))
     heard.message({ id: 'of-the-sender' } as never)
-    await vi.waitFor(() => expect(store.get().called).toEqual({ id: null, n: 2 }))
+    await vi.waitFor(() => expect(store.get().called).toEqual({ id: null, page: 'messages', n: 2 }))
   })
 })

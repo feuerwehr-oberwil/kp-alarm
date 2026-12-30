@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react'
-import { Icon } from '../lib/icons'
+import { Icon, type IconId } from '../lib/icons'
 
 /** Shared empty state for destination surfaces (a modal/panel you navigated to that is genuinely empty).
  * EmptyState is for a list with nothing in it yet. */
 export function EmptyState({ icon, title, sub, action, className }: {
-  icon?: string
+  icon?: IconId
   title: string
   sub?: string
   action?: ReactNode

@@ -16,9 +16,10 @@ import { crewApi } from './api'
 import { CrewContext, useCrew, type Crew } from './context'
 import { Door } from './Door'
 import { EventsScreen } from './Events'
-import { Home } from './Home'
+import { AlarmsScreen, Home } from './Home'
 import { MessagesScreen } from './Messages'
 import { PeopleScreen } from './People'
+import { PhoneSheet } from './PhoneSheet'
 import { SettingsScreen } from './Settings'
 import { Setup } from './Setup'
 import { incomingInvite, onInvite, setInvite } from './start'
@@ -26,7 +27,7 @@ import { createCrewStore } from './store'
 
 const AreaEditor = lazy(() => import('./AreaEditor'))
 
-export type Page = 'home' | 'setup' | 'settings' | 'area' | 'events' | 'messages' | 'people'
+export type Page = 'home' | 'setup' | 'settings' | 'area' | 'events' | 'messages' | 'people' | 'alarms' | 'door'
 
 function create(): Crew {
   const phone = crewPhone()
@@ -59,6 +60,8 @@ function Screens() {
   /** something is drawn in the area editor and not saved */
   const [drawn, setDrawn] = useState(false)
   const [heard, setHeard] = useState(0)
+  /** the sheet of this phone: it waits under an alarm, and shows the test alarm that it started */
+  const [phoneOpen, setPhoneOpen] = useState(false)
   const { alarms, now, called } = state
 
   const waiting = asking(alarms, now)
@@ -67,7 +70,7 @@ function Screens() {
   // answer keeps the screen: another one stands above it as «Weiterer Alarm», the messages wait under it.
   if (called && called.n !== heard) {
     setHeard(called.n)
-    if (called.id === null) setPage('messages')
+    if (called.page) setPage(called.page)
     if (!looked || !waiting.includes(looked)) setLooking(called.id)
   }
   const alarm = looked ?? waiting.find((a) => !aside.includes(a.id))
@@ -75,6 +78,10 @@ function Screens() {
 
   useResumingPoll(state.ready && (!state.out || state.ending), store.refresh, { pollMs: alarms.some((a) => isOpen(a, now)) ? POLL.alarm : POLL.quiet, resumeGapMs: 1_000 })
   const closeArea = () => { setDrawn(false); setPage('settings') }
+  // ⚠️ only a touch proves that somebody sees the alarm: its ring ends with it, and no repeat rings any more. An alarm
+  // that comes to an open page lies there perhaps without anybody
+  const seen = (alarmId: string) => void phone?.opened({ alarmId }).catch(() => undefined)
+  const look = (id: string) => { setLooking(id); seen(id) }
   const leave = async () => {
     if (alarm) { setAside((old) => [...old, alarm.id]); setLooking(null); return }
     if (page !== 'area') return setPage('home')
@@ -85,13 +92,13 @@ function Screens() {
   useScreenBack(alarm || page !== 'home' ? () => void leave() : undefined)
 
   if (!state.ready) return <Splash />
-  if (invite || (!state.me && !alarm)) return <Door invite={invite} onInvite={setInvite} onIn={() => setPage(phone ? 'setup' : 'home')} />
-  const Screen = page === 'home' || page === 'settings' || page === 'area' || page === 'setup' || !state.me ? null
+  if (invite || (!alarm && (!state.me || page === 'door'))) return <Door invite={invite} onInvite={setInvite} onIn={() => setPage(phone ? 'setup' : 'home')} onBack={state.me ? () => { setInvite(''); setPage('home') } : undefined} />
+  const Screen = page === 'home' || page === 'settings' || page === 'area' || page === 'setup' || page === 'alarms' || page === 'door' || !state.me ? null
     : { events: EventsScreen, messages: MessagesScreen, people: PeopleScreen }[page]
   return (
     <>
       {alarm && (
-        <AlarmScreen key={alarm.id} alarm={alarm} other={waiting.find((a) => a.id !== alarm.id)} onOther={setLooking} onBack={() => void leave()}
+        <AlarmScreen key={alarm.id} alarm={alarm} other={waiting.find((a) => a.id !== alarm.id)} onOther={look} onSeen={() => seen(alarm.id)} onBack={() => void leave()}
           // the answered alarm stays on the screen; a heard test has nothing more to say
           onAnswer={(answer) => { if (alarm.test) void leave(); else setLooking(alarm.id); return store.answer(alarm.id, answer) }} />
       )}
@@ -100,9 +107,11 @@ function Screens() {
         {page === 'setup' && <Setup onDone={() => setPage('home')} />}
         {page === 'area' && state.me && <Suspense fallback={<Splash />}><AreaEditor onBack={() => void leave()} onSaved={closeArea} onDrawn={setDrawn} /></Suspense>}
         {page === 'settings' && state.me && <SettingsScreen onBack={() => setPage('home')} onArea={() => setPage('area')} />}
+        {page === 'alarms' && <AlarmsScreen onBack={() => setPage('home')} onAlarm={look} />}
         {Screen && <Screen onBack={() => setPage('home')} />}
       </div>
-      {page === 'home' && !alarm && <Home onOpen={setPage} onAlarm={setLooking} />}
+      {page === 'home' && !alarm && <Home onOpen={setPage} onAlarm={look} onPhone={() => setPhoneOpen(true)} />}
+      <PhoneSheet open={phoneOpen && page === 'home' && !alarm} onClose={() => setPhoneOpen(false)} />
     </>
   )
 }

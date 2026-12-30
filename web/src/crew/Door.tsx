@@ -13,24 +13,34 @@ import { station } from '../lib/station'
 import { confirmDialog, toast } from '../lib/ui'
 import { AppRows } from '../native/AppRows'
 import { attempt, useCrew } from './context'
+import { LinkByMail } from './LinkByMail'
 import { inviteIn, personalLink } from './start'
 import s from './Crew.module.css'
 
 const StationScan = lazy(() => import('../native/StationScan').then((m) => ({ default: m.StationScan })))
 
-/** `invite` = the one of the personal link somebody opened, '' = none. */
-export function Door({ invite, onInvite, onIn }: { invite: string; onInvite: (invite: string) => void; onIn: () => void }) {
+/** The store that this device can use; both where it is no phone. */
+const isAndroid = /android/i.test(navigator.userAgent)
+// an iPad calls itself a Mac
+const isApple = /iphone|ipad/i.test(navigator.userAgent) || (/macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
+
+/** `invite` = the one of the personal link somebody opened, '' = none. `onBack`: a member is there, and their page too. */
+export function Door({ invite, onInvite, onIn, onBack }: { invite: string; onInvite: (invite: string) => void; onIn: () => void; onBack?: () => void }) {
   const { state, store, phone } = useCrew()
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState('')
   const C = crewText()
   const { play_store_url: play, app_store_url: apple } = station()
+  const stores = [play && !isApple && { url: play, label: C.door.getAndroid }, apple && !isAndroid && { url: apple, label: C.door.getApple }].filter((store) => !!store)
 
   if (!invite) {
-    if (state.out) {
+    if (state.out || state.unknown || onBack) {
       return (
-        <NoticePage role="status" warn={false} title={C.door.noLinkTitle} hint={[problem, phone ? C.door.noLinkApp : C.door.noLink]}>
+        <NoticePage role="status" warn={false} title={onBack ? C.door.againTitle : C.door.noLinkTitle} hint={[problem, phone ? C.door.noLinkApp : C.door.noLink]}>
           {phone && <LinkField onInvite={onInvite} />}
+          <h2 className={s.mailTitle}>{C.door.mail}</h2>
+          <LinkByMail />
+          {onBack && <Button size="lg" block onClick={onBack}>{C.back}</Button>}
           <AppRows />
         </NoticePage>
       )
@@ -75,14 +85,13 @@ export function Door({ invite, onInvite, onIn }: { invite: string; onInvite: (in
       ) : (
         <>
           <ol className={s.steps}>{C.door.appSteps.map((step) => <li key={step}>{fillTemplate(step, { app: brand.name })}</li>)}</ol>
-          <Button variant="primary" size="lg" block onClick={() => void attempt(async () => { await navigator.clipboard.writeText(personalLink(invite)); toast(C.settings.copied, { tone: 'success' }) })}>{C.door.copyLink}</Button>
-          {play && <a className="ip-btn lg block" href={play}>{C.door.getAndroid}</a>}
-          {apple && <a className="ip-btn lg block" href={apple}>{C.door.getApple}</a>}
+          {stores.map(({ url, label }) => <a key={url} className="ip-btn lg block primary" href={url}>{label}</a>)}
+          <Button variant={stores.length ? 'secondary' : 'primary'} size="lg" block onClick={() => void attempt(async () => { await navigator.clipboard.writeText(personalLink(invite)); toast(C.settings.copied, { tone: 'success' }) })}>{C.door.copyLink}</Button>
           <Button size="lg" block disabled={busy} onClick={() => void signIn()}>{busy ? C.door.signingIn : C.door.browser}</Button>
           <p className="ip-hint">{C.door.browserNote} <a href="/datenschutz">{C.settings.privacy}</a></p>
         </>
       )}
-      {state.me && <Button size="lg" block disabled={busy} onClick={() => onInvite('')}>{C.back}</Button>}
+      {onBack && <Button size="lg" block disabled={busy} onClick={onBack}>{C.back}</Button>}
     </main>
   )
 }

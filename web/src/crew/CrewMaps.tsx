@@ -1,4 +1,4 @@
-// The two still maps of the member's part. A chunk of its own (MapLibre): the words of an alarm
+// The still maps of the member's part. A chunk of its own (MapLibre): the words of an alarm
 // never wait for it.
 import { useMemo } from 'react'
 import type { MultiPolygon } from 'geojson'
@@ -29,11 +29,30 @@ export function PlaceMap({ at }: { at: [number, number] }) {
   )
 }
 
+const boundsOf = (area: MultiPolygon) => bounds(area.coordinates.map((p): Area[number] => p[0].map(([lng, lat]): LngLat => [lng, lat])))
+
+/** The whole area of the station for an alarm without a point: its boundary and no pin, so that it does not look like a place. */
+export function AreaMap({ area }: { area: MultiPolygon }) {
+  const night = useNightTheme()
+  const style = useMemo(() => mapStyle(night), [night])
+  const box = useMemo(() => boundsOf(area), [area])
+  if (!box) return null
+  return (
+    <Map initialViewState={{ bounds: box, fitBoundsOptions: { padding: 16 } }} mapStyle={style} locale={mapLocale()} attributionControl={false}
+      dragRotate={false} touchPitch={false} style={FILL}>
+      <Source id="area" type="geojson" data={area}>
+        <Layer id="area-line" type="line" paint={{ 'line-color': themeToken('--ink-dim', '#424d5e'), 'line-width': 2, 'line-dasharray': [2, 2] }} />
+      </Source>
+      <QuietAttributionControl />
+    </Map>
+  )
+}
+
 /** The member's area behind the status: green while available, grey while away. */
 export function TownMap({ area, available }: { area: MultiPolygon; available: boolean }) {
   const night = useNightTheme()
   const style = useMemo(() => quietStyle(night, false), [night])
-  const box = useMemo(() => bounds(area.coordinates.map((p): Area[number] => p[0].map(([lng, lat]): LngLat => [lng, lat]))), [area])
+  const box = useMemo(() => boundsOf(area), [area])
   const color = available ? themeToken('--green-strong', '#0f6a37') : themeToken('--ink-faint', '#556071')
   if (!box) return null
   return (

@@ -6,8 +6,8 @@ import { crewText } from '../config/copy'
 import { cx } from '../lib/cx'
 import { fillTemplate } from '../lib/format'
 import { Icon } from '../lib/icons'
-import { onIphone, type CrewCheck } from '../lib/native/crewPhone'
-import { CHECKS } from './phoneReady'
+import { onIphone, type CrewCheck, type CrewExtraCheck } from '../lib/native/crewPhone'
+import { checksOf } from './phoneReady'
 import { attempt, useCrew } from './context'
 import { TestAlarm } from './TestAlarm'
 import { readArea } from './myArea'
@@ -18,8 +18,13 @@ export function Setup({ onDone }: { onDone: () => void }) {
   const { state, store, phone, api } = useCrew()
   // the steps of this visit, fixed at its start: an allowed one must not renumber the others
   // a new sign-in deleted the area while the permission stayed, so the place counts only with an area
-  const [steps] = useState(() => CHECKS.filter((c) => !state.phone?.checks[c.id] || (c.id === 'location' && !state.phone.area.on)))
+  const [steps] = useState(() => {
+    const now = state.phone
+    return now ? checksOf(now, onIphone()).filter((c) => !now.checks[c.id] || (c.id === 'location' && !now.area.on)) : []
+  })
   const [at, setAt] = useState(0)
+  const [before] = useState(() => new Set(state.alarms.map((a) => a.id)))
+  const tested = state.alarms.some((a) => a.test && a.received && !before.has(a.id))
   const area = useFetched(() => readArea(api, state.me?.home_area_version ?? null))
   const C = crewText()
   if (!phone || !state.phone) return null
@@ -31,7 +36,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
   const hint = step?.id === 'location' ? (!allowed ? C.setup.always : area.data && !area.data.own ? C.setup.ownArea : null)
     : state.phone.xiaomi && (step?.id === 'notifications' || step?.id === 'battery') ? C.setup.xiaomi[step.id] : null
 
-  const allow = async (what: CrewCheck) => {
+  const allow = async (what: CrewCheck | CrewExtraCheck) => {
     let noArea = false
     const ok = await attempt(async () => {
       // no question about what is allowed already
@@ -58,7 +63,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
       ) : step ? (
         <>
           <h1 className={s.pageTitle}>{C.setup.steps[step.id].title}</h1>
-          <p className={s.lead}>{C.setup.steps[step.id].text}</p>
+          <p className={s.lead}>{step.id === 'notifications' && onIphone() ? C.setup.iphoneAnswer : C.setup.steps[step.id].text}</p>
           <p className={s.why}>{C.setup.steps[step.id].why}</p>
           {hint && <p className={s.lead}>{hint}</p>}
           <div className={s.foot}>
@@ -71,7 +76,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
           <h1 className={s.pageTitle}>{C.test.title}</h1>
           <p className={s.why}>{C.test.why}</p>
           <TestAlarm phone={state.phone} />
-          <div className={s.foot}><Button size="lg" block onClick={onDone}>{C.setup.done}</Button></div>
+          <div className={s.foot}><Button size="lg" block variant={tested ? 'primary' : 'secondary'} onClick={onDone}>{tested ? C.setup.done : C.setup.withoutTest}</Button></div>
         </>
       )}
     </main>
