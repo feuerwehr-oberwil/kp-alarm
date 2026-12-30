@@ -521,8 +521,10 @@ async def run(
     db: AsyncSession, *, release: Release | None = None, decision: roster.Decision | None = None
 ) -> dict[str, Any]:
     """Read every kind once and record the outcome (``door_states``). One bad file does not stop the others.
-    ``decision``: read the roster once more, with an admin's word about one of its entries. Commits. Returns ``{kind: {state, reason, code, numbers, group, count, generated_at, at, used, sha256}}``: ``used`` is the
-    checksum of the file in use and ``at`` when it came; ``sha256`` names a held one."""
+    ``decision``: read the roster once more, with an admin's word about one of its entries. Commits.
+
+    Returns ``{kind: {state, reason, code, numbers, group, count, generated_at, at, used, sha256}}``: ``used`` is
+    the checksum of the file in use and ``at`` when it came; ``sha256`` names a held one."""
     if not index.configured():
         raise ValueError("no station index configured")
     door = await db.get(DoorState, doors.PEOPLE, populate_existing=True)

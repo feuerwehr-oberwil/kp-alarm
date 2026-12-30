@@ -10,7 +10,7 @@ tap counts at once, and the fence takes over when the phone next crosses it.
 import hashlib
 import uuid
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import status
 from sqlalchemy import delete, select
@@ -34,6 +34,8 @@ from .schemas import (
 )
 
 MAX_ABSENCES = 50
+#: A phone that did not hear our answer says the same again within this time.
+KEEP_EARLY = timedelta(hours=1)
 
 
 def resolve(row: Status | None, absences: list[Absence], *, fence: bool, now: datetime) -> StatusOut:
@@ -149,8 +151,9 @@ async def put(db: AsyncSession, member: Member, body: StatusIn) -> None:
     # The tap and the fence can write their first word at the same moment.
     await db.execute(insert(Status).values(person_id=member.person.id).on_conflict_do_nothing())
     row = await db.get_one(Status, member.person.id, with_for_update=True, populate_existing=True)
-    what = f"{body.source} {body.available} {body.until}"
-    at, row.early = press.moment(row.early, what, body.at, datetime.now(UTC))
+    at, early = press.moment(row.early, body.source, body.at, datetime.now(UTC))
+    # ⚠️ Only the last one of each source, without its «in» or «out»: no history of comings and goings.
+    row.early = list({entry[0].split()[0]: entry for entry in early}.values())
     if body.source == "manual":
         if press.wins(at, body.available, row.manual_at, row.manual):
             row.manual, row.manual_until, row.manual_at = body.available, body.until, at
@@ -176,8 +179,13 @@ async def drop_absence(db: AsyncSession, member: Member, absence_id: uuid.UUID) 
 
 
 async def prune(db: AsyncSession) -> None:
-    """Delete absences that are over. The caller commits."""
+    """Delete absences that are over, and what is kept of a clock that runs ahead (``put``). The caller commits."""
     await execute_dml(
         db,
         delete(Absence).where(Absence.ends_at < datetime.now(UTC)).execution_options(synchronize_session=False),
     )
+    old = (datetime.now(UTC) - KEEP_EARLY).isoformat()
+    ahead = select(Status).where(Status.early != []).with_for_update().execution_options(populate_existing=True)
+    for row in await db.scalars(ahead):
+        row.early = [entry for entry in row.early if entry[1] > old]
+    await db.flush()
