@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import outbox
-from ..models import Outbox
+from ..models import Outbox, Snapshot
 from ..refusals import Refusal
 from ..settings import settings
 from ..station import changes, files, index
@@ -26,8 +26,10 @@ REMIND_HOURS = range(18, 21)
 async def _mine(db: AsyncSession, person_id: uuid.UUID) -> list[tuple[dict[str, Any], str]]:
     """The person's events as the file has them, by start, each with their own note."""
     file = await files.stored(db, "agenda")
-    if file is None:
-        return []
+    return _events_of(file, person_id) if file else []
+
+
+def _events_of(file: Snapshot, person_id: uuid.UUID) -> list[tuple[dict[str, Any], str]]:
     me = {e for e, p in file.people.items() if p == str(person_id)}
     mine = [
         (event, "\n".join(n["text"] for n in event["notes"] if n["external_id"] in me))
@@ -71,25 +73,27 @@ async def remind(db: AsyncSession) -> None:
         return
     if (mark := await outbox.restored(db)) and changes.local(mark.last_attempt).date() == here.date():
         return
-    tomorrow = here.date() + timedelta(days=1)
-    events = {
-        f"reminder:{e['uid']}": e
-        for e in file.doc["events"]
-        if not e["cancelled"] and changes.start_of(e).date() == tomorrow
-    }
+    events = {f"reminder:{e['uid']}": e for e in file.doc["events"] if _is_tomorrow(e, here)}
     done = set(await db.scalars(select(Outbox.key).where(Outbox.key.in_(events)).distinct()))
     who = await files.on_roster(db, file.people)
     until = here.replace(hour=REMIND_HOURS.stop, minute=0, second=0, microsecond=0)
     for key, event in events.items():
-        if key in done:
-            continue
-        said = {}
-        for person_id in {who[e] for e in event["people"] if e in who}:
-            notes = [n["text"] for n in event["notes"] if who.get(n["external_id"]) == person_id]
-            said[person_id] = outbox.Words(
-                f"Morgen: {event['title']}", "\n".join([changes.when_and_where(event), *notes])
-            )
-        await outbox.add(db, key, said, page="events", until=until)
+        if key not in done:
+            said = dict.fromkeys({who[e] for e in event["people"] if e in who}, outbox.Words())
+            await outbox.add(db, key, said, page="events", until=until)
+
+
+def _is_tomorrow(event: dict[str, Any], now: datetime) -> bool:
+    tomorrow = changes.local(now).date() + timedelta(days=1)
+    return not event["cancelled"] and changes.start_of(event).date() == tomorrow
+
+
+def reminder(file: Snapshot, uid: str, person_id: uuid.UUID, now: datetime) -> outbox.Words | None:
+    """Its words by the file in use; None when the Termin is not tomorrow any more, or this person not invited."""
+    event, note = next((mine for mine in _events_of(file, person_id) if mine[0]["uid"] == uid), (None, ""))
+    if event is None or not _is_tomorrow(event, now):
+        return None
+    return outbox.Words(f"Morgen: {event['title']}", "\n".join(filter(None, (changes.when_and_where(event), note))))
 
 
 async def of_person(db: AsyncSession, person_id: uuid.UUID) -> list[EventOut]:

@@ -448,10 +448,10 @@ async def _take(
         KINDS[kind].carry(old.doc, old.people, doc, who, now)
     if kind == "agenda":
         try:
-            async with db.begin_nested():
-                await changes.tell(db, old, new.provider, doc, who)
-        except Exception as e:  # noqa: BLE001 – the file counts, whatever becomes of the notices
-            logger.error("Changes of Termine not told: %s", type(e).__name__)
+            await changes.tell(db, old, new.provider, doc, who)
+        except Exception as e:  # noqa: BLE001 – the old file stays, so the next run finds the same changes
+            logger.error("Changes of Termine not stored: %s", type(e).__name__)
+            raise RefusedError("unreadable", "the changes of its Termine could not be stored") from None
     row = old or Snapshot(kind=kind)
     row.provider, row.generated_at, row.doc = new.provider, new.generated_at, doc
     row.people = {**who, **dict.fromkeys(unclear & KINDS[kind].ids(doc))}

@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import DBAPIError
 
-from app import main, outbox, ringing
+from app import main, ringing
 from app.admin import auth as admin_auth
 from app.models import Alarm, Device, Receipt
 from app.sending import book
@@ -974,5 +974,5 @@ async def test_a_message_of_a_program_reaches_the_phones_once(client, google, mo
     for _ in range(2):
         r = await client.post("/api/station/messages", json=notice, headers=bearer(key_of("wall")))
         assert r.status_code == 201
-        await outbox.tick(ringing.sender())
+        await google.quiet()
     assert google.took() == [("anna", "message"), ("beat", "message")]

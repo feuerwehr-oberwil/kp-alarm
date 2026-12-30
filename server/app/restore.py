@@ -133,11 +133,14 @@ DO $$ BEGIN IF ({_TABLES}) > 0 THEN RAISE EXCEPTION 'the database has tables'; E
 def after(copied: datetime) -> str:
     """What a restored database must not bring back, and the mark on it. No push of the copy goes out, also no Mitteilung,
     no phone rings again for its alarms, and no notice comes about them. The lost server may have told members of their Termine since: the
-    first file with Termine tells nothing, and there is no reminder on this day. ⚠️ Whole names: the dump clears the search path."""
+    first file with Termine tells nothing, and there is no reminder on this day. ⚠️ Whole names: the dump clears the search path. And only
+    what the oldest copy has too, or a look before."""
     return f"""
 UPDATE public.send_pushes SET outcome = 'expired' WHERE outcome = 'pending';
 UPDATE public.send_alarms SET due_at = NULL, data = data || '{{"check_at": null, "rings": 1}}';
-UPDATE public.outbox SET state = 'expired', title = '', text = '', before = '{{}}' WHERE state IN ('waiting', 'sending');
+DO $$ BEGIN IF to_regclass('public.outbox') IS NOT NULL THEN
+  UPDATE public.outbox SET state = 'expired', title = '', text = '', before = '{{}}' WHERE state IN ('waiting', 'sending');
+END IF; END $$;
 DELETE FROM public.admin_sessions;
 DELETE FROM public.admin_links;
 DELETE FROM public.invites WHERE used_at IS NULL;

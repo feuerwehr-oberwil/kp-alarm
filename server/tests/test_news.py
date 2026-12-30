@@ -3,19 +3,36 @@
 import asyncio
 from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
 from sqlalchemy import select, text, update
 
-from app import outbox, restore, ringing
+from app import main, outbox, quiet, restore, ringing
 from app.crew import agenda, calendar
 from app.crew.schemas import EventOut
-from app.models import Outbox
+from app.db import sessions
+from app.models import Device, Outbox, Person
+from app.sending import sender as sending
 from app.station import changes, files, index
 from tests.google import decrypt
-from tests.support import SOURCE_KEY, bearer, configure, group, publish, read_files, set_groups, sign_in, until
-from tests.test_intake import fire
+from tests.support import (
+    SOURCE_KEY,
+    as_restored,
+    bearer,
+    configure,
+    group,
+    publish,
+    read_files,
+    set_groups,
+    sign_in,
+    until,
+)
+from tests.test_intake import fire, later
+from tests.test_rings import iphone  # noqa: F401 – a fixture
 
 ZURICH = ZoneInfo("Europe/Zurich")
 #: a Monday at noon
@@ -33,13 +50,9 @@ def clock(monkeypatch):
         def now(cls, tz=None):
             return cls.shown.astimezone(tz)
 
-    for module in (agenda, changes, files, index, outbox):
+    for module in (agenda, changes, files, index, outbox, quiet):
         monkeypatch.setattr(module, "datetime", Clock)
     return Clock
-
-
-async def _send() -> None:
-    await outbox.tick(ringing.sender())
 
 
 def _got(google) -> dict[str, list[tuple[str, str]]]:
@@ -88,7 +101,7 @@ async def test_who_left_is_named_and_the_others_get_the_message(officer, google,
     # Carla leaves between the writing and the sending, Anna is switched off by an admin
     village["carla"].is_active = False
     await db.commit()
-    await _send()
+    await google.quiet()
     assert set(_got(google)) == {"anna"}
     people = (await officer.get(f"/api/crew/messages/{sent['id']}/answers")).json()["people"]
     assert {p["name"]: p["push"] for p in people} == {"Muster Anna": "sent", "Muster Carla": "left"}
@@ -98,7 +111,7 @@ async def test_who_is_switched_off_gets_nothing(officer, google, village, db):
     village["anna"].rings = False
     await db.commit()
     await _write(officer)
-    await _send()
+    await google.quiet()
     assert set(_got(google)) == {"beat", "carla"}
     assert sorted((await _states(db))["message"]) == ["sent", "sent", "switched_off"]
 
@@ -106,43 +119,143 @@ async def test_who_is_switched_off_gets_nothing(officer, google, village, db):
 async def test_a_message_waits_through_a_restart_and_goes_once(officer, google):
     await _write(officer)
     await google.restart()
-    await asyncio.gather(_send(), _send())  # two processes, as during a deploy
-    await _send()
+    await asyncio.gather(google.quiet(), google.quiet())  # two processes, as during a deploy
+    await google.quiet()
     assert {phone: len(said) for phone, said in _got(google).items()} == {"anna": 1, "beat": 1, "carla": 1}
+
+
+@pytest.mark.parametrize("change", ["left", "switched off", "muted", "signed out", "too late"])
+async def test_the_database_is_asked_right_before_a_push(officer, google, village, db, monkeypatch, change):
+    """The sender read the phones before, and the row is claimed already."""
+    await _write(officer)
+    await ringing.sender()._read()
+    look, asked = quiet._words, []
+
+    async def late(session, row, now):
+        return await look(session, row, now + timedelta(days=2 if change == "too late" else 0))
+
+    phones = quiet._phones
+
+    async def then(session, person_id):
+        found = await phones(session, person_id)
+        if person_id == village["anna"].id and not asked:  # between the first look and the push
+            asked.append(person_id)
+            async with sessions.begin() as other:
+                anna = await other.get(Person, person_id)
+                phone = await other.get(Device, "phone-anna")
+                if change == "left":
+                    anna.is_active = False
+                elif change == "switched off":
+                    anna.rings = False
+                elif change == "muted":
+                    phone.muted = True
+                elif change == "signed out":
+                    await other.delete(phone)
+        return found
+
+    monkeypatch.setattr(quiet, "_words", late)
+    monkeypatch.setattr(quiet, "_phones", then)
+    await google.quiet()
+    assert "anna" not in _got(google)
+
+
+async def test_a_gateway_between_google_and_us_doubles_no_push(officer, google, db):
+    google.answers = {"anna": [(504, {})]}
+    await _write(officer)
+    await google.quiet()
+    assert set(_got(google)) == {"beat", "carla"}
+    assert sorted((await _states(db))["message"]) == ["sent", "sent", "unsure"]
+
+
+async def test_slow_quiet_pushes_hold_up_no_alarm_and_no_repeat(
+    officer,
+    client,
+    iphone,  # noqa: F811
+    google,
+    monkeypatch,
+):
+    """Not by the places at Google, nor by the last step of the database."""
+    google.hangs = {"beat", "carla"}
+    monkeypatch.setattr(sending, "BACKGROUND", 0)
+    for _ in range(quiet.LOT):
+        await _write(officer)
+    slow = asyncio.create_task(google.quiet())
+    await until(lambda: [m["token"] for m in google.messages] == ["token-anna"])
+    google.messages.clear()
+    free = iphone._places._free
+    assert (await client.put("/api/intake/alarms/A-1", json=fire("RIC-1"), headers=bearer(SOURCE_KEY))).is_success
+    await asyncio.wait_for(google.settled(), 1)
+    assert google.rings() == [("anna", 1)]
+    later(monkeypatch, 36)
+    await iphone.take()
+    await asyncio.wait_for(google.settled(), 1)
+    assert google.rings() == [("anna", 2)] and iphone._places._free == free and not slow.done()
+    google.hangs = set()
+    await slow
+
+
+async def test_the_end_of_the_server_hands_the_alarms_over_first(officer, google, monkeypatch):
+    """Also while the last write of the quiet pushes hangs."""
+    handed_over = asyncio.Event()
+
+    async def idle(*_: object) -> None:
+        await asyncio.Future()
+
+    async def stop() -> None:
+        handed_over.set()
+
+    def client(**_: object) -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.MockTransport(google._handle))
+
+    monkeypatch.setattr(main.jobs, "run", idle)
+    monkeypatch.setattr(main.heartbeat, "run", idle)
+    monkeypatch.setattr(main, "every_minute", idle)
+    monkeypatch.setattr(ringing, "stop", stop)
+    monkeypatch.setattr(quiet, "_keep", idle)
+    monkeypatch.setattr(quiet, "SHUTDOWN_S", 0.3)
+    monkeypatch.setattr(quiet, "httpx", SimpleNamespace(AsyncClient=client, Timeout=httpx.Timeout))
+    google.lost = {"anna"}
+    await _write(officer)
+    life = main.lifespan(main.app)
+    await life.__aenter__()
+    await until(lambda: google.messages)
+    end = asyncio.create_task(life.__aexit__(None, None, None))
+    await asyncio.wait_for(handed_over.wait(), 0.2)
+    await asyncio.wait_for(end, 2)
 
 
 async def test_a_push_that_google_may_have_is_never_sent_again(officer, google, db):
     """The answer to Anna's is lost with the process; Google refused Beat's for the moment."""
     google.lost = {"anna"}
     await _write(officer)
-    sending = asyncio.create_task(_send())
+    sending = asyncio.create_task(google.quiet())
     await until(lambda: len(google.messages) == 3)
     sending.cancel()
     await asyncio.gather(sending, return_exceptions=True)
     google.lost = set()
-    await _send()
+    await google.quiet()
     assert {phone: len(said) for phone, said in _got(google).items()} == {"anna": 1, "beat": 1, "carla": 1}
     assert sorted((await _states(db))["message"]) == ["sent", "sent", "unsure"]
 
 
 async def test_a_killed_process_never_doubles_a_push(officer, google, db):
     await _write(officer)
-    await db.execute(update(Outbox).values(state="sending", changed_at=datetime.now(UTC) - outbox.GONE * 2))
+    await db.execute(update(Outbox).values(state="sending", changed_at=datetime.now(UTC) - quiet.GONE * 2))
     await db.commit()
-    await _send()
+    await google.quiet()
     assert _got(google) == {} and (await _states(db))["message"] == ["unsure"] * 3
 
 
 async def test_what_google_did_not_take_is_tried_again(officer, google, db, monkeypatch):
     monkeypatch.setattr("app.sending.sender.SEND_LIMIT_S", 0)
     await _write(officer)
-    await _send()
+    await google.quiet()
     assert _got(google) == {} and (await _states(db))["message"] == ["waiting"] * 3
     monkeypatch.undo()
     configure(monkeypatch, push_mode="live", fcm_service_account=google._account)
     await db.execute(update(Outbox).values(due_at=datetime.now(UTC)))
     await db.commit()
-    await _send()
+    await google.quiet()
     assert set(_got(google)) == {"anna", "beat", "carla"}
 
 
@@ -151,26 +264,20 @@ async def test_an_alarm_goes_before_every_message(officer, client, google, db):
     r = await client.put("/api/intake/alarms/A-1", json=fire("RIC-1"), headers=bearer(SOURCE_KEY))
     assert r.json()["phones"] == 1
     await _write(officer)
-    await _send()
+    await google.quiet()
     assert google.took() == [] and (await _states(db))["message"] == ["waiting"] * 3
     google.hangs = set()
     await google.settled()
     assert google.took() == [("anna", "alarm")]
-    await _send()
+    await google.quiet()
     assert set(_got(google)) == {"anna", "beat", "carla"}
 
 
 async def test_no_message_of_a_copy_goes_out(officer, google, db):
     await _write(officer)
-    await _restore(db)
-    await _send()
+    await as_restored(db)
+    await google.quiet()
     assert _got(google) == {} and (await _states(db))["message"] == ["expired"] * 3
-
-
-async def _restore(db) -> None:
-    for statement in filter(str.strip, restore.after(datetime.now(UTC)).split(";")):
-        await db.execute(text(statement.replace(":", r"\:")))
-    await db.commit()
 
 
 def test_a_restore_marks_the_row_that_the_outbox_reads():
@@ -207,7 +314,7 @@ def read(db, tmp_path, monkeypatch, google, village, clock):
     async def run(*events: dict, state: str = "applied", **how) -> dict[str, list[tuple[str, str]]]:
         configure(monkeypatch, station_index_url=publish(tmp_path, at=clock.shown, agenda=list(events)))
         assert (await read_files(db, **how))["agenda"]["state"] == state
-        await _send()
+        await google.quiet()
         return _got(google)
 
     return run
@@ -216,7 +323,7 @@ def read(db, tmp_path, monkeypatch, google, village, clock):
 async def _evening(db, google) -> dict[str, list[tuple[str, str]]]:
     await agenda.remind(db)
     await db.commit()
-    await _send()
+    await google.quiet()
     return _got(google)
 
 
@@ -303,7 +410,7 @@ async def test_changes_of_the_night_wait_and_are_one_notice_by_the_last_file(rea
     assert await read({**a, "place": "Magazin"}, {**b, "cancelled": True}, *others) == {}
     assert await read({**a, "place": "Schulhaus"}, b, *others) == {}  # Beat's takes place after all
     clock.shown = NOON.replace(hour=7) + timedelta(days=1)
-    await _send()
+    await google.quiet()
     words = "Neu: Di 12.01., 19:00 Uhr, Schulhaus\nBisher: Di 12.01., 19:00 Uhr, Beispielweg 1"
     assert _got(google) == {"anna": [("Verschoben: Übung", words)]}
 
@@ -311,7 +418,7 @@ async def test_changes_of_the_night_wait_and_are_one_notice_by_the_last_file(rea
 async def test_after_a_restore_nothing_is_told_twice(read, db, google, clock):
     a = _termin("a", "1", start=TOMORROW)
     await read(a)
-    await _restore(db)
+    await as_restored(db)
     await db.execute(text("update door_states set last_attempt = :now where door like 'outbox%'"), {"now": NOON})
     await db.commit()
     # the lost server read this file, told of it, and sent the reminder of this evening
@@ -322,12 +429,55 @@ async def test_after_a_restore_nothing_is_told_twice(read, db, google, clock):
     assert list(await read({**a, "place": "Schulhaus"})) == ["anna"]
 
 
-async def test_a_notice_that_fails_does_not_stop_the_file(read, db, monkeypatch):
+async def test_a_notice_that_could_not_be_stored_is_told_by_the_next_run(read, db, google, monkeypatch):
     a = _termin("a", "1", start=TOMORROW)
     await read(a)
-    monkeypatch.setattr(changes, "_change", lambda *_: 1 / 0)
-    assert await read({**a, "place": "Magazin"}) == {}
-    assert (await files.stored(db, "agenda")).doc["events"][0]["place"] == "Magazin"
+    with monkeypatch.context() as broken:
+        broken.setattr(outbox, "add", AsyncMock(side_effect=TimeoutError))
+        assert await read({**a, "place": "Magazin"}, state="refused") == {}
+        assert (await files.stored(db, "agenda")).doc["events"][0]["place"] == "Beispielweg 1"
+        await db.rollback()
+    assert list(await read({**a, "place": "Magazin"})) == ["anna"]
+
+
+async def test_who_is_not_invited_any_more_hears_no_move_but_the_cancellation_of_before(read, clock, google):
+    """All of it in the night, so it waits."""
+    a, b = (_termin(uid, "1", "2", start=TOMORROW) for uid in "ab")
+    c = _termin("c", "1", "2", start=TOMORROW, title="Kurs")
+    others = [_termin(f"o{n}", "1", "2", start=TOMORROW + timedelta(days=30)) for n in range(29)]
+    await read(a, b, c, *others)
+    clock.shown = NOON.replace(hour=23)
+    moved, moved_too = {**a, "place": "Magazin"}, {**b, "place": "Magazin"}
+    off = {**c, "cancelled": True}
+    assert await read(moved, moved_too, off, *others) == {}
+    # Beat is out of both moved ones, and then one of them is cancelled too
+    alone = [{**t, "people": ["1"]} for t in (moved, moved_too, off)]
+    assert await read(*alone, *others) == {}
+    assert await read(alone[0], {**alone[1], "cancelled": True}, alone[2], *others) == {}
+    clock.shown = NOON.replace(hour=7) + timedelta(days=1)
+    await google.quiet()
+    got = _got(google)
+    assert got["beat"] == [("Abgesagt: Kurs", "Di 12.01., 19:00 Uhr, Beispielweg 1")]
+    assert got["anna"][0][0] == "3 Termine geändert"
+
+
+async def test_a_reminder_that_waits_goes_by_the_file_of_now(read, db, google, clock):
+    a, b = _termin("a", "1", "2", start=TOMORROW), _termin("b", "3", start=TOMORROW)
+    others = [_termin(f"o{n}", "1", "2", start=TOMORROW + timedelta(days=30)) for n in range(9)]
+    await read(a, b, *others)
+    clock.shown = NOON.replace(hour=18)
+    await agenda.remind(db)
+    await db.commit()
+    got = await read({**a, "people": ["1"]}, {**b, "cancelled": True}, *others)
+    assert {phone: [title for title, _ in said] for phone, said in got.items()} == {
+        "anna": ["Morgen: Übung"],
+        "carla": ["Abgesagt: Übung"],
+    }
+
+
+def test_a_move_within_the_hour_that_comes_twice_is_told():
+    old, new = (_termin("a", start=datetime(2027, 10, 31, 2, 30, tzinfo=ZURICH, fold=fold)) for fold in (0, 1))
+    assert changes._change(old, new, datetime(2027, 10, 30, tzinfo=UTC))
 
 
 # --- the calendar ---------------------------------------------------------------------------------

@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from sqlalchemy import func, select
 
-from app import outbox, ringing
+from app import ringing
 from app.models import Alarm, DoorState
 from app.sending import book
 from app.sending.tables import SendAlarm, SendPush
@@ -283,7 +283,7 @@ async def test_a_character_that_the_database_does_not_take_stops_nothing(send, c
             assert r.is_success, r.text
         generic = "Alarm" if path == "dispatch" else "Mitteilung"
         await google.settled()
-        await outbox.tick(ringing.sender())
+        await google.quiet()
         assert len(google.messages) == 4
         assert {decrypt(m["data"])["title"] for m in google.messages} == {"Rauch im Keller", generic}
         google.messages.clear()

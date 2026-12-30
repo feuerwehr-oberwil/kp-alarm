@@ -8,7 +8,7 @@ from typing import Any
 import httpx
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from app import ringing
+from app import quiet, ringing
 from app.sending.sender import Sender
 from app.settings import settings
 from tests.support import PAYLOAD_KEY
@@ -76,6 +76,10 @@ class Google:
                 task.cancel()
             await sender._client.aclose()
             await sender.store.close()
+
+    async def quiet(self) -> None:
+        """Send the quiet pushes that are due."""
+        await quiet.tick(ringing.sender(), ringing.sender()._client)
 
     async def settled(self) -> None:
         for sender in self.processes:

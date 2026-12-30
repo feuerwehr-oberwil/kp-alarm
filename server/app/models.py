@@ -404,7 +404,7 @@ class MessagePerson(Base):
 
 
 class Outbox(Base):
-    """One quiet push for one person (outbox.py), written in the transaction of what it tells."""
+    """One quiet push for one person (outbox.py, quiet.py), written in the transaction of what it tells."""
 
     __tablename__ = "outbox"
     __table_args__ = (UniqueConstraint("key", "person_id"),)
@@ -413,7 +413,7 @@ class Outbox(Base):
     #: what it tells: ``message:<id>``, ``reminder:<uid of the Termin>``, ``changes:<id>``. Nobody gets one twice
     key: Mapped[str] = mapped_column(String(250), nullable=False)
     person_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), _person_fk(), nullable=False, index=True)
-    #: The words, only until it ended
+    #: The words of a Mitteilung, only until it ended. Those of a Termin are made when it is sent
     title: Mapped[str] = mapped_column(Text, nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
     #: what a tap opens: ``messages`` | ``events``

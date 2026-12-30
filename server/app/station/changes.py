@@ -9,14 +9,13 @@ import uuid
 from collections import defaultdict
 from collections.abc import Mapping
 from datetime import UTC, datetime, time, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import outbox
-from ..db import execute_dml
 from ..models import Outbox, Snapshot
 from ..settings import settings
 
@@ -26,6 +25,16 @@ DAY = range(7, 21)
 _WEEKDAYS = ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So")
 
 Event = dict[str, Any]
+#: ``Snapshot.people``
+Known = Mapping[str, str | None]
+
+
+class _New(NamedTuple):
+    uid: str
+    #: the earlier one of the old and the new start
+    start: datetime
+    text: str
+    said: tuple[str, str]
 
 
 def local(at: datetime) -> datetime:
@@ -47,9 +56,13 @@ def _known(event: Event) -> Event:
     return {k: event[k] for k in ("title", "start", "all_day", "place")}
 
 
+def _start(event: Event) -> datetime:
+    """In UTC: by the clock of the station two moments can look the same when the summer time ends."""
+    return datetime.fromisoformat(event["start"]).astimezone(UTC)
+
+
 def _when(event: Event) -> tuple[bool, Any]:
-    start = start_of(event)
-    return event["all_day"], start.date() if event["all_day"] else start
+    return event["all_day"], start_of(event).date() if event["all_day"] else _start(event)
 
 
 def _place(event: Event) -> str:
@@ -58,7 +71,7 @@ def _place(event: Event) -> str:
 
 def _change(old: Event, new: Event, now: datetime) -> tuple[str, str] | None:
     """What somebody who knows ``old`` has to hear, as title and text. A place that is new or left out is no move."""
-    was, is_ = start_of(old), start_of(new)
+    was, is_ = _start(old), _start(new)
     if was <= now:
         return None
     if new["cancelled"]:
@@ -79,47 +92,61 @@ def _time_to_tell(now: datetime, first: datetime) -> datetime:
     return now if first <= morning else morning
 
 
-async def tell(
-    db: AsyncSession, old: Snapshot | None, provider: str, doc: Event, who: Mapping[str, str | None]
-) -> None:
-    """Queue what changes for each person when ``doc`` replaces ``old``: one notice for all of it. One that still waits
-    is made anew, from what the person knew before it. The caller commits."""
+def _invited(event: Event, people: Known, person_id: uuid.UUID) -> bool:
+    return any(people.get(e) == str(person_id) for e in event["people"])
+
+
+def _news(before: dict[str, Event], doc: Event, people: Known, person_id: uuid.UUID, now: datetime) -> list[_New]:
+    """What this person has to hear by ``doc``, when they know the Termine as in ``before``. A move only for who is still
+    invited: whoever is not, need not come at all."""
+    found = []
+    for event in doc["events"]:
+        was = before.get(event["uid"])
+        if was and (event["cancelled"] or _invited(event, people, person_id)) and (said := _change(was, event, now)):
+            found.append(_New(event["uid"], min(_start(was), _start(event)), "\n".join(said), said))
+    return sorted(found, key=lambda n: n.start)
+
+
+def words(
+    before: dict[str, Event], doc: Event, people: Known, person_id: uuid.UUID, now: datetime
+) -> outbox.Words | None:
+    """The one notice for all of it; None when there is nothing to say any more."""
+    found = _news(before, doc, people, person_id, now)
+    if len(found) > 1:
+        return outbox.Words(f"{len(found)} Termine geändert", "\n\n".join(n.text for n in found))
+    return outbox.Words(*found[0].said) if found else None
+
+
+async def tell(db: AsyncSession, old: Snapshot | None, provider: str, doc: Event, who: Known) -> None:
+    """Queue what changes for each person when ``doc`` replaces ``old``. A notice that still waits becomes part of the
+    new one: the person knows the Termine as they were before both. The caller commits, with the new file."""
     mark = await outbox.restored(db)
     if old is None or (mark and mark.detail.get("agenda")):
         return  # the lost server may have told it already
     now = datetime.now(UTC)
     new: dict[str, Event] = {e["uid"]: e for e in doc["events"]}
-    waiting = select(Outbox).where(Outbox.key.startswith("changes:"), Outbox.state == "waiting")
+    last: dict[str, Event] = {e["uid"]: e for e in old.doc["events"]} if old.provider == provider else {}
+
+    def ended(uid: str, person_id: uuid.UUID) -> bool:
+        """It is cancelled now, and this person was not invited any more."""
+        was = last.get(uid)
+        return bool(was and not was["cancelled"] and new[uid]["cancelled"] and not _invited(was, old.people, person_id))
+
     knew: dict[uuid.UUID, dict[str, Event]] = defaultdict(dict)
+    waiting = select(Outbox).where(Outbox.key.startswith("changes:"), Outbox.state == "waiting")
     for row in await db.scalars(waiting.with_for_update().execution_options(populate_existing=True)):
-        knew[row.person_id] = dict(row.before)
+        known = {uid: e for uid, e in row.before.items() if uid in new and not ended(uid, row.person_id)}
+        knew[row.person_id].update(known)
         await db.delete(row)
     await db.flush()
-    changed = set()
-    for event in old.doc["events"] if old.provider == provider else ():
-        now_is = new.get(event["uid"])
-        if now_is is None or event["cancelled"] or not _change(event, now_is, now):
-            continue
-        changed.add(f"reminder:{event['uid']}")
-        invited = {p for e in event["people"] if (p := old.people.get(e))}
-        if not now_is["cancelled"]:  # who is new there never knew the old one
-            invited &= {p for e in now_is["people"] if (p := who.get(e))}
-        for person_id in map(uuid.UUID, invited):
-            knew[person_id].setdefault(event["uid"], _known(event))
-    if changed:  # its words are wrong now
-        stale = delete(Outbox).where(Outbox.key.in_(changed), Outbox.state == "waiting")
-        await execute_dml(db, stale.execution_options(synchronize_session=False))
+    for uid, event in last.items():
+        if uid in new and not event["cancelled"] and _change(event, new[uid], now):
+            for person_id in {uuid.UUID(p) for e in event["people"] if (p := old.people.get(e))}:
+                knew[person_id].setdefault(uid, _known(event))
 
     run = uuid.uuid4()
     for person_id, before in knew.items():
-        found = {uid: said for uid, was in before.items() if uid in new and (said := _change(was, new[uid], now))}
-        if not found:
-            continue
-        starts = [min(start_of(before[uid]), start_of(new[uid])) for uid in found]
-        if len(found) == 1:
-            ((title, text),) = found.values()
-        else:
-            title, text = f"{len(found)} Termine geändert", "\n\n".join(map("\n".join, found.values()))
-        words = outbox.Words(title, text, {uid: before[uid] for uid in found})
-        due = _time_to_tell(now, min(starts))
-        await outbox.add(db, f"changes:{run}", {person_id: words}, page="events", until=max(starts), due=due)
+        if found := _news(before, doc, who, person_id, now):
+            said = {person_id: outbox.Words(before={n.uid: before[n.uid] for n in found})}
+            due = _time_to_tell(now, found[0].start)
+            await outbox.add(db, f"changes:{run}", said, page="events", until=found[-1].start, due=due)

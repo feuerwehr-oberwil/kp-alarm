@@ -61,7 +61,8 @@ def _hindered(rings: bool, phones: Sequence[Phone]) -> str:
     return SWITCHED_OFF if people.all_muted(phones) else PHONE_DOES_NOT_RING
 
 
-def _device(phone: Phone) -> Device:
+def as_device(phone: Phone) -> Device:
+    """The phone as sending knows it."""
     loud = phone.checks.get("loud") is True
     token = phone.push_token or ""
     return Device(
@@ -135,7 +136,7 @@ class ThisStation:
                 for g in await people.groups(db)
             ),
             people={str(p): rings and p not in muted for p, rings in listed.items()},
-            devices=tuple(_device(d) for d in sorted(phones, key=lambda d: d.id) if d.push_token and not d.muted),
+            devices=tuple(as_device(d) for d in sorted(phones, key=lambda d: d.id) if d.push_token and not d.muted),
             hindered={str(p): why for p, rings in listed.items() if (why := _hindered(rings, theirs[p]))},
             answered=await _answered(db),
         )
@@ -365,7 +366,7 @@ async def end(alarm_id: str, person_id: uuid.UUID, rev: int) -> None:
 async def send_check(phones: Sequence[Phone]) -> dict[str, str]:
     """Ask these phones for their checks, unseen and unheard. Returns phone → ``sent``, ``dead_token`` (the app is
     gone from it), ``failed`` or ``timeout``; {} unless sending is live. A phone answers by registering again."""
-    return await sender().send_check([_device(p) for p in phones if p.push_token])
+    return await sender().send_check([as_device(p) for p in phones if p.push_token])
 
 
 async def _test(device_id: str, person_id: uuid.UUID, expected: str) -> None:

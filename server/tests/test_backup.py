@@ -14,7 +14,17 @@ from app.models import AdminLink, AdminSession, DoorState, Invite, PhoneSession
 from app.sending.sender import _event
 from app.settings import settings
 from tests.sharepoint import AT, SharePoint
-from tests.support import SOURCE_KEY, admin_browser, bearer, browser, configure, invitation, person, sign_in
+from tests.support import (
+    SOURCE_KEY,
+    admin_browser,
+    as_restored,
+    bearer,
+    browser,
+    configure,
+    invitation,
+    person,
+    sign_in,
+)
 from tests.test_intake import fire
 
 NOW = datetime(2026, 7, 15, 2, 0, tzinfo=UTC)
@@ -94,9 +104,7 @@ async def test_a_restored_server_ends_sign_ins_and_says_so_until_an_admin_confir
     phone, admin = await sign_in(db, anna), await admin_browser(db, beat)
     assert (await admin.post("/api/admin/invites", json=invitation(anna))).status_code == 200
     assert (await admin.get("/api/admin/overview")).json()["restored"] is None
-    for statement in filter(str.strip, restore.after(NOW).split(";")):
-        await db.execute(text(statement.replace(":", r"\:")))
-    await db.commit()
+    await as_restored(db)
 
     assert (await admin.get("/api/admin/me")).status_code == 401
     assert await db.scalar(select(func.count()).select_from(AdminLink)) == 0
@@ -105,7 +113,7 @@ async def test_a_restored_server_ends_sign_ins_and_says_so_until_an_admin_confir
 
     admin = await admin_browser(db, beat)
     mark = (await admin.get("/api/admin/overview")).json()["restored"]
-    assert datetime.fromisoformat(mark["copied_at"]) == NOW
+    assert datetime.now(UTC) - datetime.fromisoformat(mark["copied_at"]) < timedelta(minutes=1)
     assert (await browser().delete("/api/admin/restored")).status_code == 401
     assert (await admin.delete("/api/admin/restored")).status_code == 204
     assert (await admin.get("/api/admin/overview")).json()["restored"] is None
@@ -117,9 +125,7 @@ async def test_no_push_of_a_copy_goes_out(client, google, village, db):
     assert r.json()["phones"] == 2
     google.crash()
     await db.execute(text("update send_pushes set until = 0"))
-    for statement in filter(str.strip, restore.after(NOW).split(";")):
-        await db.execute(text(statement.replace(":", r"\:")))
-    await db.commit()
+    await as_restored(db)
     google.hangs = set()
     await ringing.sender().take()
     await ringing.sender()._step(_event("take"))  # as when another alarm has something to do
