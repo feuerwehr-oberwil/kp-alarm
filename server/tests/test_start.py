@@ -26,6 +26,7 @@ async def test_anybody_reads_which_station_this_is(client, monkeypatch):
         "play_store_url": None,
         "app_store_url": None,
         "min_app": None,
+        "mail": False,
         "privacy_contact": None,
         "privacy_hosting": None,
     }
@@ -42,6 +43,10 @@ async def test_anybody_reads_which_station_this_is(client, monkeypatch):
     got = (await client.get("/api/config")).json()
     assert (got["name"], got["accent"], got["center"]) == ("Feuerwehr Musterdorf", "#aa0000", [7.5, 47.5])
     assert (got["play_store_url"], got["privacy_contact"]) == (store, "datenschutz@example.org")
+    configure(
+        monkeypatch, mail_url="https://mail.example.org/send", mail_key="key", public_url="https://alarm.example.org"
+    )
+    assert (await client.get("/api/config")).json()["mail"] is True
     configure(monkeypatch, min_app_ios=7)
     assert (await client.get("/api/config")).json()["min_app"] == {"android": 0, "ios": 7}
 

@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
-from . import backup, brand, heartbeat, jobs, limits, quiet, ringing, web
+from . import backup, brand, heartbeat, jobs, limits, mail, quiet, ringing, web
 from .admin import alarms as admin_alarms
 from .admin import api as admin_api
 from .admin import restored
@@ -107,6 +107,8 @@ class ConfigOut(BaseModel):
     play_store_url: str | None = None
     app_store_url: str | None = None
     min_app: MinAppOut | None = None
+    #: it can send a new personal link by mail
+    mail: bool = False
     privacy_contact: str | None = None
     privacy_hosting: str | None = None
 
@@ -124,6 +126,7 @@ async def config() -> ConfigOut:
         play_store_url=settings.play_store_url or None,
         app_store_url=settings.app_store_url or None,
         min_app=None if oldest == (None, None) else MinAppOut(android=oldest[0] or 0, ios=oldest[1] or 0),
+        mail=mail.available(),
         privacy_contact=settings.privacy_contact or None,
         privacy_hosting=settings.privacy_hosting or None,
     )

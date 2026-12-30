@@ -25,7 +25,7 @@ function isConfig(v: unknown): v is StationConfig {
   const c = v as Partial<Record<keyof StationConfig, unknown>>
   return typeof c.name === 'string' && !!c.name && typeof c.locale === 'string' && LOCALE.test(c.locale)
     && [c.logo_url, c.accent, c.play_store_url, c.app_store_url, c.privacy_contact, c.privacy_hosting].every(textOrNone)
-    && (!c.min_app || isMinApp(c.min_app))
+    && (!c.min_app || isMinApp(c.min_app)) && (c.mail === undefined || typeof c.mail === 'boolean')
     && (!c.center || (Array.isArray(c.center) && c.center.length === 2 && c.center.every(Number.isFinite)))
 }
 

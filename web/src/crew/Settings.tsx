@@ -14,7 +14,7 @@ import { AppRows } from '../native/AppRows'
 import { CheckRows } from './CheckRows'
 import { attempt, useCrew } from './context'
 import { CrewPage } from './CrewPage'
-import { LinkByMail } from './LinkByMail'
+import { byMail, LinkByMail } from './LinkByMail'
 import { readArea } from './myArea'
 import { setMuted } from './mute'
 import { TestAlarm } from './TestAlarm'
@@ -28,7 +28,7 @@ export function SettingsScreen({ onBack, onArea }: { onBack: () => void; onArea:
   const { state, store, phone } = crew
   const C = crewText().settings
   const signOut = async () => {
-    if (await confirmDialog({ message: C.signOutAsk, confirmLabel: C.signOut, danger: true })) await attempt(store.signOut)
+    if (await confirmDialog({ title: C.signOutTitle, message: C.signOutAsk, confirmLabel: C.signOut, danger: true })) await attempt(store.signOut)
   }
   return (
     <CrewPage title={C.title} onBack={onBack}>
@@ -55,7 +55,7 @@ function Privacy() {
   const C = crewText().settings
   return (
     <ListCard>
-      <ListRow lead={<Icon id="people" />} title={C.privacy} sub={C.privacySub} onClick={() => setOpen(true)} />
+      <ListRow lead={<Icon id="shield" />} title={C.privacy} sub={C.privacySub} onClick={() => setOpen(true)} />
       <Sheet open={open} title={C.privacy} onClose={() => setOpen(false)}><Suspense><PrivacyText /></Suspense></Sheet>
     </ListCard>
   )
@@ -81,7 +81,7 @@ function Phones() {
   const [mailing, setMailing] = useState(false)
   const C = crewText().settings
   const end = async (id: string, phone: string) => {
-    if (await confirmDialog({ message: fillTemplate(C.endPhoneAsk, { phone }), confirmLabel: C.endPhone, danger: true })) await attempt(async () => { await api.endPhone(id); await store.refresh() })
+    if (await confirmDialog({ title: fillTemplate(C.endPhoneTitle, { phone }), message: fillTemplate(C.endPhoneAsk, { phone }), confirmLabel: C.endPhone, danger: true })) await attempt(async () => { await api.endPhone(id); await store.refresh() })
   }
   return (
     <ListGroup label={C.phones}>
@@ -91,7 +91,7 @@ function Phones() {
         return <ListRow key={d.id} lead={<Icon id="device" />} title={name} sub={<>{here && <span className={s.byline}>{C.phone}</span>}{since}</>}
           end={!here && <Button variant="danger" onClick={() => void end(d.id, name)}>{C.endPhone}</Button>} />
       })}
-      <ListRow lead={<Icon id="mail" />} title={C.newPhone} sub={C.newPhoneSub} onClick={() => setMailing(true)} />
+      <ListRow lead={<Icon id="mail" />} title={C.newPhone} sub={byMail() ? C.newPhoneSub : C.newPhoneAsk} onClick={byMail() ? () => setMailing(true) : undefined} />
       <Sheet open={mailing} title={C.newPhone} onClose={() => setMailing(false)} fit>
         <div className={s.stack}><p className={s.lead}>{C.newPhoneText}</p><LinkByMail /></div>
       </Sheet>
@@ -146,11 +146,11 @@ function Calendar() {
   const C = crewText().settings
   const has = !!state.me?.has_calendar
   const make = async () => {
-    if (has && !await confirmDialog({ message: C.calendarRenewAsk, confirmLabel: C.calendarRenew })) return
+    if (has && !await confirmDialog({ title: C.calendarRenewTitle, message: C.calendarRenewAsk, confirmLabel: C.calendarRenew })) return
     await attempt(async () => { setUrl((await api.newCalendar()).url); await store.refresh() })
   }
   const end = async () => {
-    if (await confirmDialog({ message: C.calendarOffAsk, confirmLabel: C.calendarOff, danger: true })) await attempt(async () => { await api.endCalendar(); setUrl(''); await store.refresh() })
+    if (await confirmDialog({ title: C.calendarOffTitle, message: C.calendarOffAsk, confirmLabel: C.calendarOff, danger: true })) await attempt(async () => { await api.endCalendar(); setUrl(''); await store.refresh() })
   }
   const copy = () => attempt(async () => { await navigator.clipboard.writeText(url); toast(C.copied, { tone: 'success' }) })
   return (
@@ -161,10 +161,8 @@ function Calendar() {
           {url ? (
             <>
               <code className={s.url}>{url}</code>
-              <div className={s.row}>
-                <Button variant="primary" onClick={() => void copy()}>{C.copy}</Button>
-                <a className="ip-btn" href={url.replace(/^https?:/, 'webcal:')}>{C.calendarOpen}</a>
-              </div>
+              <Button variant="primary" block onClick={() => void copy()}>{C.copy}</Button>
+              <a className="ip-btn block" href={url.replace(/^https?:/, 'webcal:')}>{C.calendarOpen}</a>
             </>
           ) : <Button onClick={() => void make()}>{has ? C.calendarRenew : C.calendarNew}</Button>}
           {(has || url) && <Button variant="quiet" onClick={() => void end()}>{C.calendarOff}</Button>}

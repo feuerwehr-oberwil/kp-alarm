@@ -2,8 +2,12 @@ import { useState } from 'react'
 import { Button } from '../components/Button'
 import { crewText } from '../config/copy'
 import { ApiError } from '../lib/api'
+import { station } from '../lib/station'
 import { useCrew } from './context'
 import s from './Crew.module.css'
+
+/** ⚠️ Only a clear no counts: a server from before this field does not tell, and refuses by itself. */
+export const byMail = () => station().mail !== false
 
 /** A new personal link, sent to the address that the station has. It works without a sign-in: who needs it often has none. */
 export function LinkByMail() {

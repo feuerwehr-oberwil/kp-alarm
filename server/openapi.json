@@ -4416,6 +4416,11 @@
               }
             ]
           },
+          "mail": {
+            "type": "boolean",
+            "title": "Mail",
+            "default": false
+          },
           "privacy_contact": {
             "anyOf": [
               {

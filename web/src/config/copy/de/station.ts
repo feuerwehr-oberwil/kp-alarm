@@ -3,7 +3,7 @@ import { brand } from '../../brand'
 
 export const stationCopy = {
   title: 'Mit deiner Feuerwehr verbinden',
-  intro: 'Füge den Link deiner Feuerwehr ein.',
+  intro: 'Du brauchst den Link oder den QR-Code deiner Feuerwehr.',
   scan: 'QR-Code scannen',
   scanSub: 'Den Code bekommst du von deiner Feuerwehr.',
   link: 'Link einfügen',
@@ -12,8 +12,8 @@ export const stationCopy = {
   scanTitle: 'QR-Code scannen',
   scanHint: 'Halte die Kamera auf den QR-Code.',
   scanStarting: 'Kamera startet …',
-  scanDenied: 'Die Kamera ist nicht erlaubt. Du kannst den Link auch einfügen.',
-  scanNoCamera: 'Die Kamera ist nicht verfügbar. Du kannst den Link auch einfügen.',
+  scanDenied: 'Die Kamera ist nicht erlaubt. Füge den Link ein.',
+  scanNoCamera: 'Die Kamera ist nicht verfügbar. Füge den Link ein.',
   address: 'Link oder Adresse',
   addressPlaceholder: 'alarm.feuerwehr.ch',
   search: 'Weiter',

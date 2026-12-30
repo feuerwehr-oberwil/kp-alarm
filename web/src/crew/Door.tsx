@@ -13,7 +13,7 @@ import { station } from '../lib/station'
 import { confirmDialog, toast } from '../lib/ui'
 import { AppRows } from '../native/AppRows'
 import { attempt, useCrew } from './context'
-import { LinkByMail } from './LinkByMail'
+import { byMail, LinkByMail } from './LinkByMail'
 import { inviteIn, personalLink } from './start'
 import s from './Crew.module.css'
 
@@ -39,8 +39,7 @@ export function Door({ invite, onInvite, onAlarm, onIn, onBack }: { invite: stri
       return (
         <NoticePage role="status" warn={false} title={onBack ? C.door.againTitle : C.door.noLinkTitle} hint={[problem, phone ? C.door.noLinkApp : C.door.noLink]}>
           {phone && <LinkField onInvite={onInvite} />}
-          <h2 className={s.mailTitle}>{C.door.mail}</h2>
-          <LinkByMail />
+          {byMail() ? <><h2 className={s.mailTitle}>{C.door.mail}</h2><LinkByMail /></> : <p className="cv-hint">{C.door.askLink}</p>}
           {onBack && <Button size="lg" block onClick={onBack}>{C.back}</Button>}
           <AppRows />
         </NoticePage>
@@ -57,7 +56,7 @@ export function Door({ invite, onInvite, onAlarm, onIn, onBack }: { invite: stri
     try {
       const left = await store.signIn(invite)
       if (left) {
-        if (!await confirmDialog({ message: fillTemplate(C.door.waitingAsk, { n: left }), confirmLabel: C.door.waitingGo, danger: true })) return setBusy(false)
+        if (!await confirmDialog({ title: C.door.waitingTitle, message: fillTemplate(C.door.waitingAsk, { n: left }), confirmLabel: C.door.waitingGo, danger: true })) return setBusy(false)
         await store.signIn(invite, true)
       }
       onInvite('')
@@ -114,7 +113,7 @@ function LinkField({ onInvite }: { onInvite: (invite: string) => void }) {
     setWrong(!invite)
     if (invite) onInvite(invite)
   }
-  if (scanning) return <Suspense><StationScan accepts={(link) => !!inviteIn(link)} onCode={take} onBack={() => setScanning(false)} /></Suspense>
+  if (scanning) return <Suspense><StationScan accepts={(link) => !!inviteIn(link)} onCode={take} onBack={() => setScanning(false)} onPaste={() => setScanning(false)} /></Suspense>
   return (
     <form className={s.stack} onSubmit={(e) => { e.preventDefault(); take(text) }}>
       <label className="ip-field">
