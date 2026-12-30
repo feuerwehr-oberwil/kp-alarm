@@ -65,7 +65,7 @@ test('from the first admin to an alarm that is answered', async ({ page: admin, 
   await member.getByRole('button', { name: /Ich komme(?! nicht)/ }).click()
   await expect(admin.getByRole('dialog').getByText('kommt', { exact: true })).toBeVisible({ timeout: 12_000 })
   await admin.keyboard.press('Escape')
-  await expect(admin.getByRole('region', { name: 'Letzter Alarm' })).toContainText('1 kommen')
+  await expect(admin.getByRole('region', { name: 'Letzter Alarm' })).toContainText('1 kommt')
 
   // a test rings her too, asks for no answer, and is not the last alarm
   await admin.getByRole('button', { name: 'Testalarm' }).click()
