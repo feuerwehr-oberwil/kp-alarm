@@ -356,8 +356,9 @@ async def test_availability_over_the_api(crew, db):
 
     away = {"from": _at(-1), "to": _at(60)}
     # the second one: the answer to the first was lost
-    status = [(await anna.post("/api/crew/absences", json=away)).json() for _ in range(2)][1]
-    assert len(status["absences"]) == 1
+    first, status = [(await anna.post("/api/crew/absences", json=away)).json() for _ in range(2)]
+    assert len(first["absences"]) == 1
+    assert status["absences"] == first["absences"]
     assert (status["available"], status["source"]) == (False, "absence")
     absence = status["absences"][0]["id"]
     assert (await beat.delete(f"/api/crew/absences/{absence}")).status_code == 404
