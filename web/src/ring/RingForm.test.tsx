@@ -78,3 +78,10 @@ it('keeps its words also when an alarm takes it off the screen without a close',
   show()
   expect((screen.getByLabelText('Adresse') as HTMLInputElement).value).toBe('Lindenweg 3')
 })
+
+it('says that the station has no list yet, and offers no choice and no order', () => {
+  render(<RingForm title="Alarm auslösen" people={[]} groups={[]} mode="live" otherSystem="" post={post} askMode={async () => 'live'} onSent={onSent} onClose={() => undefined} />)
+  screen.getByText('Es gibt noch keine Personalliste.')
+  expect(screen.queryByRole('button', { name: 'Nur Verfügbare' })).toBeNull()
+  expect((screen.getByRole('button', { name: '0 Telefone alarmieren' }) as HTMLButtonElement).disabled).toBe(true)
+})
