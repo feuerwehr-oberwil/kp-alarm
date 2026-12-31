@@ -41,7 +41,8 @@ final class CrewNotices: NSObject, UNUserNotificationCenterDelegate {
         guard CrewPhone.keep(push.id, answer, r: r, at: Date(), member: notice.userInfo[CrewAlarm.member] as? String ?? "", heard: heard) else {
             return heard ? done() : Self.sayLost(push.id, notice.userInfo, done)
         }
-        Task {
+        // ⚠️ `done` only on the main thread: UIKit ends the app elsewhere
+        Task { @MainActor in
             await CrewPhone.kept(push.id, answer, r: r)
             done()
         }
@@ -70,7 +71,7 @@ final class CrewNotices: NSObject, UNUserNotificationCenterDelegate {
         (notice.title, notice.body, notice.threadIdentifier) = ("Antwort nicht gespeichert", "Öffne die App und antworte dort.", alarm)
         // the marks of the ring that it is about: a sign-out takes it away, and a tap opens the alarm
         notice.userInfo = of
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: said(alarm), content: notice, trigger: nil)) { _ in done() }
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: said(alarm), content: notice, trigger: nil)) { _ in DispatchQueue.main.async(execute: done) }
     }
     /// The member's answer as a silent notice with the same buttons, in place of the alarm's own. The end of the alarm and a new ring take it
     /// away like those (Notify). Only files and one word to iOS, so it can follow the answer at once.
