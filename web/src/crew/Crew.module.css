@@ -81,7 +81,7 @@
 .you > [role='group'] { display: flex; --sel: var(--green-fill); --on-sel: var(--on-fill); }
 .you > [role='group'] > * { flex: 1; }
 .townAway .you > [role='group'] { --sel: var(--ink); --on-sel: var(--surface); }
-/* the shape of the settings button beside it: same height, corners and edge */
+/* the state of the phone; the corners are those of a button */
 .pill { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; box-sizing: border-box; min-height: var(--tap); padding: 0 var(--sp-3);
   border: 1px solid var(--glass-edge); border-radius: var(--r-ctl); background: var(--surface); font: var(--fw-bold) var(--fs-1) var(--body); }
 .pill svg { width: 16px; height: 16px; }
