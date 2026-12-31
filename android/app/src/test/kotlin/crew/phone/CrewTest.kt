@@ -86,6 +86,7 @@ class CrewTest {
         shadowOf(context.getSystemService(UserManager::class.java)).setUserUnlocked(true)
         assertTrue(CrewSync.signIn(context))
         ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo(28_000, 0) }
+        ShadowMediaPlayer.setCreateListener { player, _ -> players += player }
     }
     @After fun out() { CrewPhone.clear(context) }
 
@@ -632,7 +633,13 @@ class CrewTest {
     }
 
     /** Whether the tone and the motor run. */
-    private fun sounds() = shadowOf(context.getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator).isVibrating
+    private fun sounds(): Boolean {
+        val buzzes = shadowOf(context.getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator).isVibrating
+        val plays = players.any { shadowOf(it).state == ShadowMediaPlayer.State.STARTED }
+        assertEquals("tone and motor go together", buzzes, plays)
+        return buzzes
+    }
+    private val players = mutableListOf<MediaPlayer>()
 
     @Test fun `an alarm that nobody answers rings three times a minute, with a pause between`() {
         receive(push())
@@ -669,6 +676,56 @@ class CrewTest {
             assertFalse("$n", sounds())
             service.destroy()
         }
+    }
+
+    @Test fun `Android ended the app in a pause, and the ring goes on where it was`() {
+        receive(push())
+        val token = CrewStore.ringing(context)!!.token
+        play().run { pass(CrewAlarms.RING_MS + 5_000); destroy() }
+        assertEquals(token, ringing()?.let { CrewStore.ringing(context)!!.token })
+        val service = play()
+        pass(500)
+        assertFalse("still the pause", sounds())
+        pass(CrewAlarms.PAUSE_MS)
+        assertTrue("the second round", sounds())
+        pass(CrewAlarms.RING_MS + CrewAlarms.PAUSE_MS)
+        assertTrue("the third", sounds())
+        pass(CrewAlarms.RING_MS)
+        assertNull("no round more", ringing())
+        service.destroy()
+    }
+
+    @Test fun `before the first unlock an alarm in the pause of another one sounds at once, and a test has one round`() {
+        val unlocked = shadowOf(context.getSystemService(UserManager::class.java))
+        val (first, second, test) = listOf(push(), push(id = "b"), push("test", id = "t"))
+        unlocked.setUserUnlocked(false)
+        receive(first)
+        val service = play()
+        pass(10_000)
+        val token = CrewStore.ringing(context)!!.token
+        receive(second)
+        assertEquals("it sounds already", token, CrewStore.ringing(context)!!.token)
+        pass(CrewAlarms.RING_MS)
+        assertFalse(sounds())
+        receive(second)
+        assertTrue("a ring of its own", CrewStore.ringing(context)!!.token != token)
+        service.destroy()
+        CrewAlarms.quiet(context)
+        receive(test)
+        play().run { pass(CrewAlarms.RING_MS + 500); destroy() }
+        assertNull(ringing())
+        unlocked.setUserUnlocked(true)
+    }
+
+    @Test fun `the alarm ends while the member changes the answer, and no button stays`() {
+        receive(push())
+        val page = Robolectric.buildActivity(CrewScreen::class.java).setup().get()
+        page.findViewById<View>(R.id.crew_coming).performClick()
+        page.findViewById<View>(R.id.crew_change).performClick()
+        receive(push("ended", rev = 101))
+        assertEquals(View.GONE, page.findViewById<View>(R.id.crew_coming).visibility)
+        assertEquals(View.GONE, page.findViewById<View>(R.id.crew_not_coming).visibility)
+        turn { page.isFinishing }
     }
 
     @Test fun `a test rings one round`() {

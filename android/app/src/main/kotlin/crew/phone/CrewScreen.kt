@@ -72,7 +72,7 @@ class CrewScreen : Activity() {
         say(R.id.crew_title, now.title)
         say(R.id.crew_address, now.address)
         say(R.id.crew_text, if (now.test) getString(R.string.crew_test_text) else if (locked) "" else now.text)
-        val done = (now.given != null || now.ended) && !rings && changes != now.id
+        val done = (now.ended || now.given != null && changes != now.id) && !rings
         val waits = done && !now.test && !now.ended && CrewStore.waits(this, now.id)
         say(R.id.crew_refused, if (now.refused && !done && !now.test) getString(R.string.crew_refused) else "")
         said(now, done, waits)

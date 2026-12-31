@@ -101,8 +101,9 @@ object CrewAlarms {
         val muted = CrewStore.muted(context)
         if (push.content == null) {
             if (push.kind == CrewPush.ENDED) return
-            // awake already: it stands beside the one that rings
-            if (!muted) if (CrewStore.ringing(context) == null) ring(context, null, now) else show(context, general(context, now))
+            // awake already: it stands beside the one that sounds. In a pause nobody would hear it
+            val sounds = CrewStore.ringing(context)?.rests(SystemClock.elapsedRealtime()) == false
+            if (!muted) if (sounds) show(context, general(context, now)) else ring(context, null, now, test = push.kind == "test")
             return
         }
         val known = CrewStore.alarm(context, push.id)
@@ -145,11 +146,11 @@ object CrewAlarms {
         hide(context)
     }
 
-    /** [push] null = the general alarm. */
-    private fun ring(context: Context, push: CrewPush?, now: Long) {
+    /** [push] null = the general alarm. A [test] has one round. */
+    private fun ring(context: Context, push: CrewPush?, now: Long, test: Boolean = push != null && CrewStore.alarm(context, push.id)?.test == true) {
         // the one before ends here and stays as a notice
         quiet(context)
-        val lasts = if (push != null && CrewStore.alarm(context, push.id)?.test == true) RING_MS else RINGS_MS
+        val lasts = if (test) RING_MS else RINGS_MS
         val ring = CrewRinging(UUID.randomUUID().toString(), push?.id.orEmpty(), push?.rev ?: 0, push?.r, now, SystemClock.elapsedRealtime() + lasts + SPARE_MS, CrewStore.boot(context))
         CrewStore.ring(context, ring)
         // still open from the alarm before: Android does not start it again, and its buttons must answer this one
@@ -444,6 +445,7 @@ class CrewRing : Service() {
     private var start = 0
     private var own: MediaPlayer? = null
     private var awake: PowerManager.WakeLock? = null
+    /** when it last began to sound: at its start, and after each pause */
     private var since = 0L
     private var heard = false
     /** its own sound does not work: the notice has it */
@@ -475,7 +477,8 @@ class CrewRing : Service() {
         awake?.acquire((now.until - since).coerceAtLeast(1))
         main.removeCallbacksAndMessages(null)
         look()
-        return START_NOT_STICKY
+        // Android ended the app: it starts this ring again, for the rounds that are left
+        return START_REDELIVER_INTENT
     }
 
     private fun foreground(ring: CrewRinging) = ServiceCompat.startForeground(this, RING_ID, CrewAlarms.ringNote(this, ring),
@@ -486,9 +489,9 @@ class CrewRing : Service() {
         val ring = ring ?: return
         val time = SystemClock.elapsedRealtime()
         if (time >= ring.until - CrewAlarms.SPARE_MS) return CrewAlarms.quiet(this, ring.token)
-        val round = (time - since) % (CrewAlarms.RING_MS + CrewAlarms.PAUSE_MS)
         // a notice that makes the sound itself goes on without a pause
-        if (round >= CrewAlarms.RING_MS && !handed) {
+        if (ring.rests(time) && !handed) {
+            since = time
             hush()
             still()
             main.postDelayed(::look, STEP_MS)
@@ -503,7 +506,7 @@ class CrewRing : Service() {
         buzz()
         val plays = runCatching { own?.isPlaying }.getOrNull() == true
         if (plays && !heard) { heard = true; CrewAlarms.sounded(this, ring) }
-        if (!plays && !call && !handed && round >= HEAR_MS) hand(ring)
+        if (!plays && !call && !handed && time - since >= HEAR_MS) hand(ring)
         main.postDelayed(::look, STEP_MS)
     }
     private fun hand(ring: CrewRinging) { handed = true; hush(); CrewAlarms.aloud(this, ring) }

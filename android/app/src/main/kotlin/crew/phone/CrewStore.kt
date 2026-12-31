@@ -69,7 +69,11 @@ data class CrewWord(val key: String, val body: JSONObject, val since: Long) {
  * "" = the general one, called with [rev] and [r] (null = not said). [since] by the clock, [until] and [boot]: a restart ends it. [loud]: the notice
  * makes the sound. [heard]: the sound was there.
  */
-data class CrewRinging(val token: String, val id: String, val rev: Long, val r: Long?, val since: Long, val until: Long, val boot: Int, val loud: Boolean = false, val heard: Boolean = false)
+data class CrewRinging(val token: String, val id: String, val rev: Long, val r: Long?, val since: Long, val until: Long, val boot: Int, val loud: Boolean = false, val heard: Boolean = false) {
+    /** The quiet between two rounds, counted back from [until]: a service that Android started again goes on in the same round. A notice
+     *  that makes the sound itself has none. */
+    fun rests(time: Long) = !loud && (until - CrewAlarms.SPARE_MS - time - 1) % (CrewAlarms.RING_MS + CrewAlarms.PAUSE_MS) >= CrewAlarms.RING_MS
+}
 
 object CrewStore {
     const val COMING = "coming"
