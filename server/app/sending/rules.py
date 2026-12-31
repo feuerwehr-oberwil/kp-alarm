@@ -491,7 +491,7 @@ class Incident:
         """The pushes that no process sends any more, to be sent with the content of now: only those of `owner`,
         when it is given. The time limit counts from their event, for each one of its own."""
         phones: set[Phone] = {(d.person_id, d.device_id) for d in directory.devices}
-        back = self._back(phones, now, owner)
+        back = self._back(directory, phones, now, owner)
         newest, holders = self.newest(), self.holders()
         followed: dict[Phone, int] = {}  # the newest word after the alarm
         for push in self.pushes.values():
@@ -533,14 +533,16 @@ class Incident:
         rings = [p for p in self.pushes.values() if p.first and p.kind == self.kind and p.device_id]
         return [p for p in rings if p.awaits_phone and p.until <= p.at + TTL_S]
 
-    def _back(self, phones: set[Phone], now: float, owner: str) -> set[PushKey]:
-        """Make those pending again whose phone is one of `phones` now. The others wait on."""
+    def _back(self, directory: Directory, phones: set[Phone], now: float, owner: str) -> set[PushKey]:
+        """Make those pending again whose phone is one of `phones` now. The others wait on. Nobody rings who answered
+        meanwhile, or whom the station does not ring any more; a member can test a phone all the same."""
         newest, back = self.newest(), set()
         for push in self.waiting_for_phones():
             phone = (push.person_id, push.device_id)
             if push.until > now or (owner and push.owner != owner):
                 continue
-            if phone in phones and phone not in newest and now - push.at <= TTL_S:
+            wanted = self.kind == TEST or self._waits_for(push.person_id, directory)
+            if wanted and phone in phones and phone not in newest and now - push.at <= TTL_S:
                 push.outcome = PENDING
                 back.add(push.key)
             else:

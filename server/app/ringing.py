@@ -88,9 +88,7 @@ def as_device(phone: Phone) -> Device:
 
 
 async def _answered(db: AsyncSession) -> dict[str, frozenset[str]]:
-    """Who has answered an alarm that can still ring again. Nobody is asked for when none does."""
-    if settings.iphone_rings < 2:
-        return {}
+    """Who has answered an alarm that can still ring: again on an iPhone, or on a phone that registers again."""
     rows = await db.execute(
         select(AlarmPerson.alarm_id, AlarmPerson.person_id)
         .join(Alarm, Alarm.id == AlarmPerson.alarm_id)

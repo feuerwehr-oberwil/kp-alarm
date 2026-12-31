@@ -13,7 +13,7 @@ from app.models import Alarm, AlarmPerson, Device, Receipt
 from app.sending import book, rules
 from app.sending import sender as sending
 from app.sending.tables import SendPush
-from tests.google import decrypt
+from tests.google import GONE, decrypt
 from tests.support import SOURCE_KEY, admin_browser, bearer, configure, group, set_groups, sign_in, until
 from tests.test_intake import BOTH, fire, later
 from tests.test_sending import CONTENT, no_database
@@ -108,6 +108,25 @@ async def test_the_next_word_after_a_refused_push_is_the_same_ring(client, googl
     await put(client)
     await google.settled()
     assert google.rings() == [("beat", 1)]
+
+
+@pytest.mark.parametrize("why", ["answered", "off"])
+async def test_a_phone_that_registers_again_stays_silent_for_who_is_not_waited_for(
+    client, google, village, db, monkeypatch, why
+):
+    google.answers = {"anna": [GONE]}
+    alarm = (await put(client)).json()
+    await google.settled()
+    google.messages.clear()
+    await db.execute(update(Device).where(Device.id == "phone-anna").values(push_token="token-new"))
+    village["anna"].rings = why != "off"
+    await db.commit()
+    if why == "answered":
+        await says(db, village["anna"], alarm["alarm_id"], "not_coming")
+    now = time.time()
+    monkeypatch.setattr("time.time", lambda: now + 60)
+    await take(google)
+    assert google.rings() == []
 
 
 async def test_a_phone_with_a_new_owner_rings_for_them(client, google, village, db):
