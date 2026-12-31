@@ -104,8 +104,10 @@ object CrewAlarms {
             val time = SystemClock.elapsedRealtime()
             val rings = CrewStore.ringing(context)?.takeIf { time < it.over }
             val test = push.kind == "test"
+            // sounds, or begins to; not when Android ended the app meanwhile
+            val sounds = rings != null && rings.sounds(time) && (rings.loud || CrewRing.has(rings.token) || now - rings.since in 0..SPARE_MS)
             // awake already: it stands beside the one that sounds. In a pause nobody would hear it, but a test never takes the rounds of another ring
-            if (!muted) if (rings != null && (test || rings.sounds(time))) show(context, general(context, now)) else ring(context, null, now, test)
+            if (!muted) if (sounds || test && rings != null) show(context, general(context, now)) else ring(context, null, now, test)
             return
         }
         val known = CrewStore.alarm(context, push.id)
@@ -156,7 +158,7 @@ object CrewAlarms {
         val ring = CrewRinging(UUID.randomUUID().toString(), push?.id.orEmpty(), push?.rev ?: 0, push?.r, now, SystemClock.elapsedRealtime() + lasts + SPARE_MS, CrewStore.boot(context))
         CrewStore.ring(context, ring)
         // still open from the alarm before: Android does not start it again, and its buttons must answer this one
-        CrewScreen.renew()
+        CrewScreen.rings(context)
         channels(context)
         CrewRing.raise(context)
         // ends the ring also when Android ends this app meanwhile
@@ -182,8 +184,9 @@ object CrewAlarms {
     /** A further round of this ring begins. Nothing to do, unless Android ended the app meanwhile. */
     @Synchronized fun round(context: Context, token: String) {
         val ring = CrewStore.ringing(context)?.takeIf { it.token == token && !CrewRing.has(token) } ?: return
-        // the app ended between the answer and the end of its ring
-        if (stored(context, ring)?.run { given != null || ended } == true) return quiet(context, token)
+        // The app ended between the answer and the end of its ring. ⚠️ An answer from before this ring does not count: a new call rings all its rounds
+        val alarm = stored(context, ring)
+        if (alarm != null && (alarm.ended || CrewStore.words(context).any { it.key == "answer:${ring.id}" && it.since >= ring.since })) return quiet(context, token)
         start(context, ring)
     }
 
@@ -511,6 +514,8 @@ class CrewRing : Service() {
     /** Its sound plays, all the time: a phone call or another setting can end it, and it comes back. */
     private fun look() {
         val ring = ring ?: return
+        // it ended while this service was starting
+        if (CrewStore.ring(this)?.token != ring.token) return over(ring.token)
         val time = SystemClock.elapsedRealtime()
         if (time >= ring.over) return CrewAlarms.quiet(this, ring.token)
         // a notice that makes the sound itself goes on without a pause

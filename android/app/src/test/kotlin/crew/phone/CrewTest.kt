@@ -679,19 +679,20 @@ class CrewTest {
         }
     }
 
-    /** Android fires the timers of the further rounds that are due. */
-    private fun nextRound() = CrewReceiver().onReceive(context, Intent(CrewAlarms.ROUND).putExtra(CrewAlarms.TOKEN, CrewStore.ring(context)?.token))
+    /** What Android holds for the start of a further round, soonest first. */
+    private fun timers() = shadowOf(context.getSystemService(AlarmManager::class.java)).scheduledAlarms.filter { shadowOf(it.operation).savedIntent.action == CrewAlarms.ROUND }.sortedBy { it.triggerAtMs }
 
     @Test fun `Android ended the app in the first round, and the next round starts it again`() {
         receive(push())
         val round = CrewAlarms.RING_MS + CrewAlarms.PAUSE_MS
-        val due = shadowOf(context.getSystemService(AlarmManager::class.java)).scheduledAlarms.map { it.triggerAtMs - SystemClock.elapsedRealtime() }
-        assertTrue("$due", round in due && 2 * round in due)
+        val timers = timers()
+        assertEquals(listOf(round, 2 * round), timers.map { it.triggerAtMs - SystemClock.elapsedRealtime() })
+        val (second, third) = timers.map { shadowOf(it.operation).savedIntent }
         rang()
-        play().run { pass(30_000); nextRound(); destroy() }
+        play().run { pass(30_000); CrewReceiver().onReceive(context, second); destroy() }
         assertFalse("the service runs already", rang())
         pass(round - 30_000)
-        nextRound()
+        CrewReceiver().onReceive(context, second)
         assertTrue("the second round", rang())
         val service = play()
         pass(500)
@@ -702,9 +703,37 @@ class CrewTest {
         assertTrue("the third", sounds())
         pass(CrewAlarms.RING_MS)
         assertNull("no round more", ringing())
-        nextRound()
-        assertFalse(rang())
+        assertTrue(timers().isEmpty())
+        CrewReceiver().onReceive(context, third)
+        assertFalse("a late timer starts nothing", rang())
         service.destroy()
+    }
+
+    @Test fun `Android ended the app between an answer and the end of the ring, and it stays quiet, but a new call rings on`() {
+        receive(push())
+        rang()
+        val first = shadowOf(timers().first().operation).savedIntent
+        CrewStore.say(context, "answer:a", CrewStore.press(context, CrewStore.COMING))
+        CrewReceiver().onReceive(context, first)
+        assertFalse(rang())
+        assertNull(ringing())
+        CrewAlarms.answer(context, "a", CrewStore.COMING)
+        pass(1_000)
+        receive(push(rev = 200, r = 11, at = System.currentTimeMillis()), System.currentTimeMillis())
+        assertTrue(rang())
+        CrewReceiver().onReceive(context, shadowOf(timers().first().operation).savedIntent)
+        assertTrue("the answer was for the call before", rang())
+    }
+
+    @Test fun `a ring that ends while its service starts makes no sound`() {
+        receive(push())
+        val service = play()
+        // the end did not find the service yet
+        CrewStore.ring(context, null)
+        pass(500)
+        assertTrue(shadowOf(service.get()).isStoppedBySelf)
+        service.destroy()
+        assertFalse(sounds())
     }
 
     @Test fun `a test the phone cannot open takes no round of a real alarm`() {
@@ -749,6 +778,28 @@ class CrewTest {
         assertEquals(View.GONE, page.findViewById<View>(R.id.crew_coming).visibility)
         assertEquals(View.GONE, page.findViewById<View>(R.id.crew_not_coming).visibility)
         turn { page.isFinishing }
+    }
+
+    @Test fun `on a dark phone the alarm that rings takes the page, under a finger the older one stays`() {
+        val power = shadowOf(context.getSystemService(android.os.PowerManager::class.java))
+        receive(push(id = "a", title = "Brand"))
+        val page = Robolectric.buildActivity(CrewScreen::class.java).setup().get()
+        CrewAlarms.quiet(context)
+        power.turnScreenOn(true)
+        receive(push(id = "b", title = "Wasser"))
+        assertEquals("Brand", line(page, R.id.crew_title))
+        CrewAlarms.quiet(context)
+        power.turnScreenOn(false)
+        receive(push(id = "c", title = "Rauch"))
+        assertEquals("Rauch", line(page, R.id.crew_title))
+        page.findViewById<View>(R.id.crew_coming).performClick()
+        assertEquals("coming", alarm("c")!!.answer)
+        power.turnScreenOn(true)
+        receive(push(id = "d", title = "Öl"))
+        assertEquals("an answered page gives way at once", "Öl", line(page, R.id.crew_title))
+        page.findViewById<View>(R.id.crew_not_coming).performClick()
+        assertNull("the answer ends the ring", ringing())
+        assertNull(alarm("a")!!.answer)
     }
 
     @Test fun `a test rings one round`() {
@@ -1051,8 +1102,7 @@ class CrewTest {
         reply = { fine() }
         assertEquals(View.VISIBLE, page.findViewById<View>(R.id.crew_not_coming).visibility)
         page.findViewById<View>(R.id.crew_not_coming).performClick()
-        waitFor { said() == "Du kommst nicht" }
-        assertTrue(word())
+        waitFor { said() == "Du kommst nicht" && word() }
         assertEquals("not_coming", alarm()!!.given)
     }
 
@@ -1084,6 +1134,8 @@ class CrewTest {
         assertFalse(CrewSync.round(context))
         shadowOf(context.mainLooper).idle()
         assertEquals("Du kommst – noch nicht gesendet", notice())
+        assertEquals("no fright right after the tap", "Du kommst" to context.getColor(R.color.crew_go), page())
+        pass(3_100)
         assertEquals("Du kommst – noch nicht gesendet" to context.getColor(R.color.crew_waits), page())
         reply = { fine() }
         assertTrue(CrewSync.round(context))

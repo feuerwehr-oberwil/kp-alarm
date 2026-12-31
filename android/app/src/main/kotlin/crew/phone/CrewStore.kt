@@ -191,6 +191,9 @@ object CrewStore {
         words(context, words(context).filter { it.key != key } + CrewWord(key, body, now))
     /** The station does not have the answer to this alarm. */
     fun waits(context: Context, id: String) = words(context).any { it.key == "answer:$id" } || alarm(context, id)?.unsent == true
+    /** How long ago the member gave the answer that waits, null = none waits, or it is from before a restart. */
+    fun waitsSince(context: Context, id: String) = words(context).firstOrNull { it.key == "answer:$id" && it.body.optInt("boot", -1) == boot(context) }
+        ?.let { SystemClock.elapsedRealtime() - it.body.getLong("up") }
     /** [word] is done, unless a newer one took its place meanwhile. Whether it was still this one. */
     @Synchronized fun done(context: Context, word: CrewWord): Boolean {
         val before = words(context)

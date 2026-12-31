@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.text.format.DateFormat
 import android.view.View
 import android.view.WindowManager
@@ -51,7 +52,7 @@ class CrewScreen : Activity() {
 
     /**
      * ⚠️ An alarm that waits for an answer stays with its buttons where it is, so that no press is for the wrong one. The other one, also
-     * when it rings, is a line above that opens it, and has its turn after this one.
+     * when it rings, is a line above that opens it, and has its turn after this one. On a dark phone nobody presses: see [rings].
      */
     private fun draw() {
         val ring = CrewStore.ringing(this)
@@ -74,8 +75,12 @@ class CrewScreen : Activity() {
         say(R.id.crew_text, if (now.test) getString(R.string.crew_test_text) else if (locked) "" else now.text)
         val done = (now.ended || now.given != null && changes != now.id) && !rings
         val waits = done && !now.test && !now.ended && CrewStore.waits(this, now.id)
+        // on its way: amber right after the tap would look like a mistake
+        val sends = if (waits) CrewStore.waitsSince(this, now.id)?.takeIf { it in 0 until SEND_MS } else null
+        main.removeCallbacks(late)
+        if (sends != null) main.postDelayed(late, SEND_MS - sends)
         say(R.id.crew_refused, if (now.refused && !done && !now.test) getString(R.string.crew_refused) else "")
-        said(now, done, waits)
+        said(now, done, waits && sends == null)
         val open = !done && now.id.isNotEmpty()
         findViewById<TextView>(R.id.crew_coming).run {
             text = if (now.test) getString(R.string.crew_heard) else getText(R.string.crew_coming_long)
@@ -84,7 +89,7 @@ class CrewScreen : Activity() {
         findViewById<View>(R.id.crew_not_coming).visibility = if (open && !now.test) View.VISIBLE else View.GONE
         // the word is said: time to read it, then the next one, or the phone goes dark again
         main.removeCallbacks(next)
-        if (done) main.postDelayed(next, READ_MS)
+        if (done) main.postDelayed(next, if (ring != null) SHORT_MS else READ_MS)
         // «Gehört» ends the ring of a test as well
         findViewById<View>(R.id.crew_quiet).visibility = if (ring != null && !(rings && now.test)) View.VISIBLE else View.GONE
         // after the ring the phone goes dark as usual
@@ -102,7 +107,7 @@ class CrewScreen : Activity() {
         // from Android 15 on the page itself lies behind the bars
         @Suppress("DEPRECATION") window.run { statusBarColor = back; navigationBarColor = back }
         say(R.id.crew_said, if (!done) "" else if (now.test) getString(R.string.crew_heard) else if (now.ended) getString(R.string.crew_ended) else getString(CrewAlarms.said(now, waits)))
-        say(R.id.crew_said_what, if (now.test) getString(R.string.crew_test_text) else if (now.ended || comes) listOf(now.title, now.address).filter(String::isNotBlank).joinToString("\n") else getString(R.string.crew_nothing_to_do))
+        say(R.id.crew_said_what, if (now.test) getString(R.string.crew_test_text) else if (now.ended || comes) listOf(now.title, now.address).filter(String::isNotBlank).joinToString("\n") else if (waits) "" else getString(R.string.crew_nothing_to_do))
         findViewById<ImageView>(R.id.crew_sign).run {
             setImageResource(if (now.given == CrewStore.NOT_COMING && !now.ended) R.drawable.crew_no else R.drawable.crew_yes)
             setColorFilter(ink)
@@ -124,9 +129,11 @@ class CrewScreen : Activity() {
             main.postDelayed(this, 10_000)
         }
     }
+    private fun answered() = changes == null && alarm?.takeIf { it.id.isNotEmpty() }?.let { CrewStore.alarm(this, it.id) }?.given != null
     private fun open() = CrewStore.open(this, System.currentTimeMillis())
     /** The one that rings before one that only waits. */
     private fun other(ring: CrewRinging?) = (listOfNotNull(ring?.let { CrewAlarms.shown(this, it) }) + open()).firstOrNull { it.id != alarm?.id }
+    private val late = Runnable { draw() }
     private val next = Runnable {
         alarm = other(CrewStore.ringing(this))
         if (alarm == null) finish() else draw()
@@ -161,7 +168,16 @@ class CrewScreen : Activity() {
         private const val MOST_SCALE = 1.3f
         /** time to read the answer, or to change it */
         private const val READ_MS = 10_000L
+        /** the same while another alarm rings */
+        private const val SHORT_MS = 2_000L
+        /** an answer usually needs less to reach the station */
+        private const val SEND_MS = 3_000L
         private var shown: CrewScreen? = null
+        /** A ring begins. Whoever it wakes sees the alarm that rings, not an older one on the dark phone, or one that has its answer. */
+        fun rings(context: Context) {
+            val dark = !context.getSystemService(PowerManager::class.java).isInteractive
+            shown?.let { it.runOnUiThread { if (!it.isFinishing) { if (dark || it.answered()) { it.alarm = null; it.changes = null }; it.draw() } } }
+        }
         /** Something about the alarms changed. */
         fun renew() { shown?.let { it.runOnUiThread { if (!it.isFinishing) it.draw() } } }
     }
