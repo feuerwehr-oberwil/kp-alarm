@@ -38,13 +38,16 @@ enum Lab {
         }
     }
 
-    // MARK: LAB_NOTICE – an alarm of this id, twelve seconds after the start, for the member who is signed in
+    // MARK: LAB_NOTICE – an alarm of this id, twelve seconds after the start (or LAB_NOTICE_IN, in an app that stays open), for the member who is signed in
 
     static func launched() {
         guard let id = said("LAB_NOTICE"), let secret = CrewSecrets.of(CrewBox.shared.member) else { return }
+        let wait = said("LAB_NOTICE_IN").flatMap(UInt64.init)
         Task {
+            // the phone holds the alarm from the moment its words are opened: not before it comes
+            if let wait { try? await Task.sleep(nanoseconds: wait * 1_000_000_000) }
             let notice = await shown(push("alarm", id, rev: 1, key: secret.key))
-            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: notice, trigger: UNTimeIntervalNotificationTrigger(timeInterval: 12, repeats: false)))
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: notice, trigger: UNTimeIntervalNotificationTrigger(timeInterval: wait == nil ? 12 : 1, repeats: false)))
         }
     }
 
@@ -67,6 +70,14 @@ enum Lab {
         let service = NotifyService()
         running.append(service)
         return await withCheckedContinuation { go in service.didReceive(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { go.resume(returning: $0) } }
+    }
+
+    // MARK: LAB_NO_MAP – no WebGL. ⚠️ On GitHub's simulator a map ends the whole page (its own WebKit process), on an iPhone it does not
+
+    static func prepare(_ page: WKWebView) {
+        guard said("LAB_NO_MAP") != nil else { return }
+        let script = "{ const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest) } }"
+        page.configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     }
 
     // MARK: LAB_ASK – a question to the page in JavaScript, which knows the `notices` of this moment; its answer is a text on the screen

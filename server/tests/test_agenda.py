@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import re
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -238,6 +239,41 @@ async def test_the_calendar_has_the_own_termine_only(crew, db):
         crew["3"].is_active = False
         await db.commit()
         assert (await program.get(new[new.index("/api/") :])).status_code == 404
+
+
+async def test_two_devices_do_not_end_each_others_calendar_address(crew, db):
+    phone, tablet = [await sign_in(db, crew["3"]) for _ in range(2)]
+    first = "/api/crew/calendar-token?replace=false"
+    answers = await asyncio.gather(phone.post(first), tablet.post(first))
+    assert sorted(r.status_code for r in answers) == [200, 409]
+    url = next(r.json()["url"] for r in answers if r.status_code == 200)
+    async with browser() as program:
+        assert (await program.get(url[url.index("/api/") :])).status_code == 200
+
+
+async def test_a_member_takes_their_termine_as_a_file(client, db, tmp_path, monkeypatch):
+    anna, beat = [await sign_in(db, await person(db, f"Muster {n}", str(i))) for i, n in ((1, "Anna"), (2, "Beat"))]
+    today = datetime.now(ZURICH).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+    events = [
+        _event("da", "1", notes=[{"external_id": "1", "text": "Fahrerin"}]),
+        _event("ab", "1", cancelled=True),
+        _event("vorbei", "1", days=-3),
+        _event("eben", "1", days=-0.09),
+        _event("heute", "1", start=today, end=today, all_day=True),
+        _event("fremd", "2"),
+    ]
+    configure(monkeypatch, station_index_url=publish(tmp_path, agenda=events))
+    await files.run(db)
+
+    r = await anna.get("/api/crew/events.ics")
+    assert r.headers["content-type"].startswith("text/calendar")
+    assert re.findall("UID:(.*)\r", r.text) == ["heute", "da"] and "Fahrerin" in r.text
+    one = await anna.get("/api/crew/events.ics", params={"uid": "da"})
+    assert re.findall("UID:(.*)\r", one.text) == ["da"]
+    # not of another member, and not without a sign-in
+    assert (await beat.get("/api/crew/events.ics", params={"uid": "da"})).status_code == 404
+    async with browser() as stranger:
+        assert (await stranger.get("/api/crew/events.ics")).status_code == 401
 
 
 async def test_a_termin_that_is_gone_is_cancelled_in_the_calendar_until_its_day(client, db, tmp_path, monkeypatch):

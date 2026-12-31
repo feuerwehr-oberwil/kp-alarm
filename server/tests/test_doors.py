@@ -58,6 +58,7 @@ MAY = {
     "POST /api/crew/absences": CREW,
     "DELETE /api/crew/absences/{absence_id}": CREW,
     "GET /api/crew/events": CREW,
+    "GET /api/crew/events.ics": CREW,
     "GET /api/crew/events/{uid}/attachments/{name}": CREW,
     "POST /api/crew/calendar-token": CREW,
     "DELETE /api/crew/calendar-token": CREW,

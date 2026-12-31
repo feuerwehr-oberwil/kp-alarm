@@ -17,8 +17,10 @@ const state = { looks: 0 }
 const crew = { phone: null, store: { get: () => state, subscribe: () => () => undefined }, api: { send, messageGroups: async () => groups } as unknown as CrewApi } as unknown as Crew
 const open = () => render(<CrewContext value={crew}><WriteSheet onClose={closes} onSent={async () => undefined} /></CrewContext>)
 const title = () => screen.getByLabelText<HTMLInputElement>('Titel')
+const unfold = () => fireEvent.click(screen.getByRole('button', { name: /^An / }))
 const write = async (words: string) => {
-  fireEvent.click(await screen.findByRole('button', { name: /Gruppe Nord/ }))
+  if (!screen.queryByRole('group', { name: 'An' })) unfold()
+  fireEvent.click(await screen.findByRole('button', { name: 'Gruppe Nord · 8' }))
   fireEvent.change(title(), { target: { value: words } })
 }
 const go = () => fireEvent.click(screen.getByRole('button', { name: 'Senden' }))
@@ -33,7 +35,7 @@ it('keeps the words when the sheet closes, until they are sent', async () => {
   cleanup()
   open()
   expect(title().value).toBe('Kleiderabgabe')
-  await screen.findByRole('button', { name: /Gruppe Nord/, pressed: true })
+  await screen.findByRole('button', { name: /^An .*Gruppe Nord$/ })
   go()
   await waitFor(() => expect(send).toHaveBeenCalledOnce())
   await waitFor(() => { cleanup(); open(); expect(title().value).toBe('') })
@@ -47,7 +49,7 @@ it('sends the same words again under the same id after a lost answer, and other 
   await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Senden' }).disabled).toBe(false))
   cleanup()
   open()
-  await screen.findByRole('button', { name: /Gruppe Nord/, pressed: true })
+  await screen.findByRole('button', { name: /^An .*Gruppe Nord$/ })
   go()
   await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Senden' }).disabled).toBe(false))
   fireEvent.change(title(), { target: { value: 'Kurs am Montag' } })
@@ -55,7 +57,8 @@ it('sends the same words again under the same id after a lost answer, and other 
   await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Senden' }).disabled).toBe(false))
   // emptied, closed, and written once more
   fireEvent.change(title(), { target: { value: '' } })
-  fireEvent.click(screen.getByRole('button', { name: /Gruppe Nord/ }))
+  unfold()
+  fireEvent.click(screen.getByRole('button', { name: 'Gruppe Nord · 8' }))
   cleanup()
   open()
   await write('Kurs')
@@ -108,7 +111,7 @@ it('asks the same groups again after a lost answer, and lets a gone one go once 
   cleanup()
   groups = [NORD]
   open()
-  await screen.findByRole('button', { name: /Gruppe Nord/, pressed: true })
+  await screen.findByRole('button', { name: /^An .*Gruppe Nord$/ })
   go()
   await enabled()
   go()

@@ -6,6 +6,7 @@
 // the station, CrewFence watches the area, CrewBox and CrewSecrets keep.
 import AVFoundation
 import Capacitor
+import EventKitUI
 import Push
 import UserNotifications
 
@@ -13,7 +14,7 @@ import UserNotifications
 class CrewPhone: CAPPlugin, CAPBridgedPlugin {
     let identifier = "CrewPhone"
     let jsName = "CrewPhone"
-    let pluginMethods: [CAPPluginMethod] = ["state", "register", "ask", "alarms", "opened", "answer", "sounds", "playSound", "stopSound", "chooseSound", "setMuted", "setAreas", "openEinsatz", "stop"]
+    let pluginMethods: [CAPPluginMethod] = ["state", "register", "ask", "alarms", "opened", "answer", "sounds", "playSound", "stopSound", "chooseSound", "setMuted", "setAreas", "openEinsatz", "addEvent", "alarmAsks", "stop"]
         .map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
     private static weak var current: CrewPhone?
     /// a tap that opened the app, before its page is there
@@ -112,6 +113,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
     private static var seen: String?
     static func arrived(_ id: String, _ rev: Int, keep: Bool = false) {
         seen = "\(id) \(rev)"
+        if box.alarm(id)?.kind != .ended { DispatchQueue.main.async { MainActor.assumeIsolated { Cover.alarm() } } }
         tell("alarm", ["id": id], keep: keep)
     }
     static func tapped(_ push: CrewPush, page: String?) {
@@ -439,6 +441,42 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// The calendar's own form, filled in. It runs outside the app, so it needs no permission and shows the app nothing.
+    @objc func addEvent(_ call: CAPPluginCall) {
+        guard let title = call.getString("title"), let start = call.getDouble("start"), let end = call.getDouble("end") else { return call.reject("No event") }
+        let allDay = call.getBool("allDay") ?? false
+        /// Whole days come as midnight UTC, and the calendar wants the same day of this phone.
+        func at(_ ms: Double) -> Date {
+            let given = Date(timeIntervalSince1970: ms / 1000)
+            guard allDay else { return given }
+            var utc = Calendar(identifier: .gregorian)
+            utc.timeZone = TimeZone(identifier: "UTC")!
+            return Calendar(identifier: .gregorian).date(from: utc.dateComponents([.year, .month, .day], from: given)) ?? given
+        }
+        DispatchQueue.main.async {
+            let store = EKEventStore(), event = EKEvent(eventStore: store), form = EKEventEditViewController()
+            event.title = title
+            event.location = call.getString("place")
+            event.notes = call.getString("notes")
+            event.isAllDay = allDay
+            event.startDate = at(start)
+            event.endDate = at(end)
+            form.eventStore = store
+            form.event = event
+            form.editViewDelegate = self
+            if !Cover.show(form, over: self.bridge?.viewController, done: { call.resolve() }) { call.reject("Busy") }
+        }
+    }
+
+    /// An alarm waits for an answer on the page (Cover).
+    @objc func alarmAsks(_ call: CAPPluginCall) {
+        let asks = call.getBool("asks") ?? false
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { Cover.alarmAsks = asks }
+            call.resolve()
+        }
+    }
+
     @objc func stop(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             MainActor.assumeIsolated { Self.stop() }
@@ -485,5 +523,12 @@ enum CrewSound {
         player = nil
         playing.stop()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+}
+
+extension CrewPhone: EKEventEditViewDelegate {
+    /// Saved or not, the member decides.
+    func eventEditViewController(_ controller: EKEventEditViewController, didCompleteWith action: EKEventEditViewAction) {
+        DispatchQueue.main.async { controller.dismiss(animated: true) }
     }
 }

@@ -19,3 +19,20 @@
 
 /* A page that says one thing stands in the middle. */
 .cv-shell { justify-content: center; padding-top: calc(24px + env(safe-area-inset-top)); }
+
+/* Pages slide over each other (lib/slide), with the same way and shade as the iPhone app's swipe. On a wide screen they fade. */
+::view-transition { background: var(--map-bg); }
+@media (max-width: 700px) {
+  :root[data-slide]::view-transition-group(root) { animation-duration: .32s; }
+  :root[data-slide]::view-transition-image-pair(root) { isolation: auto; }
+  :root[data-slide]::view-transition-old(root), :root[data-slide]::view-transition-new(root) {
+    /* ⚠️ in single words: the build makes «none» of a short form without a name */
+    mix-blend-mode: normal; animation-duration: .32s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); animation-fill-mode: both;
+  }
+  :root[data-slide='on']::view-transition-new(root) { animation-name: page-over; }
+  :root[data-slide='on']::view-transition-old(root) { animation-name: page-under; }
+  :root[data-slide='back']::view-transition-old(root) { z-index: 1; animation-name: page-over; animation-direction: reverse; animation-timing-function: cubic-bezier(.8, 0, .8, .2); }
+  :root[data-slide='back']::view-transition-new(root) { animation-name: page-under; animation-direction: reverse; animation-timing-function: cubic-bezier(.8, 0, .8, .2); }
+}
+@keyframes page-over { from { transform: translateX(100%); } }
+@keyframes page-under { to { transform: translateX(-30%); filter: brightness(.9); } }

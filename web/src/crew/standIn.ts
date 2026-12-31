@@ -35,6 +35,8 @@ export function installCrewPhone({ state: given, alarms: received, ios, station 
     setMuted: ({ muted, until }) => { state = { ...state, muted: !!muted, mutedUntil: muted ? Number(until) : null }; return state },
     setAreas: ({ areas, version }) => { state = { ...state, area: { on: !!areas, inside: areas ? true : null, version: (version ?? null) as string | null } } },
     openEinsatz: ({ url }) => { window.open(url as string) },
+    alarmAsks: () => undefined,
+    addEvent: (o) => { console.info('calendar', o) },
     stop: () => { alarms = [] },
   }
   const door: typeof methods = {

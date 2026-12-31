@@ -30,9 +30,14 @@ limiter = Limiter(300, 5)
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
-async def new_secret(db: AsyncSession, person_id: uuid.UUID) -> str:
+async def new_secret(db: AsyncSession, person_id: uuid.UUID, *, replace: bool) -> str:
+    """Without ``replace`` an address that is there stays, and this is refused."""
     secret = secrets.token_urlsafe(32)
     stmt = insert(Calendar).values(person_id=person_id, token_hash=hash_secret(secret))
+    if not replace:
+        if not (await execute_dml(db, stmt.on_conflict_do_nothing())).rowcount:
+            raise Refusal(status.HTTP_409_CONFLICT, "calendar_exists", "Es gibt schon eine Adresse")
+        return secret
     await db.execute(stmt.on_conflict_do_update(index_elements=["person_id"], set_={"token_hash": hash_secret(secret)}))
     return secret
 

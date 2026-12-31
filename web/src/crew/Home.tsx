@@ -1,6 +1,6 @@
 // «Meine Seite»: the town with the member's status on top, then what needs them (an alarm without an answer, a
-// phone that does not ring), the answered alarms, the next Termine, the Mitteilungen, the way to the past alarms, what
-// only officers do, and the settings. All of it stands from the kept state at once; the line at the foot says how old it is.
+// phone that does not ring), the answered alarms, the next Termine, the Mitteilungen, what only officers do, and
+// the ways to the past alarms and the settings. All of it stands from the kept state at once; the line at the foot says how old it is.
 import { useRef, useState, type ReactNode } from 'react'
 import { ActionButton } from '../components/ActionButton'
 import { Button, IconButton } from '../components/Button'
@@ -104,14 +104,14 @@ export function Home({ onOpen, onAlarm, onPhone, onOrder }: { onOpen: (page: Pag
         <ListGroup label={C.events.next}>
           {me.next_events.length === 0 && <ListRow lead={<Icon id="clock" />} title={C.events.none} sub={C.events.noneSub} />}
           {me.next_events.slice(0, 3).map((e) => <EventRow key={e.uid} event={e} />)}
-          {me.next_events.length > 0 && <ListRow title={C.events.all} onClick={() => onOpen('events')} />}
+          {/* also without a Termin: the own calendar is there */}
+          <ListRow title={C.events.all} onClick={() => onOpen('events')} />
         </ListGroup>
         <ListGroup label={C.messages.title} count={me.messages.filter((m) => !m.read).length || undefined}>
           {me.messages.length === 0 && <ListRow lead={<Icon id="mail" />} title={C.messages.none} sub={C.messages.noneSub} />}
           {me.messages.slice(0, 3).map((m) => <MessageRow key={m.id} message={m} onChanged={store.refresh} />)}
           {me.messages.length > 0 && <ListRow title={C.messages.all} onClick={() => onOpen('messages')} />}
         </ListGroup>
-        <ListCard><ListRow lead={<Icon id="clock" />} title={C.alarm.past} onClick={() => onOpen('past')} /></ListCard>
         {me.officer && (
           <ListGroup label={C.alarm.officers}>
             <ListRow lead={<Icon id="bell" />} title={C.alarm.order} onClick={onOrder} />
@@ -120,7 +120,10 @@ export function Home({ onOpen, onAlarm, onPhone, onOrder }: { onOpen: (page: Pag
             {einsatz && <ListRow lead={<Icon id="map" />} title={C.einsatz} onClick={() => openEinsatz(phone, einsatz)} />}
           </ListGroup>
         )}
-        <ListCard><ListRow lead={<Icon id="gear" />} title={C.settings.title} onClick={() => onOpen('settings')} /></ListCard>
+        <ListCard>
+          <ListRow lead={<Icon id="clock" />} title={C.alarm.past} onClick={() => onOpen('past')} />
+          <ListRow lead={<Icon id="gear" />} title={C.settings.title} onClick={() => onOpen('settings')} />
+        </ListCard>
         <p className={s.age} role="status">
           {!state.reached && !state.unknown && <Icon id="cloud-off" />}
           {fillTemplate(state.reached || state.unknown ? C.age.now : C.age.offline, { when: when(new Date(state.at).toISOString(), now) })}

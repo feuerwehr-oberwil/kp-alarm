@@ -29,7 +29,10 @@ export const crewApi = {
   availability: () => apiGet<Availability>(`${CREW}/availability`),
   events: () => apiGet<CrewEvent[]>(`${CREW}/events`),
   attachment: (event: string, name: string) => apiBlob(`${CREW}/events/${id(event)}/attachments/${id(name)}`),
-  newCalendar: () => apiPost<Wire<'CalendarOut'>>(`${CREW}/calendar-token`),
+  /** One Termin, without `event` all that still come. */
+  eventsFile: (event?: string) => apiBlob(`${CREW}/events.ics${event ? `?uid=${id(event)}` : ''}`),
+  /** ⚠️ `replace` ends the address there is; without it the station refuses with `calendar_exists`. */
+  newCalendar: (replace: boolean) => apiPost<Wire<'CalendarOut'>>(`${CREW}/calendar-token?replace=${replace}`),
   endCalendar: () => apiDelete(`${CREW}/calendar-token`),
   messages: () => apiGet<CrewMessage[]>(`${CREW}/messages`),
   messageGroups: () => apiGet<TargetGroup[]>(`${CREW}/messages/groups`),

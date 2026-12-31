@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { alarmAsks } from '../lib/alarmFirst'
 import { ApiError } from '../lib/api'
 import { idbDel, idbKeys, idbSet } from '../lib/idb'
 import type { CrewPhoneAlarm } from '../lib/native/crewPhone'
@@ -115,11 +116,14 @@ it('an alarm put aside still has to be answered before the link is used', async 
   setInvite('einladung')
   render(<CrewApp />)
   await screen.findByRole('heading', { name: 'Alarm A' })
+  expect(alarmAsks()).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: 'Zurück' }))
   await screen.findByText(/^Beantworte zuerst den offenen Alarm/)
   expect(screen.queryByRole('button', { name: 'Anmelden' })).toBeNull()
+  expect(alarmAsks()).toBe(false)
   fireEvent.click(screen.getByRole('button', { name: 'Alarm ansehen' }))
   await screen.findByRole('heading', { name: 'Alarm A' })
+  expect(alarmAsks()).toBe(true)
 })
 
 it('nothing lies over an unanswered alarm: a question closes, a sheet waits and comes back', async () => {
@@ -535,7 +539,7 @@ it('keeps the result of an order until «Wer kommt» can open the alarm', async 
   render(<CrewApp />)
   await home()
   fireEvent.click(await screen.findByRole('button', { name: 'Alarm auslösen' }))
-  for (const name of ['Gruppe 1 · 1', 'Nachalarm']) fireEvent.click(await screen.findByRole('button', { name }))
+  for (const name of ['Gruppe 1 · 1', 'Vorlagen', 'Nachalarm']) fireEvent.click(await screen.findByRole('button', { name }))
   api.alarms.mockRejectedValue(new ApiError(0, ''))
   fireEvent.click(screen.getByRole('button', { name: '1 Telefon alarmieren' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Alarmieren' }))

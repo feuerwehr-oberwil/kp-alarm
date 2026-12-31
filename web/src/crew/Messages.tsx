@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '../components/Button'
 import { Chip } from '../components/Chip'
+import { DropField, DropRow } from '../components/DropField'
 import { EmptyState } from '../components/EmptyState'
 import { ListCard, ListRow } from '../components/ListRow'
 import { OnOff } from '../components/Segmented'
@@ -87,6 +88,8 @@ export function WriteSheet({ onClose, onSent }: { onClose: () => void; onSent: (
   // A group can be gone since the words were kept. ⚠️ Words that may have arrived go again to the same groups: to others
   // they would be a second message.
   const to = triedAs(draft) ? draft.to : draft.to.filter((key) => groups.data?.some((g) => g.key === key) ?? true)
+  const chosen = groups.data?.filter((g) => to.includes(g.key)).map((g) => g.name).join(', ') ?? ''
+  const [open, setOpen] = useState(!draft.to.length)
   const change = (next: MessageDraft) => { setDraft(next); keepMessage(next) }
   const [busy, setBusy] = useState(false)
   /** the answer of a sheet that somebody closed does not close the next one */
@@ -125,16 +128,13 @@ export function WriteSheet({ onClose, onSent }: { onClose: () => void; onSent: (
         </div>
       )}>
       <fieldset disabled={busy} className={s.stack}>
-        <div role="group" aria-label={C.to} className="ip-field">
-          <span aria-hidden>{C.to}</span>
-          <div className={s.choices}>
-            {!groups.data && !groups.failed && <ShellLoader />}
-            {groups.failed && <p className="form-warn" role="alert">{crewText().offline}</p>}
-            {groups.data?.map((g) => (
-              <Chip key={g.key} selected={to.includes(g.key)} onClick={() => change({ ...draft, to: to.includes(g.key) ? to.filter((k) => k !== g.key) : [...to, g.key] })}>{g.name} · {g.people}</Chip>
-            ))}
-          </div>
-        </div>
+        <DropField label={C.to} value={chosen} hint={groups.data || !to.length ? C.toHint : '…'} open={open} onOpen={setOpen}>
+          {!groups.data && !groups.failed && <ShellLoader />}
+          {groups.failed && <p className="form-warn" role="alert">{crewText().offline}</p>}
+          {groups.data?.map((g) => (
+            <DropRow key={g.key} on={to.includes(g.key)} end={g.people} onClick={() => change({ ...draft, to: to.includes(g.key) ? to.filter((k) => k !== g.key) : [...to, g.key] })}>{g.name}</DropRow>
+          ))}
+        </DropField>
         <label className="ip-field"><span>{C.subject}</span><input value={title} maxLength={200} onChange={(e) => change({ ...draft, title: e.target.value })} /></label>
         <label className="ip-field"><span>{C.text}</span><textarea className="ip-textarea" rows={4} value={text} maxLength={4000} onChange={(e) => change({ ...draft, text: e.target.value })} /></label>
         <div className={s.row}><span>{C.question}</span><OnOff ariaLabel={C.question} value={question} onChange={(yes) => change({ ...draft, question: yes })} /></div>

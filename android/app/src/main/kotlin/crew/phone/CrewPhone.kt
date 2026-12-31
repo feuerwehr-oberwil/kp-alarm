@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.CalendarContract
 import android.provider.Settings
 import androidx.activity.result.ActivityResult
 import androidx.core.app.NotificationManagerCompat
@@ -276,6 +277,22 @@ class CrewPhone : Plugin() {
         if (toEinsatz(activity, call.getString("url").orEmpty())) call.resolve() else call.reject("Nothing opens it")
     }
 
+    /** The calendar's own form, filled in: no permission, and the app learns nothing back. */
+    @PluginMethod fun addEvent(call: PluginCall) {
+        val allDay = call.getBoolean("allDay") == true
+        val start = call.getLong("start") ?: return call.reject("No event")
+        val end = call.getLong("end") ?: return call.reject("No event")
+        val form = Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
+            .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
+            // whole days: there too midnight UTC, and the end is the day after the last one
+            .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, if (allDay) end + DAY else end)
+            .putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, allDay)
+            .putExtra(CalendarContract.Events.TITLE, call.getString("title"))
+            .putExtra(CalendarContract.Events.EVENT_LOCATION, call.getString("place"))
+            .putExtra(CalendarContract.Events.DESCRIPTION, call.getString("notes"))
+        if (runCatching { activity.startActivity(form) }.isSuccess) call.resolve() else call.reject("No calendar")
+    }
+
     @PluginMethod fun stop(call: PluginCall) { hush(); if (clear(context)) call.resolve() else call.reject("Not all of it is gone") }
 
     /** A tap on a notice, also when it started the app: kept until the page listens. */
@@ -290,6 +307,7 @@ class CrewPhone : Plugin() {
     companion object {
         /** the app for the Einsatz; the manifest names it too, or Android hides it from this app */
         const val EINSATZ = "ch.kpfront.app"
+        private const val DAY = 86_400_000L
         internal fun toEinsatz(from: Activity, url: String): Boolean {
             val page = Uri.parse(url).takeIf { it.scheme == "https" }?.let { Intent(Intent.ACTION_VIEW, it) }
             // not every phone has a browser

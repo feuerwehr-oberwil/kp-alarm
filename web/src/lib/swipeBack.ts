@@ -5,6 +5,10 @@
 type Message = { page: string; layer: number; to: string | null; back: boolean }
 type App = { webkit?: { messageHandlers?: { swipeBack?: { postMessage(message: Message): void } } } }
 
+let swiping = false
+/** The way back that runs now comes from the finger, which moved the page itself. */
+export const isSwiping = () => swiping
+
 const now = { page: '', to: null as string | null, back: false, layer: 0 }
 
 function say() {
@@ -31,5 +35,8 @@ declare global {
 }
 /** The finger let go. Another page or layer than the one it began on stays: an alarm can come under the finger. */
 window.swipeBack = (page, layer) => {
-  if (page === now.page && layer === now.layer) window.dispatchEvent(new Event('native-back', { cancelable: true }))
+  if (page !== now.page || layer !== now.layer) return
+  swiping = true
+  window.dispatchEvent(new Event('native-back', { cancelable: true }))
+  swiping = false
 }
