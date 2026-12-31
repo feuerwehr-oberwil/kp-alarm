@@ -37,9 +37,10 @@ export function CalendarRow() {
     // the refresh can find out that the sign-in is over
     return store.get().me ? made : ''
   }
-  // one for both buttons: a second request would end the address of the first
-  const making = useRef<Promise<string>>(null)
-  const address = async () => url || await (making.current ??= newAddress().finally(() => { making.current = null }))
+  // one change of the address at a time: a second one would end the address of the first, or show one that is off
+  const changing = useRef<Promise<string>>(null)
+  const change = (by: () => Promise<string>) => changing.current ??= by().finally(() => { changing.current = null })
+  const address = async () => url || await change(newAddress)
   const subscribe = async () => {
     const at = await address()
     if (at && !alarmAsks()) location.assign(at.replace(/^https?:/, 'webcal:'))
@@ -50,7 +51,9 @@ export function CalendarRow() {
     if (at) await navigator.clipboard.writeText(at).then(() => toast(crewText().settings.copied, { tone: 'success' }), () => undefined)
   }
   const end = async () => {
-    if (await confirmDialog({ title: C.offTitle, message: C.offAsk, confirmLabel: C.off, danger: true })) await attempt(async () => { await api.endCalendar(); setUrl(''); await store.refresh() })
+    if (!await confirmDialog({ title: C.offTitle, message: C.offAsk, confirmLabel: C.off, danger: true })) return
+    await changing.current
+    await change(async () => { await attempt(async () => { await api.endCalendar(); setUrl(''); await store.refresh() }); return '' })
   }
   return (
     <ListCard>
@@ -72,8 +75,9 @@ export function CalendarRow() {
 }
 
 const DAY_MS = 86_400_000
-/** A whole day can come with the same midnight as start and end. */
-export const endOf = ({ start, end, all_day }: CrewEvent) => Math.max(Date.parse(end), all_day ? Date.parse(start) + DAY_MS : 0)
+const LONGEST_DAY_MS = 25 * 3_600_000
+/** A whole day can come with the same midnight as start and end. It counts 25 hours, as the day has when summer time ends. */
+export const endOf = ({ start, end, all_day }: CrewEvent) => Math.max(Date.parse(end), all_day ? Date.parse(start) + LONGEST_DAY_MS : 0)
 /** One Termin: an app opens the form of the phone's calendar, a browser gets a file. */
 export async function addToCalendar({ api, phone }: Pick<Crew, 'api' | 'phone'>, event: CrewEvent): Promise<void> {
   const { title, place, note, text, start, end, all_day: allDay } = event

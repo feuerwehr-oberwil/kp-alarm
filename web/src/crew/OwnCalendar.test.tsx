@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { crewText } from '../config/copy'
 import { setAlarmAsks } from '../lib/alarmFirst'
 import { ApiError } from '../lib/api'
 import { handOver } from '../lib/download'
@@ -8,7 +9,7 @@ import type { CrewPhonePlugin } from '../lib/native/crewPhone'
 import { confirmDialog } from '../lib/ui'
 import type { CrewApi } from './api'
 import { CrewContext, type Crew } from './context'
-import { addToCalendar, CalendarRow } from './OwnCalendar'
+import { addToCalendar, CalendarRow, endOf } from './OwnCalendar'
 import type { CrewEvent } from './types'
 
 vi.mock('../lib/ui', async (original) => ({ ...await original<typeof import('../lib/ui')>(), confirmDialog: vi.fn(async () => false) }))
@@ -16,7 +17,8 @@ vi.mock('../lib/download', () => ({ handOver: vi.fn(async () => undefined) }))
 
 const newCalendar = vi.fn(async (_replace: boolean) => ({ url: 'https://station.example/api/crew/calendar/geheim.ics' }))
 const eventsFile = vi.fn(async () => new Blob())
-const api = { newCalendar, eventsFile } as unknown as CrewApi
+const endCalendar = vi.fn(async () => undefined)
+const api = { newCalendar, endCalendar, eventsFile } as unknown as CrewApi
 const copied = vi.fn(async () => undefined)
 const show = (has_calendar: boolean) => {
   const state = { me: { has_calendar } }
@@ -59,6 +61,26 @@ it('ends no address that is in use without a word', async () => {
   await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Adresse kopieren' }).disabled).toBe(false))
   expect(confirmDialog).toHaveBeenCalledTimes(2)
   setAlarmAsks(false)
+})
+
+it('switches off only after a new address has arrived', async () => {
+  let arrive = () => {}
+  newCalendar.mockImplementationOnce(() => new Promise((done) => { arrive = () => done({ url: 'https://station.example/api/crew/calendar/geheim.ics' }) }))
+  vi.mocked(confirmDialog).mockResolvedValueOnce(true).mockResolvedValueOnce(true)
+  show(true)
+  tap('Adresse kopieren')
+  await waitFor(() => expect(newCalendar).toHaveBeenCalledOnce())
+  tap(crewText().calendar.off)
+  await waitFor(() => expect(confirmDialog).toHaveBeenCalledTimes(2))
+  expect(endCalendar).not.toHaveBeenCalled()
+  arrive()
+  await waitFor(() => expect(endCalendar).toHaveBeenCalledOnce())
+  await waitFor(() => expect(screen.queryByText(/geheim\.ics/)).toBeNull())
+})
+
+it('counts a whole day to its end, also when summer time ends', () => {
+  const at = '2027-10-31T00:00:00+02:00'
+  expect(endOf({ uid: 'e', title: '', place: '', note: null, text: '', start: at, end: at, all_day: true, cancelled: false, attachments: [] })).toBe(Date.parse('2027-11-01T00:00:00+01:00'))
 })
 
 it('keeps the days of the station, in every time zone of the phone', async () => {
