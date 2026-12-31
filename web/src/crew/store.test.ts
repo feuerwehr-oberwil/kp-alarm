@@ -434,17 +434,39 @@ describe('what the member\'s part knows', () => {
   it('asks the station again when an answer left the lock screen meanwhile', async () => {
     const { part } = phonePart()
     let has: ServerAlarm['my_answer'] = 'coming'
-    const store = createCrewStore(station({ alarms: async () => [alarm({ my_answer: has })] }), part)
+    const asked = vi.fn(async () => [alarm({ my_answer: has })])
+    const store = createCrewStore(station({ alarms: asked }), part)
     await store.refresh()
+    asked.mockClear()
     let say = () => {}
     const later = new Promise<void>((done) => { say = done })
     part.alarms = async () => { await later; return { alarms: [{ ...received, answer: 'not_coming' }] } }
     const read = store.refresh()
-    await new Promise((done) => setTimeout(done, 20))
+    await vi.waitFor(() => expect(asked).toHaveBeenCalledOnce())
     has = 'not_coming'
     say()
     await read
+    expect(asked).toHaveBeenCalledTimes(2)
     expect(store.get().alarms[0].answer).toBe('not_coming')
+  })
+
+  it('keeps the newer word of the station when an older look ends after it', async () => {
+    const { part } = phonePart({ alarms: async () => ({ alarms: [] }) })
+    const api = station({ alarms: async () => [] })
+    const store = createCrewStore(api, part)
+    await store.refresh()
+    const say: ((state: CrewPhoneState) => void)[] = []
+    part.state = () => new Promise((done) => { say.push(done) })
+    const older = store.refresh()
+    await vi.waitFor(() => expect(say).toHaveLength(1))
+    api.alarms = async () => [alarm()]
+    const newer = store.refresh()
+    await vi.waitFor(() => expect(say).toHaveLength(2))
+    say[1](PHONE)
+    await newer
+    say[0](PHONE)
+    await older
+    expect(store.get().alarms).toMatchObject([{ id: 'a' }])
   })
 
   it('has asked for the alarms only once the station gave them', async () => {

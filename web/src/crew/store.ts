@@ -133,13 +133,15 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     return next
   }
 
+  /** ⚠️ Two looks at the station can overlap, and the one that began later knows more: an older one shows nothing after it. */
+  const reads = { asked: 0, shown: 0 }
   /** Asks for both at once. ⚠️ `before`: the taps that were confirmed when the question left (`taps`). */
   function askStation() {
-    const asked = { before: taps.confirmed, me: api.me(), list: api.alarms() }
+    const asked = { turn: ++reads.asked, before: taps.confirmed, me: api.me(), list: api.alarms() }
     for (const answer of [asked.me, asked.list]) answer.catch(() => undefined)
     return asked
   }
-  /** moves when the phone calls about an alarm or an answer */
+  /** moves when the phone calls: an alarm, an answer, a message */
   let calls = 0
   /** What the phone said of its alarms and answers. */
   const saidByPhone = () => JSON.stringify([calls, state.phone?.waiting ?? 0, onPhone])
@@ -264,7 +266,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
       // ⚠️ An answer that left the phone meanwhile, or an alarm that came: the station's word may be from before it
       const same = !pending.length && said === saidByPhone()
       if (phone && !state.phone?.waiting) pending = []
-      const { before, me: whose, list } = early && same ? early : askStation()
+      const { turn, before, me: whose, list } = early && same ? early : askStation()
       // `/me` alone says whether the member is still signed in, so its word comes first
       const me = await whose.catch(async (e: unknown) => {
         if (!isSignedOut(e)) throw e
@@ -287,7 +289,8 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
         if (mine !== session || !ours()) return
         if (pending.length) { await sendPending(me.person.id); alarms = await api.alarms() }
       }
-      if (mine !== session || !ours()) return
+      if (mine !== session || !ours() || turn < reads.shown) return
+      reads.shown = turn
       if (!isMemberPhone()) sign(newId())
       server = alarms
       set({ me: state.me && taps.confirmed !== before ? { ...me, status: state.me.status } : me, at: serverNow(), reached: true, unknown: false, looks: state.looks + 1 })
@@ -322,9 +325,9 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
   let looked: () => void
   /** the station gave its alarms for the first time */
   const asked = new Promise<void>((done) => { looked = done })
-  const call = (id: string | null, page?: 'events' | 'messages') => askPhone().then(() => { set({ called: { id, page, n: (state.called?.n ?? 0) + 1 } }); return refresh() })
+  const call = (id: string | null, page?: 'events' | 'messages') => { calls++; return askPhone().then(() => { set({ called: { id, page, n: (state.called?.n ?? 0) + 1 } }); return refresh() }) }
   if (phone) {
-    void phone.addListener('alarm', ({ id }) => { calls++; void call(id) })
+    void phone.addListener('alarm', ({ id }) => { void call(id) })
     // a build before `page` gives none, or the sender's id
     void phone.addListener('message', ({ page }) => { void call(null, page === 'events' ? page : 'messages') })
     void phone.addListener('answer', ({ alarmId, refused: no }) => { calls++; if (no) refuse(alarmId); void refresh() })
