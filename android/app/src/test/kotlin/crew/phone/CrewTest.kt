@@ -1126,6 +1126,8 @@ class CrewTest {
         assertNull("it ends the ring", ringing())
         assertFalse(CrewSync.round(context))
         assertEquals(1, CrewStore.words(context).count { it.key == "answer:a" })
+        // the app sends one round after the other: the one that the push started is over
+        CountDownLatch(1).let { over -> CrewSync.run(context) { over.countDown() }; assertTrue(over.await(10, TimeUnit.SECONDS)) }
         // changed their mind meanwhile: only the last word counts
         CrewAlarms.answer(context, "a", CrewStore.NOT_COMING)
         reply = { fine() }
