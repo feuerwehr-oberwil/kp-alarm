@@ -79,14 +79,14 @@
             <TextView
                 android:id="@+id/crew_title"
                 style="@style/CrewLine"
-                android:textSize="40sp"
+                android:textSize="@dimen/crew_title"
                 android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/crew_address"
                 style="@style/CrewLine"
                 android:layout_marginTop="10dp"
-                android:textSize="30sp"
+                android:textSize="@dimen/crew_address"
                 android:textStyle="bold" />
 
             <TextView

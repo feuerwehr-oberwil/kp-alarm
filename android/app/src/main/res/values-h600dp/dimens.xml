@@ -4,4 +4,6 @@
     <dimen name="crew_go">150dp</dimen>
     <dimen name="crew_no">96dp</dimen>
     <dimen name="crew_sign">160dp</dimen>
+    <dimen name="crew_title">40sp</dimen>
+    <dimen name="crew_address">30sp</dimen>
 </resources>
