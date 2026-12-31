@@ -24,7 +24,7 @@ export function MuteSheet({ onClose }: { onClose: () => void }) {
   const C = crewText().settings
   const take = async (choice: number) => {
     setBusy(true)
-    const done = await choose(crew, choice)
+    const done = await choose(crew, choice, now)
     setBusy(false)
     if (done) onClose()
   }

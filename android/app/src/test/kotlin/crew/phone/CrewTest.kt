@@ -659,6 +659,7 @@ class CrewTest {
         }
         assertNull("then it is over", ringing())
         assertEquals("the notice stays, with both answers", listOf("Ich komme", "Ich komme nicht"), notice("a")!!.actions.map { it.title })
+        waitFor { receipts().any { it.getBoolean("rang") } }
         assertEquals("one tone for the station", 1, receipts().count { it.getBoolean("rang") })
         service.destroy()
     }
@@ -729,6 +730,13 @@ class CrewTest {
         CrewAlarms.answer(context, "a", CrewStore.COMING)
         CrewAlarms.resume(context)
         assertFalse("answered", rang())
+        receive(push(id = "b"))
+        rang()
+        // the app ended between the switch and the end of the ring
+        CrewStore.muteUntil(context, Long.MAX_VALUE)
+        CrewAlarms.resume(context)
+        assertFalse("switched off", rang())
+        assertNull(ringing())
     }
 
     @Test fun `timers that a phone fires early end no ring and lose no round`() {
@@ -797,12 +805,16 @@ class CrewTest {
         assertFalse(sounds())
     }
 
-    @Test fun `a test the phone cannot open takes no round of a real alarm`() {
+    @Test fun `a test takes no round of a real alarm, also one that the phone cannot open`() {
         receive(push())
         val service = play()
         pass(CrewAlarms.RING_MS + 5_000)
         receive(push("test", id = "t", key = ByteArray(32)))
         assertEquals("a", ringing())
+        receive(push("test", id = "u"))
+        assertEquals("a", ringing())
+        assertFalse(alarm("u")!!.rang)
+        assertNotNull("it stands beside it", notice("u"))
         pass(CrewAlarms.PAUSE_MS)
         assertTrue("the second round", sounds())
         service.destroy()

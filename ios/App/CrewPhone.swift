@@ -175,7 +175,10 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         guard box.active, box.setup.deviceId == device else { return false }
         // Apple or Google give none for the moment: the last one still rings
         if let token { box.setup.token = token }
-        let now = await present(), plist = Bundle.main.infoDictionary ?? [:]
+        let now = await present()
+        // the end of a silence goes there by the station's clock, and any reply tells it
+        if now.mutedUntil != nil, box.clock?.now() == nil { _ = await CrewSender.shared.call(secret.pass, "GET", CrewCall.me, nil) }
+        let plist = Bundle.main.infoDictionary ?? [:]
         var body: [String: Any] = [
             "platform": "ios", "push_token": now.token ?? NSNull(), "payload_key": secret.key.base64EncodedString(), "checks": now.checks, "muted": now.muted, "muted_until": now.mutedUntil.map { CrewTime.text(box.atStation($0)) as Any } ?? NSNull(),
             "app_version": "\(plist["CFBundleShortVersionString"] ?? "")+\(plist["CFBundleVersion"] ?? "")", "build": build, "proto": proto, "model": CrewModel.name,

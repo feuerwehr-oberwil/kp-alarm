@@ -55,7 +55,7 @@ export function Door({ invite, onInvite, onAlarm, onIn, onBack }: { invite: stri
   }
 
   // another link can have come in meanwhile: that one stays
-  const used = () => { if (incomingInvite() === invite) onInvite('') }
+  const still = () => incomingInvite() === invite
   const signIn = async () => {
     setBusy(true)
     setProblem('')
@@ -65,15 +65,17 @@ export function Door({ invite, onInvite, onAlarm, onIn, onBack }: { invite: stri
         if (!await confirmDialog({ title: C.door.waitingTitle, message: fillTemplate(C.door.waitingAsk, { n: left }), confirmLabel: C.door.waitingGo, danger: true })) return setBusy(false)
         await store.signIn(invite, true)
       }
-      used()
+      if (still()) onInvite('')
       setBusy(false)
       onIn()
     } catch (e) {
       setBusy(false)
       if (!(e instanceof ApiError)) return setProblem(C.failed)
       if (!isRefusedStatus(e.status)) return setProblem(phone && store.get().me ? C.door.unchanged : C.offline)
-      setProblem(C.door.used)
-      used()
+      if (still()) {
+        setProblem(C.door.used)
+        onInvite('')
+      }
       // whoever was signed in before still is, and sees their page again
       if (store.get().me) toast(C.door.used, { tone: 'fail' })
     }

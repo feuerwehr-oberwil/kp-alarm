@@ -113,6 +113,8 @@ object CrewAlarms {
         val known = CrewStore.alarm(context, push.id)
         val rings = CrewStore.ringing(context)?.takeIf { it.id == push.id }
         val move = push.move(known, rings?.let { it.r ?: 0 } ?: -1, CrewStore.serverTime(context))
+            // a test never takes the rounds of a real alarm
+            .let { if (it == CrewPush.Move.RING && push.kind == "test" && rings == null && real(context)) CrewPush.Move.SHOW else it }
         if (move == CrewPush.Move.NOTHING) return
         if (move == CrewPush.Move.MESSAGE) { if (!muted) message(context, push); return }
         // each call wants its own look
@@ -180,13 +182,15 @@ object CrewAlarms {
             else alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, timerIntent(context, ring, n))
         }
     }
+    /** A ring is under way that is no test. */
+    private fun real(context: Context) = CrewStore.ringing(context)?.let { SystemClock.elapsedRealtime() < it.over && stored(context, it)?.test != true } == true
     /** The app starts. A ring that was under way when Android ended it goes on at once: its timers can come late. */
     fun resume(context: Context) { CrewStore.ringing(context)?.let { tick(context, it.token) } }
     /** A timer of the ring [token], early, late or on time: over is over, else it goes on. */
     @Synchronized fun tick(context: Context, token: String) {
         val ring = CrewStore.ring(context)?.takeIf { it.token == token } ?: return
         val time = SystemClock.elapsedRealtime()
-        if (ring.boot != CrewStore.boot(context) || time >= ring.over) return quiet(context, token)
+        if (ring.boot != CrewStore.boot(context) || time >= ring.over || CrewStore.muted(context)) return quiet(context, token)
         // The app ended between the answer and the end of its ring. ⚠️ An answer from before this ring does not count: a new call rings all its rounds
         val alarm = stored(context, ring)
         if (alarm != null && (alarm.ended || CrewStore.waitsSince(context, ring.id)?.let { time - it >= ring.over - RINGS_MS } == true)) return quiet(context, token)

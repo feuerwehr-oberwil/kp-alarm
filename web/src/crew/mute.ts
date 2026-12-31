@@ -20,7 +20,7 @@ export const silences = (now: number) => {
   const C = crewText().settings
   return [
     { title: C.ringOffHours, until: now + 2 * HOUR },
-    { title: C.ringOffMorning, until: morning(now) },
+    { title: C.ringOffMorning, until: morning(now), fixed: true },
     { title: C.ringOffWeek, until: now + WEEK },
     { title: C.ringOffWeeks, until: now + 2 * WEEK },
   ]
@@ -33,8 +33,11 @@ export const silence = ({ phone, store }: Crew, until: number | null) => attempt
   await store.refresh()
 })
 
-/** The choice of `silences` with this index, counted from now: the list can be older. */
-export const choose = (crew: Crew, choice: number) => silence(crew, silences(Date.now())[choice].until)
+/** The choice of `silences` with this index, from a list made at `seen`: a duration counts from now, «morgen» stays the one that stood there. */
+export function choose(crew: Crew, choice: number, seen: number) {
+  const now = Date.now(), before = silences(seen)[choice]
+  return silence(crew, before.fixed && before.until > now ? before.until : silences(now)[choice].until)
+}
 
 /** `template` with the end of the silence as `{when}`. */
 export const withEnd = (template: string, phone: CrewPhoneState, now: number) =>

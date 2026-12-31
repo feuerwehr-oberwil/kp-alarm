@@ -46,6 +46,15 @@ it('counts from the tap, also when the sheet stood open for hours', async () => 
   await waitFor(() => expect(phone.setMuted).toHaveBeenLastCalledWith({ muted: true, until: new Date(2030, 0, 10, 17).getTime() }))
 })
 
+it('«morgen» stays the morning that stood there, also when the tap comes after 04:00', async () => {
+  vi.useFakeTimers({ now: new Date(2030, 0, 10, 3, 59), toFake: ['Date'] })
+  const { phone, crew: c } = crew()
+  render(<CrewContext.Provider value={c}><MuteSheet onClose={vi.fn()} /></CrewContext.Provider>)
+  vi.setSystemTime(new Date(2030, 0, 10, 4, 1))
+  fireEvent.click(screen.getByRole('button', { name: /^Bis morgen/ }))
+  await waitFor(() => expect(phone.setMuted).toHaveBeenLastCalledWith({ muted: true, until: new Date(2030, 0, 10, 8).getTime() }))
+})
+
 it('never offers more than two weeks, and «morgen» at night is the same day', () => {
   const night = new Date(2030, 0, 10, 2).getTime(), all = silences(night).map((one) => one.until)
   expect(Math.max(...all) - night).toBe(14 * 24 * 3_600_000)
