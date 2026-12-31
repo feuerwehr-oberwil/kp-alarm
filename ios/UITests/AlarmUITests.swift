@@ -11,7 +11,7 @@ final class AlarmUITests: XCTestCase {
 
     private func open(_ environment: [String: String] = [:]) throws {
         let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "station", withExtension: "json"))
-        app.launchEnvironment = environment.merging(["LAB_STATION": try String(contentsOf: file, encoding: .utf8)]) { $1 }
+        app.launchEnvironment = environment.merging(["LAB_STATION": try String(contentsOf: file, encoding: .utf8), "LAB_NO_MAP": "1"]) { $1 }
         app.launch()
     }
     /// What the page says to a question in JavaScript.

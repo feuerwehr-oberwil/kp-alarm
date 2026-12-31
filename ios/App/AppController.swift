@@ -7,6 +7,9 @@ class AppController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         for part in [NoHttp(), NoCookies(), NoWebView(), PageFiles(), PageShare(), StationPlugin(), CrewPhone()] as [CAPPlugin] { bridge?.registerPluginInstance(part) }
         if let webView { SwipeBack.start(on: webView) }
+        #if DEBUG
+        if let webView { Lab.prepare(webView) }
+        #endif
         largeText()
         NotificationCenter.default.addObserver(forName: UIContentSizeCategory.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.largeText() }

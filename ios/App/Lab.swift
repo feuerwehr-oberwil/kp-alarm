@@ -72,6 +72,14 @@ enum Lab {
         return await withCheckedContinuation { go in service.didReceive(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) { go.resume(returning: $0) } }
     }
 
+    // MARK: LAB_NO_MAP – no WebGL. ⚠️ On GitHub's simulator a map ends the whole page (its own WebKit process), on an iPhone it does not
+
+    static func prepare(_ page: WKWebView) {
+        guard said("LAB_NO_MAP") != nil else { return }
+        let script = "{ const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return /webgl/.test(kind) ? null : get.call(this, kind, ...rest) } }"
+        page.configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+
     // MARK: LAB_ASK – a question to the page in JavaScript, which knows the `notices` of this moment; its answer is a text on the screen
 
     static func ask(_ screen: CAPBridgeViewController) {
