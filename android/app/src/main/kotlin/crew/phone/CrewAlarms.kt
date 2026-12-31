@@ -180,6 +180,8 @@ object CrewAlarms {
             else alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, timerIntent(context, ring, n))
         }
     }
+    /** The app starts. A ring that was under way when Android ended it goes on at once: its timers can come late. */
+    fun resume(context: Context) { CrewStore.ringing(context)?.let { tick(context, it.token) } }
     /** A timer of the ring [token], early, late or on time: over is over, else it goes on. */
     @Synchronized fun tick(context: Context, token: String) {
         val ring = CrewStore.ring(context)?.takeIf { it.token == token } ?: return

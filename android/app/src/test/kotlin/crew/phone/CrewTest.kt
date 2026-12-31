@@ -709,6 +709,28 @@ class CrewTest {
         service.destroy()
     }
 
+    @Test fun `a ring that Android cut off goes on as soon as the app starts again`() {
+        CrewAlarms.resume(context)
+        assertFalse("nothing rang", rang())
+        receive(push())
+        rang()
+        play().run { pass(30_000); destroy() }
+        (context as App).onCreate()
+        assertTrue(rang())
+        val service = play()
+        pass(500)
+        assertTrue("still the first round", sounds())
+        pass(CrewAlarms.RING_MS - 30_000)
+        assertFalse("its pause, at the same time as before", sounds())
+        service.destroy()
+        rang()
+        CrewAlarms.resume(context)
+        assertFalse("silent in a pause", rang())
+        CrewAlarms.answer(context, "a", CrewStore.COMING)
+        CrewAlarms.resume(context)
+        assertFalse("answered", rang())
+    }
+
     @Test fun `timers that a phone fires early end no ring and lose no round`() {
         receive(push())
         val early = timers().map { shadowOf(it.operation).savedIntent }
