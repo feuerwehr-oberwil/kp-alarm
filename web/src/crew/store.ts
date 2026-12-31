@@ -262,11 +262,13 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     const early = phone && !state.out && !pending.length ? askStation() : null
     await askPhone()
     if (state.out || mine !== session) return
+    let turn = 0
     try {
       // ⚠️ An answer that left the phone meanwhile, or an alarm that came: the station's word may be from before it
       const same = !pending.length && said === saidByPhone()
       if (phone && !state.phone?.waiting) pending = []
-      const { turn, before, me: whose, list } = early && same ? early : askStation()
+      const asked = early && same ? early : askStation(), { before, me: whose, list } = asked
+      turn = asked.turn
       // `/me` alone says whether the member is still signed in, so its word comes first
       const me = await whose.catch(async (e: unknown) => {
         if (!isSignedOut(e)) throw e
@@ -301,7 +303,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
       else if (phone && !told) { told = true; void phone.register().then(askPhone, () => { told = false }) }
       // the next refresh tries again
       void area?.follow().catch(() => undefined)
-    } catch (e) { if (mine === session && ours()) set({ reached: false, unknown: isUnknown(e), looks: state.looks + 1 }) }
+    } catch (e) { if (mine === session && ours() && turn >= reads.shown) set({ reached: false, unknown: isUnknown(e), looks: state.looks + 1 }) }
   }
 
   async function start() {

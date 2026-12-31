@@ -450,13 +450,14 @@ describe('what the member\'s part knows', () => {
     expect(store.get().alarms[0].answer).toBe('not_coming')
   })
 
-  it('keeps the newer word of the station when an older look ends after it', async () => {
+  it.each(['with its old word', 'without an answer'])('keeps the newer word of the station when an older look ends after it (%s)', async (how) => {
     const { part } = phonePart({ alarms: async () => ({ alarms: [] }) })
     const api = station({ alarms: async () => [] })
     const store = createCrewStore(api, part)
     await store.refresh()
     const say: ((state: CrewPhoneState) => void)[] = []
     part.state = () => new Promise((done) => { say.push(done) })
+    if (how === 'without an answer') api.alarms = unreached
     const older = store.refresh()
     await vi.waitFor(() => expect(say).toHaveLength(1))
     api.alarms = async () => [alarm()]
@@ -466,7 +467,7 @@ describe('what the member\'s part knows', () => {
     await newer
     say[0](PHONE)
     await older
-    expect(store.get().alarms).toMatchObject([{ id: 'a' }])
+    expect(store.get()).toMatchObject({ reached: true, alarms: [{ id: 'a' }] })
   })
 
   it('has asked for the alarms only once the station gave them', async () => {
