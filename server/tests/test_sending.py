@@ -172,7 +172,7 @@ async def test_an_alarm_that_no_phone_got_is_one_notice(client, google, village,
     await put(client)
     await google.settled()
     await notices()
-    assert google.told == ["Alarm A-1: Google lehnt Pushes ab (HTTP 400) · kein Handy erreicht"]
+    assert google.told == ["Alarm A-1: Google lehnt Pushes ab (HTTP 400) · kein Telefon erreicht"]
 
 
 async def test_a_notice_about_nobody_that_did_not_go_out_comes_later(client, google, village, db, monkeypatch):
@@ -222,7 +222,7 @@ async def test_google_that_refuses_our_sign_in_is_told_before_an_alarm(google, m
         m.setattr(process._fcm, "warm", refused)
         for _ in range(3):
             await process._run("sign-in", process._sign_in(process._fcm))
-    assert google.told == ["Google nimmt die Anmeldung nicht an: kein Handy würde klingeln"]
+    assert google.told == ["Google nimmt die Anmeldung nicht an: kein Telefon würde klingeln"]
     await process._sign_in(process._fcm)
     assert google.told[1:] == ["Google nimmt die Anmeldung wieder an"]
 
@@ -234,7 +234,7 @@ async def test_an_unknown_code_is_told(client, google, village, db):
     await notices()
     assert len(google.told) == 1  # at once, and not again with the check
     await check(google)
-    assert google.told == ["Alarm A-1: 1 unbekannter Code – alle alarmiert (4 Handys)"]
+    assert google.told == ["Alarm A-1: 1 unbekannter Code – alle alarmiert (4 Telefone)"]
 
 
 async def test_a_dead_token_goes_and_a_new_one_rings_at_once(client, google, db, monkeypatch):

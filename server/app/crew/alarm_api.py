@@ -81,7 +81,9 @@ async def test_device(device_id: DeviceId, body: ExpectedMode, member: CurrentMe
     """Ring this phone in some seconds, also when the station does not ring its owner."""
     device = await devices.own(db, member, device_id)
     if not device.push_token:
-        raise Refusal(status.HTTP_409_CONFLICT, "phone_not_registered", "Dieses Handy kann noch keine Alarme empfangen")
+        raise Refusal(
+            status.HTTP_409_CONFLICT, "phone_not_registered", "Dieses Telefon kann noch keine Alarme empfangen"
+        )
     if device.muted:
         raise Refusal(status.HTTP_409_CONFLICT, "phone_muted", "Die Alarme sind auf diesem Telefon ausgeschaltet")
     ringing.require_mode(body.expected_mode)

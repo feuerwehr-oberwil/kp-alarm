@@ -379,7 +379,7 @@ async def _test(device_id: str, person_id: uuid.UUID, expected: str) -> None:
         {
             "title": "Testalarm",
             "address": "",
-            "text": "Dieses Handy empfängt Alarme.",
+            "text": "Dieses Telefon empfängt Alarme.",
             "lat": None,
             "lng": None,
         },

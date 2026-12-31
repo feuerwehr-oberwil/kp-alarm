@@ -206,7 +206,9 @@ class Sender:
         except Exception:
             self._no_sign_in = self._no_sign_in or time.monotonic()
             if not self._told_sign_in and time.monotonic() - self._no_sign_in >= SIGN_IN_S:
-                self._told_sign_in = await self._tell("Google nimmt die Anmeldung nicht an: kein Handy würde klingeln")
+                self._told_sign_in = await self._tell(
+                    "Google nimmt die Anmeldung nicht an: kein Telefon würde klingeln"
+                )
             raise
         self._no_sign_in = None
         if self._told_sign_in:
@@ -649,7 +651,7 @@ class Sender:
         if late and self._fcm and not self._fcm.token_valid:
             parts.append("Google nimmt die Anmeldung nicht an")
         if one and one.kind == rules.ALARM and one.closed_at is None and not one.holders():
-            parts.append("kein Handy erreicht")
+            parts.append("kein Telefon erreicht")
         text = " · ".join(parts)
         if one and text and text not in one.notes:
             await self._step(_event("note", alarm_id=alarm_id, text=text))
