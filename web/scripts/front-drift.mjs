@@ -1,9 +1,11 @@
 // KP Alarm began with KP Front's parts, as copies: a fix in one app does not reach the other. This reads the parts below
-// from KP Front and says where they differ. `pnpm front-drift` compares with its main branch, `pnpm front-drift <folder>`
-// with a checkout. KP Front may have more in a file (another export), and comments do not count.
+// from KP Front. It says where a copy has something of its own, and what changed over there since somebody last looked
+// (front-drift.json). `pnpm front-drift` reads its main branch, `pnpm front-drift <folder>` a checkout. Comments do not count.
 //
-// It says no? Take the change over, or, where the two apps should differ, take the file off the list.
-import { readFile } from 'node:fs/promises'
+// It says no? Take the change over, or, where the two apps should differ, take the file off the list. Then
+// `pnpm front-drift --seen` notes KP Front as it is now.
+import { createHash } from 'node:crypto'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -14,7 +16,9 @@ const SAME = [
 ]
 const TOKENS = { here: 'styles/tokens.css', front: 'styles/01-tokens.css' }
 
-const front = process.argv[2]
+const seen = process.argv.includes('--seen')
+const front = process.argv.slice(2).find((word) => !word.startsWith('--'))
+const NOTES = new URL('front-drift.json', import.meta.url)
 const src = fileURLToPath(new URL('../src/', import.meta.url))
 const here = (file) => readFile(join(src, file), 'utf8')
 async function there(file) {
@@ -35,19 +39,21 @@ function tokens(text) {
   return all
 }
 
+const known = JSON.parse(await readFile(NOTES, 'utf8').catch(() => '{}'))
+const now = {}
 const said = []
 for (const file of SAME) {
-  const theirs = new Set(lines(await there(file)))
-  for (const line of lines(await here(file))) if (!theirs.has(line)) said.push(`${file}: only here: ${line}`)
+  const theirs = lines(await there(file))
+  now[file] = createHash('sha256').update(theirs.join('\n')).digest('hex').slice(0, 16)
+  if (now[file] !== known[file]) said.push(`${file}: changed in KP Front`)
+  for (const line of lines(await here(file))) if (!theirs.includes(line)) said.push(`${file}: only here: ${line}`)
 }
 const [ours, theirs] = [tokens(await here(TOKENS.here)), tokens(await there(TOKENS.front))]
-let shared = 0
-for (const [name, value] of ours) {
-  if (!theirs.has(name)) continue
-  shared++
-  if (theirs.get(name) !== value) said.push(`${TOKENS.here}: ${name} is ${value}, in KP Front ${theirs.get(name)}`)
-}
-if (!shared) said.push(`${TOKENS.here}: no name in common with KP Front: are its rules written differently now?`)
+const shared = [...ours.keys()].filter((name) => theirs.has(name))
+now.tokens = shared.length
+if (now.tokens !== known.tokens) said.push(`${TOKENS.here}: ${now.tokens} tokens in common with KP Front, it was ${known.tokens}`)
+for (const name of shared) if (theirs.get(name) !== ours.get(name)) said.push(`${TOKENS.here}: ${name} is ${ours.get(name)}, in KP Front ${theirs.get(name)}`)
+if (seen) await writeFile(NOTES, `${JSON.stringify(now, null, 2)}\n`)
 for (const line of said) console.log(`✗ ${line}`)
-if (!said.length) console.log(`✓ ${SAME.length} parts and ${shared} tokens as in KP Front`)
-process.exit(said.length ? 1 : 0)
+if (!said.length) console.log(`✓ ${SAME.length} parts and ${shared.length} tokens as in KP Front`)
+process.exit(said.length && !seen ? 1 : 0)

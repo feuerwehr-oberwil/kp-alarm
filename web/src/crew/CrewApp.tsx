@@ -94,11 +94,13 @@ function Screens() {
     if (drawn && !await confirmDialog({ message: C.leaveAsk, confirmLabel: C.leave, danger: true })) return
     closeArea()
   }
-  const before = alarm ? page : page !== 'area' ? 'home' : drawn ? null : 'settings'
-  useScreenBack(alarm?.id ?? page, before, alarm || page !== 'home' ? () => void leave() : undefined)
+  const atDoor = !!invite || !state.me || page === 'door'
+  const under = atDoor ? 'door' : page
+  const before = alarm ? under : page !== 'area' ? 'home' : drawn ? null : 'settings'
+  useScreenBack(alarm?.id ?? under, before, alarm || page !== 'home' ? () => void leave() : undefined)
 
   if (!state.ready) return <Splash />
-  if (alarm ? invite && !waiting.includes(alarm) : invite || !state.me || page === 'door') return <Door invite={invite} onAlarm={waiting.length ? () => look(waiting[0].id) : undefined} onInvite={setInvite} onIn={() => setPage(phone ? 'setup' : 'home')} onBack={state.me ? () => { setInvite(''); setPage('home') } : undefined} />
+  if (alarm ? invite && !waiting.includes(alarm) : atDoor) return <Door invite={invite} onAlarm={waiting.length ? () => look(waiting[0].id) : undefined} onInvite={setInvite} onIn={() => setPage(phone ? 'setup' : 'home')} onBack={state.me ? () => { setInvite(''); setPage('home') } : undefined} />
   const Screen = page === 'home' || page === 'settings' || page === 'area' || page === 'setup' || page === 'alarms' || page === 'door' || !state.me ? null
     : { events: EventsScreen, messages: MessagesScreen, people: PeopleScreen }[page]
   return (

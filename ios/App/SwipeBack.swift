@@ -21,6 +21,8 @@ final class SwipeBack: NSObject, UIGestureRecognizerDelegate, WKScriptMessageHan
     private weak var web: WKWebView?
     private let edge = UIScreenEdgePanGestureRecognizer()
     private var page = "", to: String?, back = false
+    /// the page the finger came down on
+    private var touched = ""
     /// the pages on the way back, as they were when they were left
     private var pictures: [String: UIView] = [:]
     private var stage: Stage?
@@ -40,17 +42,22 @@ final class SwipeBack: NSObject, UIGestureRecognizerDelegate, WKScriptMessageHan
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let web, let said = message.body as? [String: Any], let next = said["page"] as? String else { return }
         if next != page {
+            if next == to { pictures[next] = nil } else { pictures[page] = stage == nil ? web.snapshotView(afterScreenUpdates: false) : nil }
             // ⚠️ nothing may lie over an alarm that comes under the finger
             if stage != nil, !(leaving && next == to) { drop() }
-            if next == to { pictures[next] = nil } else if stage == nil { pictures[page] = web.snapshotView(afterScreenUpdates: false) }
             page = next
         }
         to = said["to"] as? String
         back = said["back"] as? Bool ?? false
     }
 
-    /// Without a way back the touch stays the page's.
-    func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool { back && stage == nil }
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        touched = page
+        return true
+    }
+
+    /// Without a way back the touch stays the page's. ⚠️ A finger that came down before an alarm does not put it aside.
+    func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool { back && stage == nil && touched == page }
 
     @objc private func move(_ finger: UIScreenEdgePanGestureRecognizer) {
         guard let web else { return }
@@ -61,7 +68,8 @@ final class SwipeBack: NSObject, UIGestureRecognizerDelegate, WKScriptMessageHan
             show(x)
         case .ended:
             // where the finger would come to rest, as a scroll view reckons it
-            if stage != nil { end(x + speed * 0.2 > width / 2, from: x, speed: speed) } else if to == nil, x > near { leave {} }
+            let far = x + speed * 0.2 > width / 2
+            if stage != nil { end(far, from: x, speed: speed) } else if to == nil ? x > near : far, touched == page { leave {} }
         default:
             if stage != nil { end(false, from: x, speed: 0) }
         }
@@ -126,9 +134,13 @@ final class SwipeBack: NSObject, UIGestureRecognizerDelegate, WKScriptMessageHan
         let ready = { [weak self] in
             open -= 1
             guard open == 0, self?.stage?.all === stage.all else { return }
-            self?.stage = nil
-            self?.leaving = false
-            UIView.animate(withDuration: away ? 0.12 : 0, animations: { stage.all.alpha = 0 }) { _ in stage.all.removeFromSuperview() }
+            // the stage stays known until it is gone: an alarm can come in between
+            UIView.animate(withDuration: away ? 0.12 : 0, animations: { stage.all.alpha = 0 }) { _ in
+                stage.all.removeFromSuperview()
+                guard self?.stage?.all === stage.all else { return }
+                self?.stage = nil
+                self?.leaving = false
+            }
         }
         run.addCompletion { _ in ready() }
         run.startAnimation()
