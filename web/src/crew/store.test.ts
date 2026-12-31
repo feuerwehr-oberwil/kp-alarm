@@ -470,6 +470,28 @@ describe('what the member\'s part knows', () => {
     expect(store.get()).toMatchObject({ reached: true, alarms: [{ id: 'a' }] })
   })
 
+  it('shows the list that knows the answer it just sent, also after another look with an older one', async () => {
+    const lists: ((list: ServerAlarm[]) => void)[] = []
+    let sent = () => {}
+    const api = station({ answer: unreached })
+    const store = createCrewStore(api, null)
+    await store.refresh()
+    await store.answer('a', 'coming')
+    api.answer = () => new Promise((done) => { sent = () => done(alarm({ my_answer: 'coming' })) })
+    const older = store.refresh()
+    await new Promise((done) => setTimeout(done, 20))
+    api.alarms = () => new Promise((done) => { lists.push(done) })
+    const other = store.refresh()
+    await vi.waitFor(() => expect(lists).toHaveLength(1))
+    sent()
+    await vi.waitFor(() => expect(lists).toHaveLength(2))
+    lists[0]([alarm({ my_answer: null })])
+    await other
+    lists[1]([alarm({ my_answer: 'coming' })])
+    await older
+    expect(store.get().alarms).toMatchObject([{ id: 'a', answer: 'coming' }])
+  })
+
   it('has asked for the alarms only once the station gave them', async () => {
     const api = station({ alarms: unreached }), asked = vi.fn()
     const store = createCrewStore(api, null)

@@ -289,7 +289,12 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
         if (!state.me) await dropQueue(me.person.id)
         await readQueue(me.person.id)
         if (mine !== session || !ours()) return
-        if (pending.length) { await sendPending(me.person.id); alarms = await api.alarms() }
+        if (pending.length) {
+          await sendPending(me.person.id)
+          // a question of its own: it knows the answers, and a look that began before it does not
+          turn = ++reads.asked
+          alarms = await api.alarms()
+        }
       }
       if (mine !== session || !ours() || turn < reads.shown) return
       reads.shown = turn
