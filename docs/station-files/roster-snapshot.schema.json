@@ -1,0 +1,155 @@
+{
+  "$defs": {
+    "Entry": {
+      "additionalProperties": false,
+      "properties": {
+        "external_id": {
+          "maxLength": 255,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "External Id",
+          "type": "string"
+        },
+        "display_name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "pattern": "\\S",
+          "title": "Display Name",
+          "type": "string"
+        },
+        "first_name": {
+          "anyOf": [
+            {
+              "maxLength": 100,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "First Name"
+        },
+        "last_name": {
+          "anyOf": [
+            {
+              "maxLength": 100,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Name"
+        },
+        "rank": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z0-9_-]{1,32}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rank"
+        },
+        "active": {
+          "default": true,
+          "title": "Active",
+          "type": "boolean"
+        },
+        "identities": {
+          "items": {
+            "$ref": "#/$defs/ExternalId"
+          },
+          "maxItems": 8,
+          "title": "Identities",
+          "type": "array"
+        }
+      },
+      "required": [
+        "external_id",
+        "display_name"
+      ],
+      "title": "Entry",
+      "type": "object"
+    },
+    "ExternalId": {
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "pattern": "^[a-z][a-z0-9_-]{1,31}$",
+          "title": "Provider",
+          "type": "string"
+        },
+        "external_id": {
+          "maxLength": 255,
+          "minLength": 1,
+          "title": "External Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "external_id"
+      ],
+      "title": "ExternalId",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "roster-snapshot/1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "generated_at": {
+      "format": "date-time",
+      "title": "Generated At",
+      "type": "string"
+    },
+    "provider": {
+      "pattern": "^[a-z][a-z0-9_-]{1,31}$",
+      "title": "Provider",
+      "type": "string"
+    },
+    "complete": {
+      "title": "Complete",
+      "type": "boolean"
+    },
+    "count": {
+      "minimum": 1,
+      "title": "Count",
+      "type": "integer"
+    },
+    "people": {
+      "items": {
+        "$ref": "#/$defs/Entry"
+      },
+      "maxItems": 5000,
+      "minItems": 1,
+      "title": "People",
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema",
+    "generated_at",
+    "provider",
+    "complete",
+    "count",
+    "people"
+  ],
+  "title": "RosterSnapshot",
+  "type": "object"
+}

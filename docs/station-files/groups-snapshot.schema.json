@@ -1,0 +1,111 @@
+{
+  "$defs": {
+    "Group": {
+      "properties": {
+        "key": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Key",
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "short": {
+          "anyOf": [
+            {
+              "maxLength": 32,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Short"
+        },
+        "codes": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "Codes",
+          "type": "array"
+        },
+        "kind": {
+          "enum": [
+            "alarm",
+            "function",
+            "test"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "members": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5000,
+          "title": "Members",
+          "type": "array"
+        }
+      },
+      "required": [
+        "key",
+        "name",
+        "kind",
+        "members"
+      ],
+      "title": "Group",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "generated_at": {
+      "format": "date-time",
+      "title": "Generated At",
+      "type": "string"
+    },
+    "provider": {
+      "pattern": "^[a-z][a-z0-9_-]{1,31}$",
+      "title": "Provider",
+      "type": "string"
+    },
+    "complete": {
+      "const": true,
+      "title": "Complete",
+      "type": "boolean"
+    },
+    "count": {
+      "minimum": 0,
+      "title": "Count",
+      "type": "integer"
+    },
+    "schema": {
+      "const": "groups-snapshot/1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "groups": {
+      "items": {
+        "$ref": "#/$defs/Group"
+      },
+      "maxItems": 500,
+      "title": "Groups",
+      "type": "array"
+    }
+  },
+  "required": [
+    "generated_at",
+    "provider",
+    "complete",
+    "count",
+    "schema",
+    "groups"
+  ],
+  "title": "GroupsFile",
+  "type": "object"
+}
