@@ -38,13 +38,16 @@ enum Lab {
         }
     }
 
-    // MARK: LAB_NOTICE – an alarm of this id, twelve or LAB_NOTICE_IN seconds after the start, for the member who is signed in
+    // MARK: LAB_NOTICE – an alarm of this id, twelve seconds after the start (or LAB_NOTICE_IN, in an app that stays open), for the member who is signed in
 
     static func launched() {
         guard let id = said("LAB_NOTICE"), let secret = CrewSecrets.of(CrewBox.shared.member) else { return }
+        let wait = said("LAB_NOTICE_IN").flatMap(UInt64.init)
         Task {
+            // the phone holds the alarm from the moment its words are opened: not before it comes
+            if let wait { try? await Task.sleep(nanoseconds: wait * 1_000_000_000) }
             let notice = await shown(push("alarm", id, rev: 1, key: secret.key))
-            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: notice, trigger: UNTimeIntervalNotificationTrigger(timeInterval: said("LAB_NOTICE_IN").flatMap(TimeInterval.init) ?? 12, repeats: false)))
+            try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: notice, trigger: UNTimeIntervalNotificationTrigger(timeInterval: wait == nil ? 12 : 1, repeats: false)))
         }
     }
 

@@ -104,8 +104,8 @@ export function Home({ onOpen, onAlarm, onPhone, onOrder }: { onOpen: (page: Pag
         <ListGroup label={C.events.next}>
           {me.next_events.length === 0 && <ListRow lead={<Icon id="clock" />} title={C.events.none} sub={C.events.noneSub} />}
           {me.next_events.slice(0, 3).map((e) => <EventRow key={e.uid} event={e} />)}
-          {/* also without a Termin: a calendar address is switched off there */}
-          {(me.next_events.length > 0 || me.has_calendar) && <ListRow title={C.events.all} onClick={() => onOpen('events')} />}
+          {/* also without a Termin: the own calendar is there */}
+          <ListRow title={C.events.all} onClick={() => onOpen('events')} />
         </ListGroup>
         <ListGroup label={C.messages.title} count={me.messages.filter((m) => !m.read).length || undefined}>
           {me.messages.length === 0 && <ListRow lead={<Icon id="mail" />} title={C.messages.none} sub={C.messages.noneSub} />}

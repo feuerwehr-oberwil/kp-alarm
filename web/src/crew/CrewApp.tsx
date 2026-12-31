@@ -99,7 +99,8 @@ function Screens() {
 
   useResumingPoll(state.ready && (!state.out || state.ending), store.refresh, { pollMs: alarms.some((a) => isOpen(a, now)) ? POLL.alarm : POLL.quiet, resumeGapMs: 1_000 })
   // ⚠️ nothing may lie over an alarm that waits for an answer
-  const asks = urgent.map((a) => a.id).join()
+  // also over one that was put aside and is open again
+  const asks = waiting.filter((a) => a === alarm || urgent.includes(a)).map((a) => a.id).join()
   useLayoutEffect(() => {
     setAlarmAsks(!!asks)
     // what the iPhone shows over the page. Android shows such things as another app

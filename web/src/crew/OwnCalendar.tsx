@@ -35,7 +35,8 @@ export function CalendarRow() {
         if (await renew()) await make(true)
       })
     })
-    return made
+    // the refresh can find out that the sign-in is over
+    return store.get().me ? made : ''
   }
   const subscribe = async () => {
     const at = await address()
