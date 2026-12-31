@@ -481,15 +481,17 @@ describe('what the member\'s part knows', () => {
     const older = store.refresh()
     await new Promise((done) => setTimeout(done, 20))
     api.alarms = () => new Promise((done) => { lists.push(done) })
+    api.me = async () => ({ ...me, officer: true })
     const other = store.refresh()
     await vi.waitFor(() => expect(lists).toHaveLength(1))
     sent()
     await vi.waitFor(() => expect(lists).toHaveLength(2))
     lists[0]([alarm({ my_answer: null })])
     await other
+    expect(store.get().me?.officer).toBe(true)
     lists[1]([alarm({ my_answer: 'coming' })])
     await older
-    expect(store.get().alarms).toMatchObject([{ id: 'a', answer: 'coming' }])
+    expect(store.get()).toMatchObject({ me: { officer: true }, alarms: [{ id: 'a', answer: 'coming' }] })
   })
 
   it('has asked for the alarms only once the station gave them', async () => {

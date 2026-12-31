@@ -297,10 +297,12 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
         }
       }
       if (mine !== session || !ours() || turn < reads.shown) return
+      // the list was asked for again, `/me` was not: a look in between knows more about the member
+      const newer = asked.turn < reads.shown ? state.me : null
       reads.shown = turn
       if (!isMemberPhone()) sign(newId())
       server = alarms
-      set({ me: state.me && taps.confirmed !== before ? { ...me, status: state.me.status } : me, at: serverNow(), reached: true, unknown: false, looks: state.looks + 1 })
+      set({ me: newer ?? (state.me && taps.confirmed !== before ? { ...me, status: state.me.status } : me), at: serverNow(), reached: true, unknown: false, looks: state.looks + 1 })
       looked()
       await keep()
       if (owed?.person === me.person.id) await takeUp(owed.phone).catch(() => undefined)
