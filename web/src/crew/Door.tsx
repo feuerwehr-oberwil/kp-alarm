@@ -130,8 +130,7 @@ function LinkField({ onInvite }: { onInvite: (invite: string) => void }) {
     setWrong(!invite)
     if (invite) onInvite(invite)
   }
-  if (scanning) return <Safely><StationScan accepts={(link) => !!inviteIn(link)} onCode={take} onBack={() => setScanning(false)} onPaste={() => setScanning(false)} /></Safely>
-  return (
+  const typed = (
     <form className={s.stack} onSubmit={(e) => { e.preventDefault(); take(text) }}>
       <label className="ip-field">
         <span>{C.link}</span>
@@ -141,5 +140,11 @@ function LinkField({ onInvite }: { onInvite: (invite: string) => void }) {
       <Button type="submit" variant="primary" size="lg" block disabled={!text.trim()}>{C.linkGo}</Button>
       <Button size="lg" block onClick={() => setScanning(true)}><Icon id="scan" />{C.linkScan}</Button>
     </form>
+  )
+  if (!scanning) return typed
+  return (
+    <Safely failed={<><p className="form-warn" role="alert">{words().broken}</p>{typed}</>}>
+      <StationScan accepts={(link) => !!inviteIn(link)} onCode={take} onBack={() => setScanning(false)} onPaste={() => setScanning(false)} />
+    </Safely>
   )
 }

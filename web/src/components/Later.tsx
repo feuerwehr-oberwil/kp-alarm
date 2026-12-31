@@ -9,7 +9,9 @@ class PartMissing extends Error {
   constructor(cause: unknown, /** the next one that shows the part asks for its file again */ readonly renew: () => void) { super('a part of the page did not load', { cause }) }
 }
 
-/** `lazy`, but a part that did not load is asked for again the next time it is shown. Only inside `Safely`. */
+/** `lazy`, but a part that did not load is asked for again the next time it is shown.
+ *  ⚠️ Safari keeps a missing file that the part itself needs as missing until the page loads anew, so where the part is
+ *  what the person asked for, `failed` offers that. Only inside `Safely`. */
 export function later<P extends object>(load: () => Promise<ComponentType<P>>): ComponentType<P> {
   const ask = () => lazy(() => load().then((part) => ({ default: part }), (e: unknown) => { throw new PartMissing(e, () => { Part = ask() }) }))
   let Part = ask()
