@@ -17,7 +17,7 @@ export function writeStation(members = ids) {
     { key: 'officers', name: 'Offiziere', short: null, codes: [], kind: 'function', members: ['1'] },
   ]
   const files = {
-    roster: { schema: 'roster-snapshot/1', schema_version: 1, ...envelope, count: NAMES.length, people: NAMES.map((display_name, i) => ({ external_id: ids[i], display_name })) },
+    roster: { schema: 'roster-snapshot/1', schema_version: 1, ...envelope, count: NAMES.length, people: NAMES.map((display_name, i) => ({ external_id: ids[i], display_name, first_name: display_name.split(' ')[1] })) },
     groups: { schema: 'groups-snapshot/1', ...envelope, count: groups.length, groups },
   }
   mkdirSync(FOLDER, { recursive: true })
