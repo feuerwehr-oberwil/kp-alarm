@@ -53,7 +53,12 @@ it('sends the same words again under the same id after a lost answer, and other 
   fireEvent.change(title(), { target: { value: 'Kurs am Montag' } })
   go()
   await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Senden' }).disabled).toBe(false))
-  fireEvent.change(title(), { target: { value: 'Kurs' } })
+  // emptied, closed, and written once more
+  fireEvent.change(title(), { target: { value: '' } })
+  fireEvent.click(screen.getByRole('button', { name: /Gruppe Nord/ }))
+  cleanup()
+  open()
+  await write('Kurs')
   go()
   await waitFor(() => expect(send).toHaveBeenCalledTimes(4))
   const [first, second, third, fourth] = ids()

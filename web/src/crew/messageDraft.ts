@@ -27,7 +27,7 @@ export function keepMessage(draft: MessageDraft | null) {
   if (draft && draft.signIn !== signInMark()) return
   here = null
   try {
-    if (draft && (draft.to.length || draft.title || draft.text || draft.question)) localStorage.setItem(KEY, JSON.stringify(draft))
+    if (draft && (draft.to.length || draft.title || draft.text || draft.question || draft.tries?.length)) localStorage.setItem(KEY, JSON.stringify(draft))
     else localStorage.removeItem(KEY)
   } catch { here = draft }
 }
@@ -45,7 +45,7 @@ export function tryOf(draft: MessageDraft): { sent: MessageDraft; id: string } {
 }
 export const withoutTry = (draft: MessageDraft, id: string): MessageDraft => ({ ...draft, tries: draft.tries?.filter((t) => t.id !== id) })
 
-/** The station answered the try `id`: `left` stays of the draft. What was written since then stays as it is. */
-export function messageAnswered(id: string, left: MessageDraft | null) {
-  if (triedAs(keptMessage())?.id === id) keepMessage(left)
+/** The station took the try `id`. What was written since then stays as it is. */
+export function messageSent(id: string) {
+  if (triedAs(keptMessage())?.id === id) keepMessage(null)
 }

@@ -16,7 +16,7 @@ import { toast } from '../lib/ui'
 import type { CrewMessage } from './types'
 import { attempt, useCrew } from './context'
 import { CrewPage } from './CrewPage'
-import { keepMessage, keptMessage, messageAnswered, triedAs, tryOf, withoutTry, type MessageDraft } from './messageDraft'
+import { keepMessage, keptMessage, messageSent, triedAs, tryOf, withoutTry, type MessageDraft } from './messageDraft'
 import { when } from './words'
 import { useFetched } from './useFetched'
 import s from './Crew.module.css'
@@ -101,9 +101,8 @@ export function WriteSheet({ onClose, onSent }: { onClose: () => void; onSent: (
         .catch((e: unknown) => {
           // the station does not take this message, so it did not go out. Who may not write now says nothing about before
           if (e instanceof ApiError && [400, 409, 422].includes(e.status)) {
-            const left = withoutTry(sent, id)
-            setDraft(left)
-            messageAnswered(id, left)
+            setDraft(withoutTry(sent, id))
+            keepMessage(withoutTry(keptMessage(), id))
           }
           throw e
         })
@@ -111,7 +110,7 @@ export function WriteSheet({ onClose, onSent }: { onClose: () => void; onSent: (
     })
     setBusy(false)
     if (!ok) return
-    messageAnswered(id, null)
+    messageSent(id)
     if (!closed.current) onClose()
     await onSent()
   }
