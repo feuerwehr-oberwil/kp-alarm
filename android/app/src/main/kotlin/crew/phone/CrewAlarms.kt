@@ -156,24 +156,44 @@ object CrewAlarms {
         val dark = !context.getSystemService(PowerManager::class.java).isInteractive
         // the one before ends here and stays as a notice
         quiet(context)
-        val lasts = if (test) RING_MS else RINGS_MS
-        val ring = CrewRinging(UUID.randomUUID().toString(), push?.id.orEmpty(), push?.rev ?: 0, push?.r, now, SystemClock.elapsedRealtime() + lasts + SPARE_MS, CrewStore.boot(context))
+        val ring = CrewRinging(UUID.randomUUID().toString(), push?.id.orEmpty(), push?.rev ?: 0, push?.r, now, SystemClock.elapsedRealtime() + (if (test) RING_MS else RINGS_MS) + SPARE_MS, CrewStore.boot(context))
         CrewStore.ring(context, ring)
         // still open from the alarm before: Android does not start it again, and its buttons must answer this one
         CrewScreen.rings(dark)
         channels(context)
         CrewRing.raise(context)
-        // ends the ring also when Android ends this app meanwhile
-        val alarms = context.getSystemService(AlarmManager::class.java)
-        val end = SystemClock.elapsedRealtime() + lasts + 2_000
-        // and each further round begins also then
-        val timers = listOf(end to quietIntent(context, ring)) + if (test) emptyList() else ROUNDS.map { ring.over - RINGS_MS + it * (RING_MS + PAUSE_MS) to roundIntent(context, ring, it) }
-        for ((at, what) in timers) {
-            if (CrewChecks.mayRing(context)) alarms.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, what)
-            else alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, what)
-        }
+        timers(context, ring)
         start(context, ring)
     }
+
+    /**
+     * Wakes this app for the start of each further round and for the end, also when Android ended it meanwhile. ⚠️ A timer is only a
+     * wake-up: some phones (Xiaomi) fire those of an app together, more than a minute early. What is due, [tick] asks the clock.
+     */
+    private fun timers(context: Context, ring: CrewRinging) {
+        val alarms = context.getSystemService(AlarmManager::class.java)
+        val now = SystemClock.elapsedRealtime()
+        for (n in TIMERS) {
+            val at = if (n == 0) ring.over + 2_000 else ring.over - RINGS_MS + n * (RING_MS + PAUSE_MS)
+            if (at <= now) continue
+            if (CrewChecks.mayRing(context)) alarms.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, timerIntent(context, ring, n))
+            else alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, timerIntent(context, ring, n))
+        }
+    }
+    /** A timer of the ring [token], early, late or on time: over is over, else it goes on. */
+    @Synchronized fun tick(context: Context, token: String) {
+        val ring = CrewStore.ring(context)?.takeIf { it.token == token } ?: return
+        val time = SystemClock.elapsedRealtime()
+        if (ring.boot != CrewStore.boot(context) || time >= ring.over) return quiet(context, token)
+        // The app ended between the answer and the end of its ring. ⚠️ An answer from before this ring does not count: a new call rings all its rounds
+        val alarm = stored(context, ring)
+        if (alarm != null && (alarm.ended || CrewStore.words(context).any { it.key == "answer:${ring.id}" && it.since >= ring.since })) return quiet(context, token)
+        // the one that fired early is gone
+        timers(context, ring)
+        // Android ended the app meanwhile
+        if (!CrewRing.has(token) && ring.sounds(time)) start(context, ring)
+    }
+
     /** The service makes the sound, or else the notice. */
     private fun start(context: Context, ring: CrewRinging) {
         val served = CrewRing.may(context) && runCatching {
@@ -181,15 +201,6 @@ object CrewAlarms {
         }.isSuccess
         if (served) return
         if (CrewChecks.mayShow(context)) aloud(context, ring) else quiet(context, ring.token)
-    }
-
-    /** A further round of this ring begins. Nothing to do, unless Android ended the app meanwhile. */
-    @Synchronized fun round(context: Context, token: String) {
-        val ring = CrewStore.ringing(context)?.takeIf { it.token == token && !CrewRing.has(token) } ?: return
-        // The app ended between the answer and the end of its ring. ⚠️ An answer from before this ring does not count: a new call rings all its rounds
-        val alarm = stored(context, ring)
-        if (alarm != null && (alarm.ended || CrewStore.words(context).any { it.key == "answer:${ring.id}" && it.since >= ring.since })) return quiet(context, token)
-        start(context, ring)
     }
 
     /** The notice makes the sound of [ring]. */
@@ -225,7 +236,7 @@ object CrewAlarms {
     private fun end(context: Context, token: String?, stays: Boolean) {
         val ring = CrewStore.ring(context)?.takeIf { token == null || it.token == token } ?: return
         CrewStore.ring(context, null)
-        context.getSystemService(AlarmManager::class.java).run { cancel(quietIntent(context, ring)); ROUNDS.forEach { cancel(roundIntent(context, ring, it)) } }
+        context.getSystemService(AlarmManager::class.java).run { TIMERS.forEach { cancel(timerIntent(context, ring, it)) } }
         // it never sounded for sure
         if (!ring.heard && stored(context, ring) != null) CrewSync.receipt(context, ring, false)
         if (stays) show(context, shown(context, ring))
@@ -387,12 +398,13 @@ object CrewAlarms {
         .setAction(what).setData(Uri.fromParts("crew", id, CrewStore.device(context))), FIXED)
     private fun quietIntent(context: Context, ring: CrewRinging) = PendingIntent.getBroadcast(context, 0,
         Intent(context, CrewReceiver::class.java).setAction(QUIET).setData(Uri.fromParts("ring", ring.token, null)).putExtra(TOKEN, ring.token), FIXED)
-    private fun roundIntent(context: Context, ring: CrewRinging, round: Int) = PendingIntent.getBroadcast(context, 0,
-        Intent(context, CrewReceiver::class.java).setAction(ROUND).setData(Uri.fromParts("ring", ring.token, "$round")).putExtra(TOKEN, ring.token), FIXED)
+    private fun timerIntent(context: Context, ring: CrewRinging, n: Int) = PendingIntent.getBroadcast(context, 0,
+        Intent(context, CrewReceiver::class.java).setAction(TIMER).setData(Uri.fromParts("ring", ring.token, "$n")).putExtra(TOKEN, ring.token), FIXED)
+    /** the button: it ends the ring at once */
     const val QUIET = "quiet"
-    const val ROUND = "round"
-    /** the rounds after the first one */
-    private val ROUNDS = 1..2
+    const val TIMER = "timer"
+    /** 0: the end, 1 and 2: the rounds after the first one */
+    private val TIMERS = 0..2
     /** the button of a test */
     const val HEARD = "heard"
 
@@ -447,7 +459,7 @@ class CrewReceiver : BroadcastReceiver() {
                 CrewSync.now(context) { hold?.finish() }
             }
             CrewAlarms.QUIET -> intent.getStringExtra(CrewAlarms.TOKEN)?.let { CrewAlarms.quiet(context, it) }
-            CrewAlarms.ROUND -> intent.getStringExtra(CrewAlarms.TOKEN)?.let { CrewAlarms.round(context, it) }
+            CrewAlarms.TIMER -> intent.getStringExtra(CrewAlarms.TOKEN)?.let { CrewAlarms.tick(context, it) }
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 // A ring ended with the old app or before the restart. The first unlock comes here too, and may find one that goes on.
                 if (intent.action != Intent.ACTION_BOOT_COMPLETED || CrewStore.ringing(context) == null) CrewAlarms.quiet(context)

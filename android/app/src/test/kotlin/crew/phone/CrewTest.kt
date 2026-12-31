@@ -679,15 +679,15 @@ class CrewTest {
         }
     }
 
-    /** What Android holds for the start of a further round, soonest first. */
-    private fun timers() = shadowOf(context.getSystemService(AlarmManager::class.java)).scheduledAlarms.filter { shadowOf(it.operation).savedIntent.action == CrewAlarms.ROUND }.sortedBy { it.triggerAtMs }
+    /** The timers Android holds for the ring, soonest first: two further rounds and the end. */
+    private fun timers() = shadowOf(context.getSystemService(AlarmManager::class.java)).scheduledAlarms.filter { shadowOf(it.operation).savedIntent.action == CrewAlarms.TIMER }.sortedBy { it.triggerAtMs }
 
     @Test fun `Android ended the app in the first round, and the next round starts it again`() {
         receive(push())
         val round = CrewAlarms.RING_MS + CrewAlarms.PAUSE_MS
         val timers = timers()
-        assertEquals(listOf(round, 2 * round), timers.map { it.triggerAtMs - SystemClock.elapsedRealtime() })
-        val (second, third) = timers.map { shadowOf(it.operation).savedIntent }
+        assertEquals(listOf(round, 2 * round, CrewAlarms.RINGS_MS + 2_000), timers.map { it.triggerAtMs - SystemClock.elapsedRealtime() })
+        val (second, third, _) = timers.map { shadowOf(it.operation).savedIntent }
         rang()
         play().run { pass(30_000); CrewReceiver().onReceive(context, second); destroy() }
         assertFalse("the service runs already", rang())
@@ -707,6 +707,45 @@ class CrewTest {
         CrewReceiver().onReceive(context, third)
         assertFalse("a late timer starts nothing", rang())
         service.destroy()
+    }
+
+    @Test fun `timers that a phone fires early end no ring and lose no round`() {
+        receive(push())
+        val early = timers().map { shadowOf(it.operation).savedIntent }
+        rang()
+        val service = play()
+        for (at in listOf(30_000L, CrewAlarms.RING_MS, CrewAlarms.RING_MS + 2_000)) {
+            pass(at)
+            early.forEach { CrewReceiver().onReceive(context, it) }
+            assertEquals("a", ringing())
+            assertFalse("the service runs already", rang())
+        }
+        assertEquals("the third round and the end are set again", 2, timers().count { it.triggerAtMs > SystemClock.elapsedRealtime() })
+        assertFalse("152 s: the second pause", sounds())
+        pass(10_000)
+        assertTrue("the third round", sounds())
+        service.destroy()
+        early.forEach { CrewReceiver().onReceive(context, it) }
+        assertTrue("Android ended the app in it", rang())
+        // nobody is left but the timer of the end
+        pass(CrewAlarms.RING_MS)
+        CrewReceiver().onReceive(context, early.last())
+        assertNull("late: over", ringing())
+        assertNotNull(notice("a"))
+        assertTrue(timers().isEmpty())
+    }
+
+    @Test fun `«Ton aus» ends the ring at once, and a restart leaves nothing for its timers`() {
+        receive(push())
+        val timer = shadowOf(timers().last().operation).savedIntent
+        press(CrewAlarms.ringNote(context, CrewStore.ringing(context)!!), "Ton aus")
+        assertNull(ringing())
+        receive(push(id = "b"))
+        CrewReceiver().onReceive(context, timer)
+        assertEquals("the timer of the ring before", "b", ringing())
+        CrewStore.ring(context, CrewStore.ring(context)!!.copy(boot = 99))
+        CrewReceiver().onReceive(context, shadowOf(timers().last().operation).savedIntent)
+        assertNull(CrewStore.ring(context))
     }
 
     @Test fun `Android ended the app between an answer and the end of the ring, and it stays quiet, but a new call rings on`() {
@@ -1016,8 +1055,7 @@ class CrewTest {
         val loud = CrewAlarms.ringNote(context, ring.copy(loud = true))
         assertEquals("crew-alarm-pager", loud.channelId)
         assertTrue(loud.flags and Notification.FLAG_INSISTENT != 0)
-        val end = shadowOf(context.getSystemService(AlarmManager::class.java)).scheduledAlarms.single { it.operation != null && shadowOf(it.operation).savedIntent.action == CrewAlarms.QUIET }
-        CrewReceiver().onReceive(context, shadowOf(end.operation).savedIntent)
+        press(note, "Ton aus")
         assertNull(ringing())
         assertNotNull(notice("a"))
     }
