@@ -27,7 +27,11 @@ async def test_one_invitation_works_once(db):
     assert "httponly" in cookie and "samesite=lax" in cookie and "path=/api/crew;" in f"{cookie};"
     assert (await second.post("/api/crew/session", json={"invite": secret})).status_code == 401
     assert (await second.get("/api/crew/me")).status_code == 401
-    assert (await first.get("/api/crew/me")).json()["person"] == {"id": str(who.id), "name": "Muster Anna"}
+    assert (await first.get("/api/crew/me")).json()["person"] == {
+        "id": str(who.id),
+        "name": "Muster Anna",
+        "first_name": None,
+    }
 
 
 async def test_an_old_and_a_replaced_invitation_are_refused(client, db):

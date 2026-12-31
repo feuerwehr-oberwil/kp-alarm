@@ -66,7 +66,7 @@ async def me(member: CurrentMember, db: Db) -> MeOut:
     mine = [g for g in await people.groups(db) if member.person.id in g.members]
     officer = any(g.officers for g in mine)
     return MeOut(
-        person=PersonOut(id=member.person.id, name=member.person.display_name),
+        person=PersonOut(id=member.person.id, name=member.person.display_name, first_name=member.person.first_name),
         groups=[GroupOut(key=g.key, name=g.name, short=g.short, kind=g.kind) for g in mine],
         officer=officer,
         rings=member.person.rings,

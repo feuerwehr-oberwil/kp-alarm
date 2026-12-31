@@ -10,7 +10,7 @@
   .toaster { top: auto; bottom: 28px; flex-direction: column-reverse; }
 }
 .toast { white-space: normal; }
-.toast .ip-btn { color: var(--blue-strong); }
+.toast .ip-btn { flex: none; color: var(--blue-strong); white-space: nowrap; }
 .toast.success .i { color: var(--green-strong); }
 .toast.warn .i { color: var(--amber-strong); }
 .toast.fail .i { color: var(--red-strong); }

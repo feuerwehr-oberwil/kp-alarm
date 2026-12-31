@@ -3,7 +3,7 @@
   "POST /api/crew/session": { "status": 204, "headers": { "Set-Cookie": "crew_session=invented; Path=/api/crew; Max-Age=100000; Secure; HttpOnly" } },
   "GET /api/crew/me": {
     "body": {
-      "person": { "id": "p1", "name": "Muster Anna" },
+      "person": { "id": "p1", "name": "Muster Anna", "first_name": "Anna" },
       "groups": [{ "key": "g1", "name": "Alarmgruppe 1", "short": "1", "kind": "alarm" }],
       "officer": true,
       "rings": true,

@@ -409,6 +409,7 @@ async def _take_roster(
         "state": "applied",
         "count": file.count,
         "lost": sorted(todo.lost),
+        "first_names": True,
         "provider": file.provider,
         "generated_at": _stamp(file),
     }
@@ -466,8 +467,9 @@ Raw = bytes | index.SourceError
 
 def _is_used(entry: index.IndexFile, last: dict[str, Any]) -> bool:
     """Nothing is to be done about this file. ``again``: the roster changed since, or was not clear. A roster without
-    ``lost`` was taken by a version that left unclear entries out, and is matched anew."""
-    fine = "lost" in last if entry.kind == "roster" else not last.get("again")
+    ``lost`` was taken by a version that left unclear entries out, one without ``first_names`` by a version that did not
+    keep them: both are matched anew."""
+    fine = {"lost", "first_names"} <= last.keys() if entry.kind == "roster" else not last.get("again")
     return last.get("used") == entry.sha256 and fine
 
 

@@ -14,6 +14,7 @@ import { fillTemplate } from '../lib/format'
 import { Icon, type IconId } from '../lib/icons'
 import { station } from '../lib/station'
 import { onIphone } from '../lib/native/crewPhone'
+import { toast } from '../lib/ui'
 import { AwaySheet } from './AwaySheet'
 import { answered, isOpen, type CrewAlarm } from './alarms'
 import { answerLook, pastAnswer } from './answerLook'
@@ -73,25 +74,24 @@ export function Home({ onOpen, onAlarm, onPhone, onOrder }: { onOpen: (page: Pag
 
   return (
     <main ref={place} className={s.home}>
+      <header className={s.homeHead}>
+        <img src={station().logo_url ?? '/icons/icon-192.png'} alt="" width="40" height="40" />
+        {phone
+          ? <button type="button" className={cx(s.pill, PILL[ready.is])} onClick={onPhone}>{word}</button>
+          : <span className={cx(s.pill, PILL[ready.is])}>{word}</span>}
+        <IconButton label={C.settings.title} variant="secondary" onClick={() => onOpen('settings')}><Icon id="gear" /></IconButton>
+      </header>
       <section className={cx(s.town, bare && s.townBare, !status.available && s.townAway)} aria-label={C.status[status.available ? 'available' : 'away']}>
         {shape && <Safely failed={null}><TownMap area={shape} available={status.available} free={free} /></Safely>}
-        <header className={s.townHead}>
-          <h1 className={s.name}>{me.person.name}</h1>
-          <div className={s.townTools}>
-            {phone
-              ? <button type="button" className={cx(s.pill, PILL[ready.is])} onClick={onPhone}>{word}</button>
-              : <span className={cx(s.pill, PILL[ready.is])}>{word}</span>}
-            <IconButton label={C.settings.title} variant="secondary" onClick={() => onOpen('settings')}><Icon id="gear" /></IconButton>
-          </div>
-        </header>
         {!bare && <div ref={free} className={s.townFree} />}
-        <div className={s.townFoot}>
+        <div className={s.townFoot}><div className={s.you}>
+          <h1>{me.person.first_name ? fillTemplate(C.hello, { name: me.person.first_name }) : C.helloOnly}</h1>
+          {line && <p>{line}</p>}
           <Segmented ariaLabel={C.status.choice} value={status.available} onChange={(available) => void say(available)} options={[true, false].map((is) => ({
             value: is, disabled: saying, label: <>{is === status.available && <Icon id="check" />}{is ? C.status.available : C.status.away}</>,
           }))} />
-          {line && <p>{line}</p>}
           {soon && <Ahead absence={soon} now={now} onOpen={() => setAway(true)} />}
-        </div>
+        </div></div>
       </section>
       <div className={s.cards}>
         {waiting.map((a) => <AlarmCard key={a.id} alarm={a} onOpen={() => onAlarm(a.id)} />)}
@@ -164,14 +164,21 @@ function Ahead({ absence, now, onOpen }: { absence: { from: string; to: string }
 /** A running alarm. Red means «you must answer», and nothing else. */
 function AlarmCard({ alarm, onOpen }: { alarm: CrewAlarm; onOpen: () => void }) {
   const C = crewText().alarm
+  const { store } = useCrew()
   const look = alarm.answer ? answerLook(alarm) : { icon: 'bell' as const, text: !alarm.mine ? C.ordered : alarm.test ? C.test : C.unanswered }
-  return (
+  const card = (
     <button type="button" className={cx(s.call, !alarm.answer ? alarm.mine && !alarm.test && s.callLive : alarm.unsent ? s.callUnsent : alarm.answer === 'coming' && s.callComing)} onClick={onOpen}>
       <Icon id={look.icon} />
       <span><small>{look.text}</small><strong className={s.twoLines}>{alarm.title}</strong><span className={s.twoLines}>{alarm.address}</span></span>
-      <Icon id="chevron" />
+      {!alarm.canPutAway && <Icon id="chevron" />}
     </button>
   )
+  if (!alarm.canPutAway) return card
+  const putAway = () => {
+    store.putAway(alarm, true)
+    toast(C.isAway, { action: { label: C.undo, run: () => store.putAway(alarm, false) } })
+  }
+  return <div className={s.callAway}>{card}<IconButton label={fillTemplate(C.putAway, { title: alarm.title })} title="" onClick={putAway}><Icon id="close" /></IconButton></div>
 }
 
 function JoinedCard({ alarms, more, onOpen }: { alarms: readonly CrewAlarm[]; more: boolean; onOpen: () => void }) {
@@ -192,10 +199,11 @@ export function AlarmsScreen({ onBack, onAlarm }: { onBack: () => void; onAlarm:
   )
 }
 
-/** «Vergangene Alarme»: all that the station and this phone still have in their lists, but for the running ones. */
+/** «Vergangene Alarme»: all that the station and this phone still have in their lists, but for the running ones on
+ *  «Meine Seite». */
 export function PastScreen({ onBack, onAlarm }: { onBack: () => void; onAlarm: (id: string) => void }) {
   const { state: { alarms, now, reached, unknown, at } } = useCrew()
-  const past = alarms.filter((a) => !isOpen(a, now))
+  const past = alarms.filter((a) => a.away || !isOpen(a, now))
   const C = crewText().alarm
   const said = (a: CrewAlarm) => (a.test ? '' : !a.mine ? C.ordered : pastAnswer(a) ?? C.noAnswer)
   return (

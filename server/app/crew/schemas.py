@@ -117,6 +117,7 @@ class DeviceOut(BaseModel):
 class PersonOut(BaseModel):
     id: uuid.UUID
     name: str
+    first_name: str | None
 
 
 class GroupOut(BaseModel):

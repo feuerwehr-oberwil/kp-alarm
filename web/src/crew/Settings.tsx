@@ -37,6 +37,7 @@ export function SettingsScreen({ onBack, onArea }: { onBack: () => void; onArea:
   }
   return (
     <CrewPage title={C.title} onBack={onBack}>
+      {state.me && <ListCard><ListRow lead={<Icon id="people" />} title={state.me.person.name} sub={C.signedIn} /></ListCard>}
       {phone && state.phone && (
         <>
           <PhoneChecks phone={state.phone} />

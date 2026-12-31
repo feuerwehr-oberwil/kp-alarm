@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.crew import agenda, people
 from app.crew.auth import mint_invite
@@ -475,6 +475,17 @@ async def test_a_roster_taken_by_an_older_version_is_matched_anew(roster, db):
         state, names = await roster(*OPEN, at=at, **g("1"))
         assert (state["code"], len(names)) == ("unclear", 10)
         assert [len(x.members) for x in await people.groups(db)] == [2]
+
+
+async def test_first_names_come_also_from_a_file_that_an_older_version_took(roster, db):
+    at, named = datetime.now(UTC), [entry("1", "Muster Eva", first_name="Eva"), *CREW[1:]]
+    await roster(*named, at=at)
+    door = await db.get_one(DoorState, "people", populate_existing=True)
+    door.detail = {**door.detail, "roster": {k: v for k, v in door.detail["roster"].items() if k != "first_names"}}
+    await db.execute(update(Person).values(first_name=None))
+    await db.commit()
+    await roster(*named, at=at)
+    assert await db.scalar(select(Person.first_name).where(Person.display_name == "Muster Eva")) == "Eva"
 
 
 async def test_an_id_for_somebody_new_brings_no_old_address_and_ends_the_links(roster, db):

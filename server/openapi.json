@@ -6927,12 +6927,24 @@
           "name": {
             "type": "string",
             "title": "Name"
+          },
+          "first_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Name"
           }
         },
         "type": "object",
         "required": [
           "id",
-          "name"
+          "name",
+          "first_name"
         ],
         "title": "PersonOut"
       },

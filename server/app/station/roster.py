@@ -330,14 +330,19 @@ async def apply(db: AsyncSession, case: Case, todo: Plan, words: Iterable[Decisi
     for entry in todo.new:
         # after the trial they ring by themselves
         person = Person(
-            display_name=entry.display_name, rank=entry.rank, is_active=entry.active, rings=not settings.trial
+            display_name=entry.display_name,
+            first_name=entry.first_name,
+            rank=entry.rank,
+            is_active=entry.active,
+            rings=not settings.trial,
         )
         db.add(person)
         await db.flush()
         want[str(person.id)] = dict(case.file.ids(entry))
     for person_id, entry in todo.people.items():
         person = case.known[person_id]
-        person.display_name, person.rank = entry.display_name, entry.rank or person.rank
+        person.display_name, person.first_name = entry.display_name, entry.first_name
+        person.rank = entry.rank or person.rank
     for person_id in todo.returning:
         person = case.known[person_id]
         if person.rings_by is None and not settings.trial:

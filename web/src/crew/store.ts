@@ -10,7 +10,7 @@ import { newId } from '../lib/ids'
 import type { CrewAnswer, CrewPhoneAlarm, CrewPhonePlugin, CrewPhoneState } from '../lib/native/crewPhone'
 import { serverNow, serverNowIso } from '../lib/serverClock'
 import { withTimeout } from '../lib/withTimeout'
-import { asking, mergeAlarms, type CrewAlarm, type PendingAnswer } from './alarms'
+import { asking, mergeAlarms, type CrewAlarm, type PendingAnswer, type PutAway } from './alarms'
 import type { CrewApi } from './api'
 import type { CrewStatus, Me, ServerAlarm } from './types'
 import { createAreaWatch } from './areaWatch'
@@ -34,7 +34,7 @@ const LAST_TRY_MS = 12_000
 const SESSION_LOCK = 'crew-session'
 
 interface Owed { person?: string; phone: CrewPhoneState }
-interface Kept { signIn: string; me: Me; alarms: ServerAlarm[]; at: number }
+interface Kept { signIn: string; me: Me; alarms: ServerAlarm[]; at: number; putAway?: PutAway }
 
 /** The station calls the answer itself wrong. A 404 can mean «not yet»: the push was faster than the station. */
 const isRefusal = (e: unknown) => e instanceof ApiError && [400, 409, 422].includes(e.status)
@@ -85,6 +85,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
   const unkept = new Set<PendingAnswer>()
   /** ids of the alarms whose last answer the station refused */
   let refusedAnswers: string[] = []
+  let putAway: PutAway = {}
   /** the sign-in that everything above belongs to */
   let mark: string | null = null
   /** moves with each sign-in and sign-out: a request of before says nothing about after */
@@ -102,12 +103,12 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
 
   const set = (patch: Partial<CrewState>) => {
     const next = { ...state, ...patch, now: serverNow() }
-    state = { ...next, alarms: mergeAlarms({ alarms: server, open: new Set(next.me?.alarms_open.map((a) => a.id)), at: next.at }, onPhone, pending, !!next.phone?.waiting, refusedAnswers) }
+    state = { ...next, alarms: mergeAlarms({ alarms: server, open: new Set(next.me?.alarms_open.map((a) => a.id)), at: next.at }, onPhone, pending, !!next.phone?.waiting, refusedAnswers, putAway) }
     listeners.forEach((l) => l())
   }
   const ours = () => signInMark() === mark
   const sign = (as: string | null) => { mark = as; setSignInMark(as) }
-  const keep = () => (state.me && mark && ours() ? idbSet(KEPT, { signIn: mark, me: state.me, alarms: server, at: state.at } satisfies Kept) : undefined)
+  const keep = () => (state.me && mark && ours() ? idbSet(KEPT, { signIn: mark, me: state.me, alarms: server, at: state.at, putAway } satisfies Kept) : undefined)
 
   /** The queue as the device has it, also what another tab put there. The last word per alarm counts. */
   async function readQueue(person: string) {
@@ -163,7 +164,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
   function empty(then: Partial<CrewState>) {
     session++
     void area?.halt()
-    server = []; onPhone = []; pending = []; refusedAnswers = []
+    server = []; onPhone = []; pending = []; refusedAnswers = []; putAway = {}
     unkept.clear()
     told = false; owed = null
     set({ ...EMPTY, ready: true, ...then })
@@ -323,6 +324,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     owed = left
     if (mark && kept?.signIn === mark) {
       server = kept.alarms
+      putAway = kept.putAway ?? {}
       if (!phone) await readQueue(kept.me.person.id)
       if (mine !== session) return
       set({ me: kept.me, at: kept.at })
@@ -356,6 +358,15 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     },
     /** After it the page has what the phone and the device know. */
     ready: () => (started ??= start()),
+    /** Takes an alarm from «Meine Seite», or brings it back. Only this device knows it. */
+    putAway(alarm: CrewAlarm, away: boolean) {
+      const { [alarm.id]: _, ...others } = putAway
+      // one that no list has any more needs no word
+      const known = Object.entries(others).filter(([id]) => state.alarms.some((a) => a.id === id))
+      putAway = { ...Object.fromEntries(known), ...(away && { [alarm.id]: alarm.latest }) }
+      set({})
+      void keep()
+    },
     /** After it the station has said once which alarms there are. An error does not count. */
     asked: () => asked,
     /** `useResumingPoll` runs it. */

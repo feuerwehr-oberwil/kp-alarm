@@ -1,19 +1,21 @@
 import type { ReactNode } from 'react'
-import { BackRow } from '../components/ListRow'
+import { IconButton } from '../components/Button'
 import { crewText } from '../config/copy'
+import { Icon } from '../lib/icons'
 import { usePlace } from './usePlace'
 import s from './Crew.module.css'
 
-/** The frame of every page behind «Meine Seite»: the way back, the title, what the page holds. */
+/** The frame of every page behind «Meine Seite»: one line with the way back and the title, which stays, and what the
+ *  page holds. */
 export function CrewPage({ title, onBack, children }: { title: string; onBack: () => void; children: ReactNode }) {
   const place = usePlace(title)
   return (
     <main ref={place} className={s.page}>
-      <BackRow label={crewText().title} onClick={onBack} />
-      <div className={s.body}>
-        <h1 className={s.pageTitle}>{title}</h1>
-        {children}
-      </div>
+      <header className={s.pageHead}>
+        <IconButton label={crewText().title} onClick={onBack}><Icon id="chevron-left" /></IconButton>
+        <h1>{title}</h1>
+      </header>
+      <div className={s.body}>{children}</div>
     </main>
   )
 }
