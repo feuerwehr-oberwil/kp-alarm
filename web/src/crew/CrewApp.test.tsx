@@ -508,7 +508,8 @@ it('closes «Wer ist da» and the form when the member is no officer any more', 
     const there = () => screen.queryByText(shown) ?? screen.queryByPlaceholderText(shown)
     await waitFor(() => expect(there()).not.toBeNull())
     api.officer = false
-    act(() => phone.heard.message({ page: 'none' }))
+    // a refresh, and nothing else
+    act(() => phone.heard.answer({ alarmId: 'x' }))
     await waitFor(() => expect(there()).toBeNull())
     unmount()
   }
