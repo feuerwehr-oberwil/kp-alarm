@@ -15,7 +15,7 @@ import { AppRows } from '../native/AppRows'
 import { attempt, useCrew } from './context'
 import { DoorPage } from './DoorPage'
 import { byMail, LinkByMail } from './LinkByMail'
-import { inviteIn, personalLink } from './start'
+import { appLink, inviteIn, personalLink } from './start'
 import s from './Crew.module.css'
 
 const StationScan = lazy(() => import('../native/StationScan').then((m) => ({ default: m.StationScan })))
@@ -34,6 +34,9 @@ export function Door({ invite, onInvite, onAlarm, onIn, onBack }: { invite: stri
   const C = crewText()
   const { play_store_url: play, app_store_url: apple } = station()
   const stores = [play && !isApple && { url: play, label: C.door.getAndroid }, apple && !isAndroid && { url: apple, label: C.door.getApple }].filter((store) => !!store)
+
+  const copyLink = (said: string) => void attempt(async () => { await navigator.clipboard.writeText(personalLink(invite)); toast(said, { tone: 'success' }) })
+  const ownStore = isAndroid ? play : apple
 
   if (!invite) {
     if (state.out || state.unknown || onBack) {
@@ -72,6 +75,26 @@ export function Door({ invite, onInvite, onAlarm, onIn, onBack }: { invite: stri
       if (store.get().me) toast(C.door.used, { tone: 'fail' })
     }
   }
+  const browserOnly = async () => {
+    if (await confirmDialog({ title: C.door.browser, message: C.door.browserNote, confirmLabel: C.door.browser })) await signIn()
+  }
+  // on the phone itself: one tap brings the link into the app
+  if (!phone && !onAlarm && (isAndroid || isApple)) {
+    return (
+      <DoorPage title={C.door.twoSteps} text={station().name} problem={problem}>
+        <section className={s.doorStep}><h2>{C.door.stepApp}</h2>{ownStore
+          ? <a className="ip-btn lg block primary" href={ownStore}>{fillTemplate(C.door.getApp, { app: brand.name })}</a>
+          : <p className={s.lead}>{fillTemplate(C.door.askApp, { app: brand.name })}</p>}</section>
+        <section className={s.doorStep}><h2>{C.door.stepBack}</h2><a className="ip-btn lg block go" href={appLink(personalLink(invite), isAndroid)}>{C.door.openApp}</a></section>
+        <div className={s.doorOther}>
+          <Button variant="quiet" onClick={() => copyLink(C.door.linkCopied)}>{C.door.openFails}</Button>
+          <Button variant="quiet" disabled={busy} onClick={() => void browserOnly()}>{busy ? C.door.signingIn : C.door.browserLink}</Button>
+          <a className="ip-hint" href="/datenschutz">{C.settings.privacy}</a>
+        </div>
+        {onBack && <Button size="lg" block disabled={busy} onClick={onBack}>{C.back}</Button>}
+      </DoorPage>
+    )
+  }
   return (
     <DoorPage title={phone ? C.door.title : C.door.appTitle} text={[station().name, onAlarm ? C.door.alarmFirst : phone ? C.door.text : '']} problem={problem}>
       {onAlarm ? <Button variant="primary" size="lg" block onClick={onAlarm}>{C.door.alarmShow}</Button>
@@ -79,7 +102,7 @@ export function Door({ invite, onInvite, onAlarm, onIn, onBack }: { invite: stri
         <>
           <ol className={s.steps}>{C.door.appSteps.map((step) => <li key={step}>{fillTemplate(step, { app: brand.name })}</li>)}</ol>
           {stores.map(({ url, label }) => <a key={url} className="ip-btn lg block primary" href={url}>{label}</a>)}
-          <Button variant={stores.length ? 'secondary' : 'primary'} size="lg" block onClick={() => void attempt(async () => { await navigator.clipboard.writeText(personalLink(invite)); toast(C.settings.copied, { tone: 'success' }) })}>{C.door.copyLink}</Button>
+          <Button variant={stores.length ? 'secondary' : 'primary'} size="lg" block onClick={() => copyLink(C.settings.copied)}>{C.door.copyLink}</Button>
           <Button size="lg" block disabled={busy} onClick={() => void signIn()}>{busy ? C.door.signingIn : C.door.browser}</Button>
           <p className="ip-hint">{C.door.browserNote} <a href="/datenschutz">{C.settings.privacy}</a></p>
         </>

@@ -28,6 +28,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- «In der App anmelden» in the browser (OpenLink, Station.kt) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="${applicationId}" android:host="join" />
+            </intent-filter>
         </activity>
 
         <!-- The alarm (CrewAlarms.kt); nothing of it runs without a signed-in member. directBootAware: it rings also after a

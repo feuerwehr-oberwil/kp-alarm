@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { onIphone, type CrewPhonePlugin, type CrewPhoneState } from '../lib/native/crewPhone'
-import { confirmDialog } from '../lib/ui'
 import { CrewContext, type Crew } from './context'
-import { setMuted } from './mute'
+import { silence, silences } from './mute'
+import { MuteSheet } from './MuteSheet'
 import { Setup } from './Setup'
 
-vi.mock('../lib/ui', async (original) => ({ ...await original<typeof import('../lib/ui')>(), confirmDialog: vi.fn() }))
 vi.mock('../lib/native/crewPhone', async (original) => ({ ...await original<typeof import('../lib/native/crewPhone')>(), onIphone: vi.fn(() => false) }))
 
 const state = { checks: { notifications: true, loud: false, battery: true, location: true }, area: { on: true, inside: null } } as CrewPhoneState
@@ -18,19 +17,29 @@ function crew() {
   return { phone, store, crew: { api: {}, phone: phone as unknown as CrewPhonePlugin, store } as unknown as Crew }
 }
 
-afterEach(() => { cleanup(); vi.mocked(confirmDialog).mockReset() })
+afterEach(cleanup)
 
-it('switches the alarms off only after the question, and on without one', async () => {
+afterEach(() => vi.useRealTimers())
+
+it('switches the alarms off only with an end, and on without a question', async () => {
+  vi.useFakeTimers({ now: new Date(2030, 0, 10, 21, 30), toFake: ['Date'] })
   const { phone, store, crew: c } = crew()
-  vi.mocked(confirmDialog).mockResolvedValueOnce(false).mockResolvedValueOnce(true)
-  await setMuted(c, true)
+  const onClose = vi.fn()
+  render(<CrewContext.Provider value={c}><MuteSheet onClose={onClose} /></CrewContext.Provider>)
+  fireEvent.click(screen.getByRole('button', { name: 'Doch nicht – weiter klingeln' }))
   expect(phone.setMuted).not.toHaveBeenCalled()
-  await setMuted(c, true)
-  expect(phone.setMuted).toHaveBeenLastCalledWith({ muted: true })
+  fireEvent.click(screen.getByRole('button', { name: /^Bis morgen/ }))
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(2))
+  expect(phone.setMuted).toHaveBeenLastCalledWith({ muted: true, until: new Date(2030, 0, 11, 8).getTime() })
   expect(store.setPhone).toHaveBeenLastCalledWith(expect.objectContaining({ muted: true }))
-  await setMuted(c, false)
+  await silence(c, null)
   expect(phone.setMuted).toHaveBeenLastCalledWith({ muted: false })
-  expect(confirmDialog).toHaveBeenCalledTimes(2)
+})
+
+it('never offers more than two weeks, and «morgen» at night is the same day', () => {
+  const night = new Date(2030, 0, 10, 2).getTime(), all = silences(night).map((one) => one.until)
+  expect(Math.max(...all) - night).toBe(14 * 24 * 3_600_000)
+  expect(all[1]).toBe(new Date(2030, 0, 10, 8).getTime())
 })
 
 it('offers an iPhone no «Erlauben» for what only Apple allows', () => {

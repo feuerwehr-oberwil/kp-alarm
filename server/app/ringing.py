@@ -144,7 +144,7 @@ class ThisStation:
                 for g in await people.groups(db)
             ),
             people={str(p): rings and p not in muted for p, rings in listed.items()},
-            devices=tuple(as_device(d) for d in sorted(phones, key=lambda d: d.id) if d.push_token and not d.muted),
+            devices=tuple(as_device(d) for d in sorted(phones, key=lambda d: d.id) if d.push_token and not d.off),
             hindered={str(p): why for p, rings in listed.items() if (why := _hindered(rings, theirs[p]))},
             answered=await _answered(db),
         )

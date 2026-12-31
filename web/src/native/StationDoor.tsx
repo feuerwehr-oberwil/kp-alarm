@@ -1,6 +1,6 @@
 // The app's first screen: which station does this phone belong to? Nothing is asked of it until
 // somebody taps «QR-Code scannen».
-import { useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 import { Button } from '../components/Button'
 import { brand } from '../config/brand'
 import { stationCopy as C } from '../config/copy/de/station'
@@ -10,6 +10,7 @@ import { CREW_PATH, inviteIn } from '../crew/start'
 import { useTheme } from '../lib/theme'
 import { DoorPage } from '../crew/DoorPage'
 import crew from '../crew/Crew.module.css'
+import { onOpenLink } from './openLink'
 import { StationScan } from './StationScan'
 import { askStation, stationAddress, takeStation, type StationAnswer } from './station'
 import s from './station.module.css'
@@ -40,6 +41,9 @@ export function StationDoor() {
     const answer = await takeStation(url, path).catch(() => ({ ok: false, reason: 'unreachable' }) as const)
     if (!answer.ok) problem(answer.reason, host(url))
   }
+
+  const opened = useEffectEvent((link: string) => void search(link))
+  useEffect(() => onOpenLink((link) => opened(link)), [])
 
   if (step.at === 'scan') return <><IconSprite /><StationScan accepts={(text) => !!stationAddress(text)} onCode={(text) => void search(text)} onBack={() => setStep({ at: 'doors' })} onPaste={() => setStep({ at: 'type', text: '' })} /></>
   return (

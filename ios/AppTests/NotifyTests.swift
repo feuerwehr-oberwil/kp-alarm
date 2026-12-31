@@ -29,7 +29,7 @@ final class NotifyTests: XCTestCase {
         let first = await shown("alarm", "a", rev: 10)
         XCTAssertNotNil(first.sound)
         XCTAssertEqual(first.interruptionLevel, .timeSensitive)
-        XCTAssertEqual([first.title, first.body, first.categoryIdentifier, first.userInfo[CrewAlarm.member] as? String], ["Brand mittel", "Musterdorf, Teststrasse 37", CrewAlarm.category, "ios-simulator"])
+        XCTAssertEqual([first.title, first.body, first.categoryIdentifier, first.userInfo[CrewAlarm.member] as? String], ["Neuer Alarm", "Tippen zum Antworten", CrewAlarm.category, "ios-simulator"])
         let same = await shown("alarm", "a", rev: 10)
         XCTAssertNil(same.sound)
         XCTAssertEqual(receipts().count, 1, "one receipt per words and ring")
@@ -153,7 +153,7 @@ final class NotifyTests: XCTestCase {
         _ = await shown("alarm", "o", rev: 20)
         let old = await shown("ended", "o", rev: 12)
         XCTAssertNil(old.sound)
-        XCTAssertEqual([old.title, old.categoryIdentifier], ["Brand mittel", CrewAlarm.category])
+        XCTAssertEqual([old.title, old.categoryIdentifier], ["Neuer Alarm", CrewAlarm.category])
     }
 
     /// The keychain lost the key: it rings all the same, and the same session gets a new key without losing anything.
@@ -196,7 +196,7 @@ final class NotifyTests: XCTestCase {
         // the same id in earnest
         let alarm = await shown("alarm", "t", rev: 2, r: "2")
         XCTAssertNotNil(alarm.sound)
-        XCTAssertEqual([alarm.title, alarm.categoryIdentifier], ["Brand mittel", CrewAlarm.category])
+        XCTAssertEqual([alarm.title, alarm.categoryIdentifier], ["Neuer Alarm", CrewAlarm.category])
     }
 
     func testAnUpdateWithoutItsAlarmRings() async {
@@ -228,7 +228,10 @@ final class NotifyTests: XCTestCase {
     }
 
     func testMutedAndSignedOutPhonesAreQuiet() async {
-        box.setup.muted = true
+        box.setup.mute(Date().addingTimeInterval(-1))
+        let over = await shown("alarm", "h", rev: 1)
+        XCTAssertNotNil(over.sound, "the time is over")
+        box.setup.mute(Date().addingTimeInterval(3600))
         let muted = await shown("alarm", "f", rev: 1)
         XCTAssertNil(muted.sound)
         XCTAssertEqual(box.alarm("f")?.rang, false)

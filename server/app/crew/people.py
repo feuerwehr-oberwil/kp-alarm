@@ -118,7 +118,7 @@ def phone_rings(device: Device) -> bool:
     """An alarm reaches this phone and makes a tone there, by what the phone says about itself. ⚠️ An iPhone
     without Apple's critical alerts (``loud``) counts: it rings while its ring switch is on. In doubt False: then a
     group that nobody could hear rings everybody."""
-    return bool(device.push_token and not device.muted and all(device.checks.get(c) for c in _needed(device)))
+    return bool(device.push_token and not device.off and all(device.checks.get(c) for c in _needed(device)))
 
 
 def out_of_touch(device: Device, now: datetime) -> bool:
@@ -134,7 +134,7 @@ def out_of_touch(device: Device, now: datetime) -> bool:
 def phone_state(device: Device, *, missed: bool = False) -> PhoneState:
     """The word for the pages. It decides nothing about an alarm: that is ``phone_rings``. ``missed``: it did not
     confirm the last alarms (crew/devices.py)."""
-    if missed or not device.push_token or device.muted or any(device.checks.get(c) is False for c in _needed(device)):
+    if missed or not device.push_token or device.off or any(device.checks.get(c) is False for c in _needed(device)):
         return "silent"
     if not phone_rings(device) or out_of_touch(device, datetime.now(UTC)):
         return "unknown"
@@ -148,7 +148,7 @@ def best_state(states: Iterable[PhoneState]) -> PhoneState | None:
 
 def all_muted(phones: Iterable[Device]) -> bool:
     """Of one person's live phones: each one that could receive an alarm is switched off by the member."""
-    able = [d.muted for d in phones if d.push_token]
+    able = [d.off for d in phones if d.push_token]
     return bool(able) and all(able)
 
 

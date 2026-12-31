@@ -8,7 +8,7 @@ import { onIphone } from '../lib/native/crewPhone'
 import { Sheet } from '../lib/overlays'
 import { CheckRows } from './CheckRows'
 import { useCrew } from './context'
-import { setMuted } from './mute'
+import { silence, withEnd } from './mute'
 import { useTestAlarm } from './TestAlarm'
 import { when } from './words'
 import s from './Crew.module.css'
@@ -29,7 +29,7 @@ export function PhoneSheet({ open, onClose }: { open: boolean; onClose: () => vo
   return (
     <Sheet open={open} onClose={onClose} title={C.settings.phone} fit
       // a phone that is switched off gets no test alarm either
-      footer={phone.muted ? <Button variant="primary" size="lg" block onClick={() => void setMuted(crew, false)}>{C.phone.unmute}</Button> : test.button}>
+      footer={phone.muted ? <Button variant="primary" size="lg" block onClick={() => void silence(crew, null)}>{C.phone.unmute}</Button> : test.button}>
       <div className={s.stack}>
         <ListCard>
           {last
@@ -40,7 +40,7 @@ export function PhoneSheet({ open, onClose }: { open: boolean; onClose: () => vo
           <CheckRows phone={phone} ringing />
           <ListRow lead={<Icon id={registered ? 'check' : 'link'} className={cx(registered && s.good)} />} title={C.phone.atStation} end={<span className={registered ? s.good : s.bad}>{registered ? C.settings.ok : C.settings.missing}</span>} />
         </ListGroup>
-        {phone.muted ? <p className={s.lead}>{C.phone.mutedText}</p> : test.said}
+        {phone.muted ? <p className={s.lead}>{withEnd(C.phone.mutedText, phone, now)}</p> : test.said}
       </div>
     </Sheet>
   )

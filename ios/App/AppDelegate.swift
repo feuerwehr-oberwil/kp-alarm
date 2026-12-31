@@ -63,7 +63,9 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         if let tap = options.notificationResponse { CrewNotices.shared.tapped(tap) }
+        options.urlContexts.forEach { OpenLink.keep($0.url) }
     }
+    func scene(_ scene: UIScene, openURLContexts links: Set<UIOpenURLContext>) { links.forEach { OpenLink.keep($0.url) } }
 
     /// The page only comes once somebody looks at the app. ⚠️ iOS also starts it unseen, for a button on the lock screen or
     /// the area, and loading a page there would hold up the answer.

@@ -68,6 +68,8 @@ class DeviceIn(BaseModel):
     #: The member switched the alarms off on this phone. None = it does not say: a new phone is not
     #: muted, a known one stays as it is.
     muted: bool | None = None
+    #: the end of it, ``MUTED_AT_MOST`` away at the latest (crew/devices.py); None = the app knows none
+    muted_until: AwareDatetime | None = None
 
     @field_validator("model")
     @classmethod

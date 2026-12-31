@@ -31,6 +31,7 @@ class MainActivity : BridgeActivity() {
         // 2–3 s on a slow phone, black in dark mode. At most 5 s: the page has its own word for a stuck start.
         val until = SystemClock.uptimeMillis() + 5_000
         installSplashScreen().setKeepOnScreenCondition { !painted && SystemClock.uptimeMillis() < until }
+        OpenLink.keep(this, intent)
         // Capacitor's own three are in assets/capacitor.plugins.json
         registerPlugin(Station::class.java)
         registerPlugin(CrewPhone::class.java)
@@ -102,7 +103,9 @@ class MainActivity : BridgeActivity() {
     }
 
     override fun onNewIntent(intent: Intent) {
+        val linked = OpenLink.keep(this, intent)
         super.onNewIntent(intent)
         setIntent(intent)
+        if (linked) (bridge.getPlugin("Station")?.instance as? Station)?.linked()
     }
 }

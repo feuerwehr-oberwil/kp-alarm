@@ -29,7 +29,7 @@ final class NotifyService: UNNotificationServiceExtension {
         if push.kind == .check { quiet(); return finish() }
         if push.kind == .ended { quiet() } else if push.kind != .message { tone(CrewAlarm.sound) }
 
-        let shared = CrewBox.shared, setup = shared.setup, muted = setup.muted ?? false
+        let shared = CrewBox.shared, setup = shared.setup, muted = setup.off()
         guard !setup.signedOut else { signedOut(); return finish() }
         // iOS cannot drop a push: it goes to the list without a tone
         if muted { quiet() }

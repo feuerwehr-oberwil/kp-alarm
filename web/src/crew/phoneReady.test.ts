@@ -23,7 +23,7 @@ describe('phoneReady', () => {
   })
 
   it('says a phone switched off by its member before every other reason', () => {
-    expect(ready({ phone: { muted: true, registered: false, checks: quiet }, station: { registered: false } })).toEqual({ is: 'muted' })
+    expect(ready({ phone: { muted: true, registered: false, checks: quiet }, station: { registered: false } })).toMatchObject({ is: 'muted' })
   })
 
   it('never rings without a push token, by the word of the phone or of the station, also an iPhone that is not loud', () => {

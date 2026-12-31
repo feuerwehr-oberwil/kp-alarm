@@ -5,7 +5,12 @@ import Capacitor
 class StationPlugin: CAPPlugin, CAPBridgedPlugin {
     let identifier = "StationPlugin"
     let jsName = "Station"
-    let pluginMethods: [CAPPluginMethod] = ["current", "choose", "leave"].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
+    let pluginMethods: [CAPPluginMethod] = ["current", "choose", "leave", "takeLink"].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
+
+    override func load() {
+        NotificationCenter.default.addObserver(forName: OpenLink.came, object: nil, queue: .main) { [weak self] _ in self?.notifyListeners("link", data: [:]) }
+    }
+    @objc func takeLink(_ call: CAPPluginCall) { DispatchQueue.main.async { MainActor.assumeIsolated { call.resolve(["link": OpenLink.take() as Any? ?? NSNull()]) } } }
 
     private static func words(_ station: Station?) -> [String: Any] { ["url": station?.url as Any? ?? NSNull(), "name": station?.name as Any? ?? NSNull()] }
 
@@ -39,4 +44,19 @@ class StationPlugin: CAPPlugin, CAPBridgedPlugin {
             self.webView?.load(URLRequest(url: url))
         }
     }
+}
+
+/// The personal link that «In der App anmelden» in the browser opened this app with, for the page to take once
+/// (web/src/native/openLink.ts). ⚠️ The link is a sign-in, so it stays in memory. Every page and app can send one: the page
+/// asks before it signs anybody in.
+@MainActor
+enum OpenLink {
+    nonisolated static let came = Notification.Name("crew.link")
+    private static var next: String?
+    static func keep(_ url: URL) {
+        guard url.host == "join", let link = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "link" })?.value, link.count <= 2000 else { return }
+        next = link
+        NotificationCenter.default.post(name: came, object: nil)
+    }
+    static func take() -> String? { defer { next = nil }; return next }
 }

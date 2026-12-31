@@ -163,9 +163,12 @@ final class CrewPushTests: XCTestCase {
         XCTAssertNil(held(.test).said(answer))
     }
 
-    func testLockScreenHasOnlyTypeAndAddress() {
+    func testLockScreenSaysNeitherTypeNorAddressOfAnAlarm() {
         let text = CrewPush.Text(title: "Brand", address: "Teststrasse 1", text: "Schlüssel beim Nachbarn", group: "Gruppe 1")
-        for kind in ["alarm", "test", "update", "ended"] {
+        XCTAssertEqual(push("alarm").words(text, .alarm).title, "Neuer Alarm")
+        XCTAssertEqual(push("alarm").words(text, .alarm).body, "Tippen zum Antworten")
+        XCTAssertEqual(push("update").words(text, .alarm).title, "Neue Angaben zum Alarm")
+        for kind in ["test", "ended"] {
             let shown = push(kind).words(text, push(kind).kind)
             XCTAssertTrue(shown.title.contains("Brand") || shown.body.contains("Brand"), kind)
             XCTAssertTrue(shown.body.contains("Teststrasse 1"), kind)
@@ -180,10 +183,10 @@ final class CrewPushTests: XCTestCase {
         func title(_ push: CrewPush, _ known: CrewAlarm?) -> String { push.words(text, CrewAlarm.after(push, text, known: known, now: now).kind).title }
         for push in [push("test"), push("update", rev: 11)] { XCTAssertEqual(title(push, known), "Test – niemand muss kommen") }
         XCTAssertEqual(push("test").words(text, .test).body, "Probe\nTeststrasse 1\nHalte ihn gedrückt und tippe auf «Gehört».")
-        XCTAssertEqual(title(push("alarm", rev: 11), known), "Probe")
-        XCTAssertEqual(title(push("alarm", rev: 9, r: "11"), known), "Probe", "its words are older, its ring is not")
-        XCTAssertEqual(title(push("update", rev: 11), real), "Neue Angaben: Probe")
-        XCTAssertEqual(title(push("update"), nil), "Neue Angaben: Probe", "news of something unknown is an alarm")
+        XCTAssertEqual(title(push("alarm", rev: 11), known), "Neuer Alarm")
+        XCTAssertEqual(title(push("alarm", rev: 9, r: "11"), known), "Neuer Alarm", "its words are older, its ring is not")
+        XCTAssertEqual(title(push("update", rev: 11), real), "Neue Angaben zum Alarm")
+        XCTAssertEqual(title(push("update"), nil), "Neue Angaben zum Alarm", "news of something unknown is an alarm")
         XCTAssertTrue(push("test").rings(nil, now: now))
     }
 
@@ -418,6 +421,22 @@ final class CrewBoxTests: XCTestCase {
     func testOldWorkIsDropped() {
         box.answer("a", "coming", at: now, clock: nil)
         XCTAssertTrue(box.waiting(now: now.addingTimeInterval(CrewBox.keepsWaiting + 1)).isEmpty)
+    }
+
+    func testSwitchedOffEndsByItselfAndInDoubtItRings() {
+        var setup = CrewBox.Setup()
+        XCTAssertFalse(setup.off(now))
+        setup.mute(now.addingTimeInterval(7200), now: now)
+        XCTAssertTrue(setup.off(now.addingTimeInterval(3600)))
+        XCTAssertFalse(setup.off(now.addingTimeInterval(7200)), "over")
+        XCTAssertFalse(setup.off(now.addingTimeInterval(-30 * 24 * 3600)), "the clock went back by a month")
+        setup.mute(.distantFuture, now: now)
+        XCTAssertTrue(setup.off(now.addingTimeInterval(CrewBox.mutedAtMost - 2)))
+        XCTAssertFalse(setup.off(now.addingTimeInterval(CrewBox.mutedAtMost)), "two weeks at the latest")
+        box.setup.mute(now.addingTimeInterval(7200.7), now: now)
+        XCTAssertEqual(CrewBox(box.folder).setup.mutedUntil, box.setup.mutedUntil, "what the station confirmed is compared with it")
+        setup.mute(nil)
+        XCTAssertFalse(setup.off(now))
     }
 
     func testAlarmsHaveALimitAndSignOutTakesAll() {

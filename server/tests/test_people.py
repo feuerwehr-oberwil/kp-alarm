@@ -371,6 +371,35 @@ async def test_a_phone_handed_on_does_not_stay_muted(station, db):
     assert (await beat.put("/api/crew/devices/phone-0001", json=mine)).json()["muted"] is False
 
 
+async def test_switched_off_ends_by_the_servers_clock(station, db):
+    """Nobody has to open the phone for it. An app cannot ask for more than two weeks."""
+    member, mine, now = await sign_in(db, station["anna"]), device(), datetime.now(UTC)
+    anna = str(station["anna"].id)
+    station["anna"].rings = True
+    await db.commit()
+
+    async def off(until: datetime | None) -> Device:
+        body = {**mine, "muted": True, "muted_until": until and until.isoformat()}
+        assert (await member.put("/api/crew/devices/phone-0001", json=body)).status_code == 200
+        db.expire_all()
+        return await db.get(Device, "phone-0001")
+
+    async def rings() -> bool:
+        directory = await ringing.ThisStation().directory(db)
+        return [d.device_id for d in directory.devices] == ["phone-0001"] and directory.rings(anna)
+
+    assert (await off(now + timedelta(hours=2))).off
+    assert not await rings()
+    assert not (await off(now - timedelta(seconds=1))).off
+    assert await rings()
+    assert (await member.get("/api/crew/me")).json()["devices"][0]["muted"] is False
+    longest = (await off(now + timedelta(days=90))).muted_until
+    assert longest is not None and longest - now < timedelta(days=14, minutes=5)
+    assert (await off(None)).off, "an app that knows no end"
+    await member.put("/api/crew/devices/phone-0001", json={**mine, "muted": False})
+    assert await rings()
+
+
 async def test_one_rule_says_which_phone_rings(station, db):
     """An iPhone needs no critical alerts for it, an Android phone also its battery. Both pages get the same word."""
     client = await admin_browser(db)

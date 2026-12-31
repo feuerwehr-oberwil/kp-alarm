@@ -201,9 +201,21 @@ object CrewStore {
     fun sound(context: Context) = open(context).getString("sound", null)?.takeIf { it in CrewSounds.files } ?: CrewSounds.FIRST
     fun sound(context: Context, id: String) { open(context).edit().putString("sound", id).commit() }
 
-    /** The member switched the alarms of this phone off. */
-    fun muted(context: Context) = open(context).getBoolean("muted", false)
-    fun muted(context: Context, yes: Boolean) { open(context).edit().putBoolean("muted", yes).commit() }
+    /** The longest that the alarms of a phone can be off. The station has the same limit (server/app/crew/devices.py). */
+    const val MUTE_MS = 14 * 24 * 3600_000L
+    /**
+     * Until when the member switched the alarms of this phone off, by the phone's clock; null = they ring. ⚠️ A time further away than
+     * anybody can choose comes from a clock that changed: it rings.
+     */
+    fun mutedUntil(context: Context, now: Long = System.currentTimeMillis()): Long? {
+        // switched off by an app that knew no end: it gets one
+        if (open(context).getBoolean("muted", false)) open(context).edit().remove("muted").putLong("mutedUntil", now + MUTE_MS).commit()
+        return open(context).getLong("mutedUntil", 0).takeIf { it > now && it - now <= MUTE_MS }
+    }
+    fun muteUntil(context: Context, until: Long?, now: Long = System.currentTimeMillis()) {
+        open(context).edit().remove("muted").run { if (until == null) remove("mutedUntil") else putLong("mutedUntil", minOf(until, now + MUTE_MS)) }.commit()
+    }
+    fun muted(context: Context) = mutedUntil(context) != null
 
     /** The alarm volume before a ring raised it, null = not raised. On the disk: Android may end the app while it rings. */
     fun volume(context: Context) = open(context).getInt("volume", -1).takeIf { it >= 0 }

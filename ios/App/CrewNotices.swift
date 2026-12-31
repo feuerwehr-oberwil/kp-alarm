@@ -15,7 +15,7 @@ final class CrewNotices: NSObject, UNUserNotificationCenterDelegate {
         // «Gehört» goes to the station as «coming», like the page's
         let heard = [UNNotificationAction(identifier: "coming", title: "Gehört")]
         center.setNotificationCategories(Set([(CrewAlarm.category, actions), (CrewAlarm.testCategory, heard)].map {
-            UNNotificationCategory(identifier: $0, actions: $1, intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: "Adresse nach dem Entsperren", options: [.hiddenPreviewsShowTitle])
+            UNNotificationCategory(identifier: $0, actions: $1, intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: "Tippen zum Antworten", options: [.hiddenPreviewsShowTitle])
         }))
     }
 

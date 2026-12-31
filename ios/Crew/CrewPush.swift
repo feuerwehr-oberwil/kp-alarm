@@ -108,7 +108,8 @@ struct CrewPush {
         }
     }
 
-    /// The words on the lock screen. ⚠️ Of an alarm only its type and address: `text` is for the opened app.
+    /// The words on the lock screen. ⚠️ An alarm says neither its type nor its address there: the tap on it opens the app, where the
+    /// large answers are. `text` stands only in the opened app.
     /// `now`: what the alarm is by everything this phone has, whatever this push says.
     func words(_ text: Text, _ now: Kind) -> (title: String, body: String) {
         switch now {
@@ -116,7 +117,7 @@ struct CrewPush {
         // iOS shows the button only then
         case .test: ("Test – niemand muss kommen", [text.title, text.address, "Halte ihn gedrückt und tippe auf «Gehört»."].filter { !$0.isEmpty }.joined(separator: "\n"))
         case .message: (text.title, text.text)
-        case .alarm, .update, .check: (kind == .update ? "Neue Angaben: \(text.title)" : text.title, text.address)
+        case .alarm, .update, .check: kind == .update ? ("Neue Angaben zum Alarm", "Tippen zum Ansehen") : ("Neuer Alarm", "Tippen zum Antworten")
         }
     }
 }

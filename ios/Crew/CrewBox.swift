@@ -45,18 +45,30 @@ struct CrewBox {
     /// `areas`: polygons as in GeoJSON; `inside`: the last sure answer; `version`: of the station's
     /// boundary, nil = the member drew them
     struct Area: Codable { var areas: [[[[Double]]]], inside: Bool?, version: String? = nil }
-    /// `signedOut`: a push that still comes makes no tone (Notify). `muted`: the same, by the member's own switch
+    /// `signedOut`: a push that still comes makes no tone (Notify). `muted`: the same, by the member's own switch, until `mutedUntil` (nil = an app that knew no end; the next start gives it one)
     /// `token`: the last good push token, also while Apple or Google give none. `told`: what the station has taken.
     /// `tries`: how often it did not get through since.
     /// `session`: fingerprint of the session this sign-in belongs to (CrewPhone · begin).
     /// ⚠️ `told` is written only by `tells` and `told`.
-    struct Setup: Codable { var deviceId: String?, sound: String?, token: String?, told: Told?, tries: Int?, signedOut = false, muted: Bool?, session: String? }
+    struct Setup: Codable { var deviceId: String?, sound: String?, token: String?, told: Told?, tries: Int?, signedOut = false, muted: Bool?, mutedUntil: Date?, session: String?
+        /// Switched off now. ⚠️ An end further away than anybody can choose comes from a clock that changed: it rings.
+        func off(_ now: Date = Date()) -> Bool {
+            guard muted == true else { return false }
+            return mutedUntil.map { $0 > now && $0.timeIntervalSince(now) <= CrewBox.mutedAtMost } ?? true
+        }
+        /// Off until then, at most `mutedAtMost` from now; nil = on. In whole seconds: the station's word is compared with it.
+        mutating func mute(_ until: Date?, now: Date = Date()) {
+            muted = until == nil ? nil : true
+            mutedUntil = until.map { Date(timeIntervalSince1970: min($0.timeIntervalSince1970, now.timeIntervalSince1970 + CrewBox.mutedAtMost).rounded(.down)) }
+        }
+    }
     /// What the station knows of this phone.
     struct Told: Codable, Equatable {
         /// of the app: after an update the station has to hear it, or it goes on in the form of the old one
         var build: Int? = nil
         var token: String?
         var muted: Bool
+        var mutedUntil: Date? = nil
         var checks: [String: Bool]
     }
     private struct Receipt: Codable { var alarm_id: String, rev: Int, r: Int?, device_id: String, received_at: String, rang: Bool }
@@ -64,6 +76,8 @@ struct CrewBox {
     /// Older than this, nobody waits for it any more.
     static let keepsWaiting: TimeInterval = 24 * 3600
     static let keepsAlarms = 50
+    /// The longest that the alarms can be off. The station has the same limit (server/app/crew/devices.py).
+    static let mutedAtMost: TimeInterval = 14 * 24 * 3600
     static let answers = ["coming", "not_coming"]
 
     let folder: URL

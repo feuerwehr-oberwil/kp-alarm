@@ -40,6 +40,8 @@ GitHub runs the two Mac scripts for a pull request that touches the app, the web
 - The session goes to `/api/crew/…` of the one chosen station. Only the station's 401 with the
   code `signed_out` ends it, twice said; after `session_unknown` the phone keeps everything and rings on.
 - The area is checked on the phone. The station hears only «available» or «away»; no position is kept, logged or sent.
+- «In der App anmelden» in the browser opens the app with `<app ID>://join?link=…`. The link only opens the door; the member signs in there.
+- Alarms that the member switched off ring again by themselves after two weeks at the latest (`CrewBox.Setup.off`).
 - No `print` and no log of tokens, keys, links or positions.
 
 ## A version for the store

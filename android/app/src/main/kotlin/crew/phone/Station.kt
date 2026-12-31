@@ -80,6 +80,25 @@ object StationStart {
     @Synchronized fun take(): String? = next.also { next = null }
 }
 
+/**
+ * The personal link that «In der App anmelden» in the browser opened this app with, for the page to take once
+ * (web/src/native/openLink.ts). ⚠️ The link is a sign-in, so it stays in memory and leaves the intent, which Android keeps. Every page and
+ * app can send one: the page asks before it signs anybody in.
+ */
+object OpenLink {
+    private var next: String? = null
+    /** Whether [intent] brought one. */
+    @Synchronized fun keep(context: Context, intent: Intent): Boolean {
+        val uri = intent.data?.takeIf { it.isHierarchical && it.scheme == context.packageName && it.host == "join" } ?: return false
+        intent.data = null
+        // opened again from the list of apps: Android sends the old one once more
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return false
+        next = uri.getQueryParameter("link")?.takeIf { it.length <= 2_000 } ?: return false
+        return true
+    }
+    @Synchronized fun take(): String? = next.also { next = null }
+}
+
 /** Who answers a request of the page. */
 enum class Source { NETWORK, CAPACITOR, SHELL, FILE, REFUSED }
 
@@ -217,6 +236,9 @@ class Station : Plugin() {
         call.resolve()
         restart()
     }
+
+    @PluginMethod fun takeLink(call: PluginCall) = call.resolve(JSObject().put("link", OpenLink.take() ?: JSONObject.NULL))
+    fun linked() = notifyListeners("link", JSObject())
 
     private class NotOurs : IOException()
 

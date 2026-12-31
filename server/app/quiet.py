@@ -112,7 +112,7 @@ async def _phones(db: AsyncSession, person_id: UUID) -> list[Device] | State:
     theirs = await db.scalars(people.live_phones().where(Device.person_id == person_id))
     if not (able := [d for d in theirs if d.push_token]):
         return "no_phone"
-    return [d for d in able if not d.muted] or "switched_off"
+    return [d for d in able if not d.off] or "switched_off"
 
 
 def _words(row: Outbox, file: Snapshot | None, now: datetime) -> Words | None:

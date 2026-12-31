@@ -18,7 +18,7 @@ export type PhoneReady =
   /** the station has not switched this member on */
   | { is: 'notListed' }
   /** the member switched the alarms off on this phone: it comes before every other reason */
-  | { is: 'muted' }
+  | { is: 'muted'; phone: CrewPhoneState }
   /** nothing speaks against it, but the phone or the station did not confirm it lately */
   | { is: 'unchecked' }
   /** an iPhone that rings while its ring switch is on */
@@ -35,7 +35,7 @@ const OLD_MS = 5 * 60_000
 export function phoneReady({ me, phone, phoneRead, reached, at, now }: Pick<CrewState, 'me' | 'phone' | 'phoneRead' | 'reached' | 'at' | 'now'>, inApp: boolean, iphone: boolean): PhoneReady {
   if (!inApp) return { is: 'browser' }
   if (!me || !phone) return { is: 'unchecked' }
-  if (phone.muted) return { is: 'muted' }
+  if (phone.muted) return { is: 'muted', phone }
   const missing = NEEDED.filter((c) => !phone.checks[c])
   // the station's word counts too: Google or Apple may have ended the push token since
   const known = me.devices.find((d) => d.id === phone.deviceId)

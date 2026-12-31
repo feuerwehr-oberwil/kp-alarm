@@ -53,7 +53,14 @@ object CrewSounds {
 }
 
 object CrewAlarms {
+    /** the sound of one round */
     const val RING_MS = 60_000L
+    /** the quiet between two rounds */
+    const val PAUSE_MS = 20_000L
+    /** An alarm that nobody answers rings three rounds. A test has one. */
+    const val RINGS_MS = 3 * RING_MS + 2 * PAUSE_MS
+    /** a ring counts so long after its last sound: what ends it comes in this time */
+    const val SPARE_MS = 5_000L
     private const val RING_ID = 81
     private const val OPEN_ID = 82
     private const val MESSAGE_ID = 83
@@ -130,10 +137,10 @@ object CrewAlarms {
         CrewPhone.tell("alarm", push.id)
     }
 
-    /** The member's switch for this phone. Off = no ring and no notice; what arrives stands in the app. */
-    @Synchronized fun mute(context: Context, muted: Boolean) {
-        CrewStore.muted(context, muted)
-        if (!muted) return
+    /** The member's switch for this phone: off [until] then, null = on. Off = no ring and no notice; what arrives stands in the app. */
+    @Synchronized fun mute(context: Context, until: Long?) {
+        CrewStore.muteUntil(context, until)
+        if (until == null) return
         quiet(context)
         hide(context)
     }
@@ -142,7 +149,8 @@ object CrewAlarms {
     private fun ring(context: Context, push: CrewPush?, now: Long) {
         // the one before ends here and stays as a notice
         quiet(context)
-        val ring = CrewRinging(UUID.randomUUID().toString(), push?.id.orEmpty(), push?.rev ?: 0, push?.r, now, SystemClock.elapsedRealtime() + RING_MS + 5_000, CrewStore.boot(context))
+        val lasts = if (push != null && CrewStore.alarm(context, push.id)?.test == true) RING_MS else RINGS_MS
+        val ring = CrewRinging(UUID.randomUUID().toString(), push?.id.orEmpty(), push?.rev ?: 0, push?.r, now, SystemClock.elapsedRealtime() + lasts + SPARE_MS, CrewStore.boot(context))
         CrewStore.ring(context, ring)
         // still open from the alarm before: Android does not start it again, and its buttons must answer this one
         CrewScreen.renew()
@@ -150,7 +158,7 @@ object CrewAlarms {
         CrewRing.raise(context)
         // ends the ring also when Android ends this app meanwhile
         val alarms = context.getSystemService(AlarmManager::class.java)
-        val end = SystemClock.elapsedRealtime() + RING_MS + 2_000
+        val end = SystemClock.elapsedRealtime() + lasts + 2_000
         if (CrewChecks.mayRing(context)) alarms.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, end, quietIntent(context, ring))
         else alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, end, quietIntent(context, ring))
         val served = CrewRing.may(context) && runCatching {
@@ -303,7 +311,7 @@ object CrewAlarms {
             .setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX)
             .setFullScreenIntent(screen, true).setOngoing(true).setOnlyAlertOnce(again)
             // Android ends the notice that rings alone, also when it holds the timer back; it leaves a service's notice alone
-            .setTimeoutAfter((ring.until - 5_000 - SystemClock.elapsedRealtime()).coerceAtLeast(1))
+            .setTimeoutAfter((ring.until - SPARE_MS - SystemClock.elapsedRealtime()).coerceAtLeast(1))
             .apply { if (ring.loud) setSound(soundUri(context), AudioManager.STREAM_ALARM).setVibrate(BUZZ) }
             // Android 12 holds a service's notice back for 10 s
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
@@ -425,7 +433,7 @@ class CrewReceiver : BroadcastReceiver() {
 }
 
 /**
- * Lives for the minute of the ring: keeps the phone awake, plays the sound and vibrates. ⚠️ Its type is
+ * Lives as long as the ring: keeps the phone awake, plays the sound and vibrates, up to three times a minute with a pause between. ⚠️ Its type is
  * «systemExempted», which Android gives to an app with exact alarms: the «shortService» type stays silent from
  * Android 17 on, without an error.
  */
@@ -464,7 +472,7 @@ class CrewRing : Service() {
         heard = false
         handed = false
         if (awake == null) awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "alarm:ring").apply { setReferenceCounted(false) }
-        awake?.acquire(CrewAlarms.RING_MS + 5_000)
+        awake?.acquire((now.until - since).coerceAtLeast(1))
         main.removeCallbacksAndMessages(null)
         look()
         return START_NOT_STICKY
@@ -476,7 +484,16 @@ class CrewRing : Service() {
     /** Its sound plays, all the time: a phone call or another setting can end it, and it comes back. */
     private fun look() {
         val ring = ring ?: return
-        if (SystemClock.elapsedRealtime() - since >= CrewAlarms.RING_MS) return CrewAlarms.quiet(this, ring.token)
+        val time = SystemClock.elapsedRealtime()
+        if (time >= ring.until - CrewAlarms.SPARE_MS) return CrewAlarms.quiet(this, ring.token)
+        val round = (time - since) % (CrewAlarms.RING_MS + CrewAlarms.PAUSE_MS)
+        // a notice that makes the sound itself goes on without a pause
+        if (round >= CrewAlarms.RING_MS && !handed) {
+            hush()
+            still()
+            main.postDelayed(::look, STEP_MS)
+            return
+        }
         // not into somebody's ear during a phone call: the phone vibrates then
         val call = audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_IN_COMMUNICATION
         // «Bitte nicht stören» without alarms: only the notice's channel may pass
@@ -486,7 +503,7 @@ class CrewRing : Service() {
         buzz()
         val plays = runCatching { own?.isPlaying }.getOrNull() == true
         if (plays && !heard) { heard = true; CrewAlarms.sounded(this, ring) }
-        if (!plays && !call && !handed && SystemClock.elapsedRealtime() - since >= HEAR_MS) hand(ring)
+        if (!plays && !call && !handed && round >= HEAR_MS) hand(ring)
         main.postDelayed(::look, STEP_MS)
     }
     private fun hand(ring: CrewRinging) { handed = true; hush(); CrewAlarms.aloud(this, ring) }
@@ -498,6 +515,12 @@ class CrewRing : Service() {
         buzzes = true
         @Suppress("DEPRECATION") val motor = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
         @Suppress("DEPRECATION") if (Build.VERSION.SDK_INT >= 26) motor.vibrate(VibrationEffect.createWaveform(BUZZ, 0), CrewSounds.LOUD) else motor.vibrate(BUZZ, 0, CrewSounds.LOUD)
+    }
+
+    private fun still() {
+        if (!buzzes) return
+        buzzes = false
+        @Suppress("DEPRECATION") (getSystemService(Context.VIBRATOR_SERVICE) as Vibrator).cancel()
     }
 
     /** Ends when its own ring did; the next one has its own start. */
@@ -513,7 +536,7 @@ class CrewRing : Service() {
         ring = null
         main.removeCallbacksAndMessages(null)
         hush()
-        @Suppress("DEPRECATION") if (buzzes) (getSystemService(Context.VIBRATOR_SERVICE) as Vibrator).cancel()
+        still()
         awake?.release()
         if (current === this) current = null
     }
