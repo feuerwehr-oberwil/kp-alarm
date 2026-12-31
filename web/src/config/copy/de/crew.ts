@@ -333,7 +333,7 @@ export const crewCopy = {
     age: {
       now: 'Stand {when}',
       offline: 'Keine Verbindung · Stand {when}',
-      partial: 'Keine Verbindung. Die Liste ist vielleicht alt oder nicht vollständig.',
+      partial: 'Keine Verbindung. Liste vielleicht alt.',
       refresh: 'Aktualisieren',
     },
     /** the form for an alarm by hand, the officer's and the admin's */
