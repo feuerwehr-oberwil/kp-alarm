@@ -400,6 +400,30 @@ async def test_switched_off_ends_by_the_servers_clock(station, db):
     assert await rings()
 
 
+async def test_a_silence_that_ends_while_the_directory_loads_counts_as_one_thing(station, db, monkeypatch):
+    """The phone gets no push in that moment, so nobody may count on it: else a group that no one hears would not ring everybody."""
+    member, mine = await sign_in(db, station["anna"]), device()
+    anna = str(station["anna"].id)
+    station["anna"].rings = True
+    await db.commit()
+    deaf = {**mine, "checks": {**mine["checks"], "notifications": False}}
+    await member.put("/api/crew/devices/phone-0001", json=deaf)
+    until = (datetime.now(UTC) + timedelta(hours=2)).isoformat()
+    second = {**mine, "push_token": "token-second", "muted": True, "muted_until": until}
+    assert (await member.put("/api/crew/devices/phone-0002", json=second)).status_code == 200
+    db.expire_all()
+    groups = people.groups
+
+    async def ends_meanwhile(session):
+        (await session.get(Device, "phone-0002")).muted_until = datetime.now(UTC) - timedelta(seconds=1)
+        return await groups(session)
+
+    monkeypatch.setattr(ringing.people, "groups", ends_meanwhile)
+    directory = await ringing.ThisStation().directory(db)
+    assert [d.device_id for d in directory.devices] == ["phone-0001"]
+    assert not directory.would_ring([anna])
+
+
 async def test_one_rule_says_which_phone_rings(station, db):
     """An iPhone needs no critical alerts for it, an Android phone also its battery. Both pages get the same word."""
     client = await admin_browser(db)

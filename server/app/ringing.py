@@ -4,7 +4,7 @@ import asyncio
 import logging
 import uuid
 from collections import Counter, defaultdict
-from collections.abc import Coroutine, Sequence
+from collections.abc import Collection, Coroutine, Sequence
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
@@ -58,15 +58,17 @@ _CAN_RING = timedelta(seconds=INCIDENT_TTL_S + TTL_S)
 _EVERY_RING = 2**31
 
 
-def _hindered(rings: bool, phones: Sequence[Phone]) -> str:
-    """Why no phone of this person would ring for an alarm, by what is known now; "" when one would."""
+def _hindered(rings: bool, phones: Sequence[Phone], able: Collection[Phone]) -> str:
+    """Why no phone of this person would ring for an alarm, by what is known now; "" when one would. ``able``: the phones
+    that a push can go to, as the directory has them."""
     if not rings:
         return SWITCHED_OFF
     if not phones:
         return NO_PHONE
-    if any(people.phone_rings(d) for d in phones):
+    if any(d in able and people.phone_rings(d) for d in phones):
         return ""
-    return SWITCHED_OFF if people.all_muted(phones) else PHONE_DOES_NOT_RING
+    off = any(d.push_token for d in phones) and not any(d in able for d in phones)
+    return SWITCHED_OFF if off else PHONE_DOES_NOT_RING
 
 
 def as_device(phone: Phone) -> Device:
@@ -147,7 +149,7 @@ class ThisStation:
             ),
             people={str(p): rings and p not in muted for p, rings in listed.items()},
             devices=tuple(map(as_device, able)),
-            hindered={str(p): why for p, rings in listed.items() if (why := _hindered(rings, theirs[p]))},
+            hindered={str(p): why for p, rings in listed.items() if (why := _hindered(rings, theirs[p], able))},
             answered=await _answered(db),
         )
 
