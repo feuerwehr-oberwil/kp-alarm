@@ -1,6 +1,7 @@
 // The native back (Android's button, a swipe from the edge, the browser's arrow) closes the top layer, one
 // per press. An open layer holds one history entry, so there is something to go back from.
 import { useEffect, useRef } from 'react'
+import { sayLayer } from '../swipeBack'
 
 const ENTRY = 'layer'
 const stack: { close: () => void }[] = []
@@ -11,6 +12,7 @@ const onEntry = () => !!(history.state as Record<string, unknown> | null)?.[ENTR
 
 /** Later, not at once: one layer that closes as the next opens keeps the same entry. */
 function sync() {
+  sayLayer(stack.length > 0)
   if (queued) return
   queued = true
   setTimeout(() => {

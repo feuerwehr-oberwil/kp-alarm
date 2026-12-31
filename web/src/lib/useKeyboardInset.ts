@@ -63,7 +63,12 @@ export function useKeyboardInset(enabled = true): number {
     const measure = () => {
       frame = 0
       // from the foot of the page to the top of the keys: iOS moves the page up under them, so it is less
-      if (vv && !vk) document.documentElement.style.setProperty('--keys', `${Math.max(0, Math.round(fullViewHeight() - vv.offsetTop - vv.height))}px`)
+      if (vv && !vk) {
+        const page = document.documentElement.style
+        page.setProperty('--keys', `${Math.max(0, Math.round(fullViewHeight() - vv.offsetTop - vv.height))}px`)
+        // …and how far it moved: a dialog that hangs from the top goes along (parts.css · `.is-kb`)
+        page.setProperty('--vv-pan', `${Math.max(0, Math.round(vv.offsetTop))}px`)
+      }
       const kb = keyboardInsetNow()
       // treat anything below the step as «no change» — EXCEPT the way back to 0: iOS can close the keyboard in
       // stages (or land a hair off), and a swallowed final step left a dialog permanently squeezed to the top
@@ -99,7 +104,7 @@ export function useKeyboardInset(enabled = true): number {
       vk?.removeEventListener('geometrychange', update)
       window.removeEventListener('focusout', onFocusOut)
       window.removeEventListener('focusin', update)
-      document.documentElement.style.removeProperty('--keys')
+      for (const name of ['--keys', '--vv-pan']) document.documentElement.style.removeProperty(name)
       // a sheet that closes with the keyboard up must not reopen lifted by a stale value
       committed.current = 0
       setInset(0)

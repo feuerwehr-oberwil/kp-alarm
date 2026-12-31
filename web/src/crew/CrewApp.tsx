@@ -94,7 +94,8 @@ function Screens() {
     if (drawn && !await confirmDialog({ message: C.leaveAsk, confirmLabel: C.leave, danger: true })) return
     closeArea()
   }
-  useScreenBack(alarm || page !== 'home' ? () => void leave() : undefined)
+  const before = alarm ? page : page !== 'area' ? 'home' : drawn ? null : 'settings'
+  useScreenBack(alarm?.id ?? page, before, alarm || page !== 'home' ? () => void leave() : undefined)
 
   if (!state.ready) return <Splash />
   if (alarm ? invite && !waiting.includes(alarm) : invite || !state.me || page === 'door') return <Door invite={invite} onAlarm={waiting.length ? () => look(waiting[0].id) : undefined} onInvite={setInvite} onIn={() => setPage(phone ? 'setup' : 'home')} onBack={state.me ? () => { setInvite(''); setPage('home') } : undefined} />

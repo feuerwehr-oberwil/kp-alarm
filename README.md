@@ -24,6 +24,7 @@ Needs [uv](https://docs.astral.sh/uv/), [just](https://just.systems/) and Docker
 just setup   # packages
 just dev     # database, server on :8100, web on :5180
 just ci      # every check
+(cd web && pnpm front-drift)   # the parts copied from KP Front are still the same
 ```
 
 [server/README.md](server/README.md) has the settings and the doors, [docs/run-book.md](docs/run-book.md) what to do
