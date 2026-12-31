@@ -48,6 +48,27 @@ describe('an alarm out of phone and station', () => {
     expect(mergeAlarms(says(server()), [no], [{ alarmId: 'a', answer: 'coming', at: iso(3) }], false)[0]).toMatchObject({ answer: 'coming', unsent: true, refused: false })
   })
 
+  it('stays away from the start page until something about it changes', () => {
+    const seen = mergeAlarms(says(server({ my_answer: 'coming' })), [], [], false)[0], away = { a: seen }
+    const now = (more: Partial<ServerAlarm>, pushed: CrewPhoneAlarm[] = []) => mergeAlarms(says(server(more)), pushed, [], false, [], away)[0].away
+    expect(now({ my_answer: 'coming' })).toBe(true)
+    expect(now({ my_answer: 'coming' }, [phone({ rev: seen.latest + 1 })])).toBe(false)
+    expect(now({ my_answer: 'coming', rev: seen.latest + 1 })).toBe(false)
+    // the station keeps the `rev` when another phone of this member answers
+    expect(now({ my_answer: 'not_coming' })).toBe(false)
+    expect(now({ my_answer: null })).toBe(false)
+  })
+
+  it('can be put away with an answer that the station has, or that it will never take because it knows no such alarm', () => {
+    const can = (word: StationWord, pushed: CrewPhoneAlarm[], waiting: boolean) => mergeAlarms(word, pushed, [], waiting)[0].canPutAway
+    expect(can(says(server()), [], false)).toBe(false)
+    expect(can(says(server({ my_answer: 'coming' })), [], false)).toBe(true)
+    // ⚠️ also when the phone does not say that its answer still waits
+    expect([true, false].map((waiting) => can(says(server()), [phone({ answer: 'coming' })], waiting))).toEqual([false, false])
+    const asked = phone({ answer: 'coming' }), after = (min: number): StationWord => ({ ...says(), at: Date.parse(asked.received_at) + min * 60_000 })
+    expect([after(5), after(15), { ...after(15), open: new Set(['a']) }].map((word) => can(word, [asked], true))).toEqual([false, true, false])
+  })
+
   it('follows the station when nothing waits: another phone of this member may have answered later', () => {
     expect(mergeAlarms(says(server({ my_answer: 'not_coming' })), [phone({ answer: 'coming' })], [], false)[0]).toMatchObject({ answer: 'not_coming', unsent: false })
   })

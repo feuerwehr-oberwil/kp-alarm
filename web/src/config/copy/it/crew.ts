@@ -5,6 +5,8 @@ import type { Localizable } from '../index'
 export const crewCopy: Localizable<CrewCopy> = {
   crew: {
     title: 'La mia pagina',
+    hello: 'Ciao {name}',
+    helloOnly: 'Ciao',
     back: 'Indietro',
     clock: '{time}',
     failed: 'Non ha funzionato. Riprova.',
@@ -210,6 +212,9 @@ export const crewCopy: Localizable<CrewCopy> = {
       overText: 'Questo allarme è passato. Una risposta non serve più.',
       unanswered: 'Risposta mancante',
       past: 'Allarmi passati',
+      putAway: 'Nascondi «{title}»',
+      isAway: 'Ora sotto «Allarmi passati».',
+      undo: 'Annulla',
       ordered: 'Lanciato da te',
       orderedOver: 'Questo allarme è terminato.',
       orderedText: 'Hai lanciato questo allarme. Non è stato inviato a te.',
@@ -262,6 +267,7 @@ export const crewCopy: Localizable<CrewCopy> = {
       noWord: 'sconosciuto',
     },
     settings: {
+      signedIn: 'Accesso effettuato',
       privacy: 'Protezione dei dati',
       privacySub: 'Cosa viene salvato e chi lo vede',
       title: 'Impostazioni',

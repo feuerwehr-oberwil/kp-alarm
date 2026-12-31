@@ -35,7 +35,7 @@ test('from the first admin to an alarm that is answered', async ({ page: admin, 
   const member = await (await browser.newContext({ viewport: { width: 393, height: 852 } })).newPage()
   await member.goto(url)
   await member.getByRole('button', { name: 'Nur im Browser anmelden' }).click()
-  await expect(member.getByText('Muster Eva')).toBeVisible()
+  await expect(member.getByRole('heading', { name: 'Hallo Eva' })).toBeVisible()
   expect((await member.request.get('/api/admin/people')).status()).toBe(401)
   // the part of a phone: it registers with a push token
   const registered = await member.request.put('/api/crew/devices/phone-of-eva', { data: { platform: 'android', push_token: 'made-up', payload_key: Buffer.alloc(32, 7).toString('base64'), app_version: '1', checks: { notifications: true, loud: true, battery: true, location: true } } })

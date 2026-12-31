@@ -10,7 +10,7 @@ import { newId } from '../lib/ids'
 import type { CrewAnswer, CrewPhoneAlarm, CrewPhonePlugin, CrewPhoneState } from '../lib/native/crewPhone'
 import { serverNow, serverNowIso } from '../lib/serverClock'
 import { withTimeout } from '../lib/withTimeout'
-import { asking, mergeAlarms, type CrewAlarm, type PendingAnswer } from './alarms'
+import { asking, mergeAlarms, type CrewAlarm, type PendingAnswer, type PutAway, type Seen } from './alarms'
 import type { CrewApi } from './api'
 import type { CrewStatus, Me, ServerAlarm } from './types'
 import { createAreaWatch } from './areaWatch'
@@ -20,6 +20,8 @@ import { keepMessage } from './messageDraft'
 import { CHANGING, ENDING, isMemberPhone, setSignInMark, SIGN_IN, signInMark } from './start'
 
 const KEPT = 'crew.kept'
+/** One entry per alarm, so that two tabs never write over each other's. */
+const PUT_AWAY = 'crew.putAway.'
 /** How the phone was before a sign-in made it let go, for an app that is closed before the end of it. */
 const OWED = 'crew.owed'
 /** One entry per answer, so that two tabs never write over each other's. */
@@ -35,6 +37,7 @@ const SESSION_LOCK = 'crew-session'
 
 interface Owed { person?: string; phone: CrewPhoneState }
 interface Kept { signIn: string; me: Me; alarms: ServerAlarm[]; at: number }
+interface KeptAway extends Seen { signIn: string; id: string }
 
 /** The station calls the answer itself wrong. A 404 can mean «not yet»: the push was faster than the station. */
 const isRefusal = (e: unknown) => e instanceof ApiError && [400, 409, 422].includes(e.status)
@@ -85,6 +88,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
   const unkept = new Set<PendingAnswer>()
   /** ids of the alarms whose last answer the station refused */
   let refusedAnswers: string[] = []
+  let putAway: PutAway = {}
   /** the sign-in that everything above belongs to */
   let mark: string | null = null
   /** moves with each sign-in and sign-out: a request of before says nothing about after */
@@ -102,12 +106,32 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
 
   const set = (patch: Partial<CrewState>) => {
     const next = { ...state, ...patch, now: serverNow() }
-    state = { ...next, alarms: mergeAlarms({ alarms: server, open: new Set(next.me?.alarms_open.map((a) => a.id)), at: next.at }, onPhone, pending, !!next.phone?.waiting, refusedAnswers) }
+    state = { ...next, alarms: mergeAlarms({ alarms: server, open: new Set(next.me?.alarms_open.map((a) => a.id)), at: next.at }, onPhone, pending, !!next.phone?.waiting, refusedAnswers, putAway) }
     listeners.forEach((l) => l())
   }
   const ours = () => signInMark() === mark
   const sign = (as: string | null) => { mark = as; setSignInMark(as) }
   const keep = () => (state.me && mark && ours() ? idbSet(KEPT, { signIn: mark, me: state.me, alarms: server, at: state.at } satisfies Kept) : undefined)
+
+  function setAway(id: string, seen: Seen | null) {
+    // one that no list has any more needs no word
+    const gone = Object.keys(putAway).filter((other) => other !== id && !state.alarms.some((a) => a.id === other))
+    const others = Object.entries(putAway).filter(([other]) => other !== id && !gone.includes(other))
+    putAway = Object.fromEntries([...others, [id, seen]])
+    set({})
+    if (!mark || !ours()) return
+    for (const other of gone) void idbDel(PUT_AWAY + other)
+    void (seen ? idbSet(PUT_AWAY + id, { signIn: mark, id, latest: seen.latest, answer: seen.answer } satisfies KeptAway) : idbDel(PUT_AWAY + id))
+  }
+  /** ⚠️ Nothing waits for it: an alarm must show at once, also when the device is slow. */
+  async function readAway() {
+    const mine = session, as = mark
+    const kept = await Promise.all((await idbKeys(PUT_AWAY) ?? []).map((key) => idbGet<KeptAway>(key)))
+    // what was tapped meanwhile is newer
+    if (mine === session) putAway = { ...Object.fromEntries(kept.flatMap((a) => (a && a.signIn === as ? [[a.id, a] as const] : []))), ...putAway }
+    if (mine === session && state.ready) set({})
+  }
+  const dropAway = async () => { await Promise.all((await idbKeys(PUT_AWAY) ?? []).map(idbDel)) }
 
   /** The queue as the device has it, also what another tab put there. The last word per alarm counts. */
   async function readQueue(person: string) {
@@ -163,12 +187,12 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
   function empty(then: Partial<CrewState>) {
     session++
     void area?.halt()
-    server = []; onPhone = []; pending = []; refusedAnswers = []
+    server = []; onPhone = []; pending = []; refusedAnswers = []; putAway = {}
     unkept.clear()
     told = false; owed = null
     set({ ...EMPTY, ready: true, ...then })
   }
-  const wipe = () => Promise.all([forgetOrders(), keepMessage(null), idbDel(KEPT), idbDel(OWED), area ? area.forget() : forgetArea()])
+  const wipe = () => Promise.all([forgetOrders(), keepMessage(null), idbDel(KEPT), dropAway(), idbDel(OWED), area ? area.forget() : forgetArea()])
 
   /** The member is out, on this device at once. `known`: the station said so itself; then a browser keeps the
    *  answers that wait, for a new sign-in of the same member. */
@@ -318,6 +342,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     mark = signInMark()
     if (mark === ENDING) return set({ ready: true, out: true, ending: true })
     const mine = session
+    void readAway()
     const [kept, left] = await Promise.all([idbGet<Kept>(KEPT), phone && idbGet<Owed>(OWED)])
     if (mine !== session) return
     owed = left
@@ -356,6 +381,8 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     },
     /** After it the page has what the phone and the device know. */
     ready: () => (started ??= start()),
+    /** Takes an alarm from «Meine Seite», or brings it back. Only this device knows it. */
+    putAway: (alarm: CrewAlarm, away: boolean) => setAway(alarm.id, away ? alarm : null),
     /** After it the station has said once which alarms there are. An error does not count. */
     asked: () => asked,
     /** `useResumingPoll` runs it. */
@@ -425,7 +452,8 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
       pending = [...pending.filter((p) => p.alarmId !== alarmId), given]
       refusedAnswers = refusedAnswers.filter((id) => id !== alarmId)
       if (!phone) unkept.add(given)
-      set({})
+      // who answers anew has it before them again, also when another tab put it away
+      setAway(alarmId, null)
       if (!phone) {
         const person = state.me?.person.id ?? ''
         if (await idbSet(entry(person, given), given)) unkept.delete(given)

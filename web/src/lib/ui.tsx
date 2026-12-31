@@ -30,8 +30,8 @@ const subscribe = (listener: () => void) => { listeners.add(listener); return ()
 /** What somebody has to know now and does not see where they look. */
 export function toast(text: string, { tone = 'default', action }: { tone?: Tone; action?: Action } = {}): void {
   const id = next++
-  // the same words again only start anew
-  set({ toasts: [...state.toasts.filter((t) => t.text !== text), { id, text, tone, action }].slice(-3) })
+  // the same words again only start anew, but each action is its own
+  set({ toasts: [...state.toasts.filter((t) => t.text !== text || t.action), { id, text, tone, action }].slice(-3) })
   setTimeout(() => dismissToast(id), action ? ACTION_MS : readingTime(text))
 }
 function dismissToast(id: number) {

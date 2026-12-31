@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ApiError } from '../lib/api'
-import { idbDel, idbSet } from '../lib/idb'
+import { idbDel, idbKeys, idbSet } from '../lib/idb'
 import type { CrewPhoneAlarm } from '../lib/native/crewPhone'
 import { serverNowIso } from '../lib/serverClock'
 import CrewApp from './CrewApp'
@@ -28,7 +28,7 @@ vi.mock('../lib/native/crewPhone', async (original) => {
 vi.mock('./api', async (original) => ({
   crewApi: {
     ...(await original<typeof import('./api')>()).crewApi, ...api,
-    me: async () => ({ person: { id: 'p', name: 'Muster Eva' }, groups: [], officer: api.officer, rings: true, devices: [{ id: 'd', registered: true }], home_area_version: api.version, next_events: [], messages: [], alarms_open: [], status: { available: !api.away, source: api.away ? 'manual' : 'default', since: null, until: null, absences: [] } }),
+    me: async () => ({ person: { id: 'p', name: 'Muster Eva', first_name: 'Eva' }, groups: [], officer: api.officer, rings: true, devices: [{ id: 'd', registered: true }], home_area_version: api.version, next_events: [], messages: [], alarms_open: [], status: { available: !api.away, source: api.away ? 'manual' : 'default', since: null, until: null, absences: [] } }),
   },
 }))
 vi.mock('./CrewMaps', () => ({ TownMap: () => null, PlaceMap: () => null, AreaMap: () => null }))
@@ -40,7 +40,7 @@ const message = (title: string) => ({ id: title, title, text: '', author: 'Muste
 const boundary = (version: string, lng: number) => ({ version, area: { type: 'Polygon', coordinates: [[[lng, 47], [lng + 0.1, 47], [lng + 0.1, 47.1], [lng, 47]]] } })
 const pause = () => act(() => new Promise((done) => setTimeout(done, 50)))
 const past = () => fireEvent.click(screen.getByRole('button', { name: 'Vergangene Alarme' }))
-const home = () => screen.findByRole('heading', { name: 'Muster Eva' })
+const home = () => screen.findByRole('heading', { name: 'Hallo Eva' })
 
 beforeEach(async () => {
   api.alarms.mockResolvedValue([])
@@ -49,7 +49,7 @@ beforeEach(async () => {
   api.status.mockReset().mockResolvedValue({ available: true, source: 'manual', since: null, until: null, absences: [] })
   api.messages.mockResolvedValue([message('Kurs')])
   api.homeArea.mockResolvedValue(boundary('v', 8))
-  await Promise.all(['crew.kept', 'crew.homeArea', 'crew.ownArea', 'crew.areaGiven'].map(idbDel))
+  await Promise.all(['crew.kept', 'crew.homeArea', 'crew.ownArea', 'crew.areaGiven', ...await idbKeys('crew.putAway.') ?? []].map(idbDel))
 })
 afterEach(() => { cleanup(); setInvite(''); setSignInMark(null) })
 
@@ -446,7 +446,7 @@ it('says also of an alarm that is over when its answer is not sent', async () =>
 it('an alarm that somebody just ended shows the own answer as past, on its page and in the list', async () => {
   phone.alarms = [received('A', { answer: 'coming' })]
   render(<CrewApp />)
-  fireEvent.click(await screen.findByRole('button', { name: /Alarm A/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /Du kommst.*Alarm A/ }))
   await screen.findByText('Du kommst')
   phone.alarms = [received('A', { answer: 'coming', rev: 2, kind: 'ended' })]
   act(() => phone.heard.alarm({ id: 'A' }))
@@ -587,4 +587,91 @@ it('changes nothing until «Abwesend» knows until when, and takes «Verfügbar�
   choice('Abwesend')
   fireEvent.click(screen.getByRole('button', { name: 'Verfügbar' }))
   await waitFor(() => expect(api.status).toHaveBeenCalledWith(expect.objectContaining({ available: true, until: null, source: 'manual' })))
+})
+
+it('the way back shows the start page where it was left, and a page opened again begins at its start', async () => {
+  phone.alarms = [received('old', { kind: 'ended' })]
+  render(<CrewApp />)
+  await home()
+  const scroller = () => screen.getByRole('main')
+  scroller().scrollTop = 420
+  past()
+  await screen.findByRole('heading', { name: 'Vergangene Alarme' })
+  expect(scroller().scrollTop).toBe(0)
+  scroller().scrollTop = 90
+  fireEvent.click(screen.getByRole('button', { name: 'Meine Seite' }))
+  await home()
+  expect(scroller().scrollTop).toBe(420)
+  past()
+  await screen.findByRole('heading', { name: 'Vergangene Alarme' })
+  expect(scroller().scrollTop).toBe(0)
+})
+
+it('the settings stand where they were left for the own area', async () => {
+  render(<CrewApp />)
+  await home()
+  fireEvent.click(screen.getByRole('button', { name: 'Einstellungen' }))
+  const row = await screen.findByRole('button', { name: 'Gebiet anpassen' })
+  screen.getByRole('main').scrollTop = 130
+  fireEvent.click(row)
+  await waitFor(() => expect(screen.queryByRole('heading', { name: 'Einstellungen' })).toBeNull())
+  act(() => { window.dispatchEvent(new Event('native-back', { cancelable: true })) })
+  await screen.findByRole('heading', { name: 'Einstellungen' })
+  const page = screen.getByRole('main')
+  expect(page.scrollTop).toBe(130)
+  // the browser stands elsewhere while the page is short; a late row puts it right, but not after a touch
+  const late = async () => { page.scrollTop = 40; page.firstElementChild!.append(document.createElement('i')); await pause(); return page.scrollTop }
+  expect(await late()).toBe(130)
+  fireEvent.pointerDown(page)
+  expect(await late()).toBe(40)
+})
+
+/** runs, and the station has the answer */
+const coming = (...ids: string[]) => {
+  phone.alarms = ids.map((id) => received(id, { rev: 2, answer: 'coming' }))
+  api.alarms.mockResolvedValue(ids.map((id) => told(id, { my_answer: 'coming' })))
+}
+
+it('an answered alarm goes from the start page with the ✕, also for the next start, until it is answered anew', async () => {
+  coming('A')
+  render(<CrewApp />)
+  const hide = () => screen.findByRole('button', { name: '«Alarm A» ausblenden' }), card = () => screen.queryByRole('button', { name: /Du kommst.*Alarm A/ })
+  fireEvent.click(await hide())
+  expect(card()).toBeNull()
+  fireEvent.click(await screen.findByRole('button', { name: 'Rückgängig' }))
+  fireEvent.click(await hide())
+  await pause()
+  cleanup()
+  render(<CrewApp />)
+  await home()
+  await pause()
+  expect(card()).toBeNull()
+  past()
+  fireEvent.click(await screen.findByRole('button', { name: /Alarm A.*Deine Antwort: Ich komme/ }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Ändern' }))
+  api.alarms.mockResolvedValue([told('A', { my_answer: 'not_coming' })])
+  const no = await screen.findByRole<HTMLButtonElement>('button', { name: /Ich komme nicht/ })
+  await waitFor(() => expect(no.disabled).toBe(false))
+  fireEvent.click(no)
+  fireEvent.click(screen.getByRole('button', { name: 'Zurück' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Meine Seite' }))
+  await screen.findByRole('button', { name: /Du kommst nicht.*Alarm A/ })
+})
+
+it('two alarms put away one after the other have an undo each', async () => {
+  coming('A', 'B')
+  render(<CrewApp />)
+  for (const name of ['A', 'B']) fireEvent.click(await screen.findByRole('button', { name: `«Alarm ${name}» ausblenden` }))
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Rückgängig' })).at(-2)!)
+  await screen.findByRole('button', { name: /Du kommst.*Alarm A/ })
+  expect(screen.queryByRole('button', { name: /Du kommst.*Alarm B/ })).toBeNull()
+})
+
+it('the open list of running alarms keeps the two that are left of three', async () => {
+  coming('A', 'B', 'C')
+  render(<CrewApp />)
+  fireEvent.click(await screen.findByRole('button', { name: /3 laufende Einsätze/ }))
+  fireEvent.click(await screen.findByRole('button', { name: '«Alarm A» ausblenden' }))
+  await screen.findByRole('heading', { name: '2 laufende Einsätze' })
+  expect(screen.getAllByRole('button', { name: /Du kommst/ })).toHaveLength(2)
 })

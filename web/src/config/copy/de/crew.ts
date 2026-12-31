@@ -4,6 +4,8 @@
 export const crewCopy = {
   crew: {
     title: 'Meine Seite',
+    hello: 'Hallo {name}',
+    helloOnly: 'Hallo',
     back: 'Zurück',
     clock: '{time}\u00a0Uhr', // the time and its word stay on one line
     failed: 'Das ging nicht. Bitte nochmals versuchen.',
@@ -211,6 +213,9 @@ export const crewCopy = {
       overText: 'Dieser Alarm ist vorbei. Eine Antwort ist nicht mehr nötig.',
       unanswered: 'Antwort offen',
       past: 'Vergangene Alarme',
+      putAway: '«{title}» ausblenden',
+      isAway: 'Jetzt unter «Vergangene Alarme».',
+      undo: 'Rückgängig',
       ordered: 'Von dir ausgelöst',
       orderedOver: 'Dieser Alarm ist vorbei.',
       orderedText: 'Du hast diesen Alarm ausgelöst. Er ging nicht an dich.',
@@ -263,6 +268,7 @@ export const crewCopy = {
       noWord: 'unbekannt',
     },
     settings: {
+      signedIn: 'Angemeldet',
       privacy: 'Datenschutz',
       privacySub: 'Was gespeichert wird und wer es sieht',
       title: 'Einstellungen',
