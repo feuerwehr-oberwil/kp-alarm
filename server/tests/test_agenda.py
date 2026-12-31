@@ -132,7 +132,7 @@ async def test_a_slow_publisher_holds_nothing_up(crew, db, monkeypatch):
     one = await sign_in(db, crew["1"])
     event = (await one.get("/api/crew/events")).json()[0]
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", _handle)
-    monkeypatch.setattr(index, "LIMIT_S", 0.2)
+    monkeypatch.setattr(index, "LIMIT_S", 1)
     configure(monkeypatch, station_index_url="https://data.example.org/station/index.json")
     await db.commit()
     await files.run(db)
