@@ -8,6 +8,7 @@ import { OnOff } from '../components/Segmented'
 import { ShellLoader } from '../components/ShellLoader'
 import { crewText } from '../config/copy'
 import { cx } from '../lib/cx'
+import { ApiError } from '../lib/api'
 import { fillTemplate, formatDate } from '../lib/format'
 import { Icon } from '../lib/icons'
 import type { CrewPhonePlugin, CrewPhoneState } from '../lib/native/crewPhone'
@@ -139,7 +140,11 @@ function AreaSetting({ onEdit }: { onEdit: () => void }) {
     <ListGroup label={C.area}>
       {/* the switch stays as long as the phone watches, whatever the station has by now */}
       {(on || known) && <ListRow title={C.areaAuto} sub={!on ? C.areaOff : area.data?.own ? C.areaOwn : C.areaStation}
-        end={!area.data && !on ? <ShellLoader /> : <OnOff ariaLabel={C.areaAuto} value={on} onChange={(yes) => attempt(async () => (yes ? store.area?.turnOn() : store.area?.turnOff()))} />} />}
+        end={!area.data && !on ? <ShellLoader /> : <OnOff ariaLabel={C.areaAuto} value={on} onChange={(yes) => attempt(async () => {
+          if (!yes) await store.area?.turnOff()
+          // the station's boundary did not come, and there is no other shape
+          else if (await store.area?.turnOn() === false) throw new ApiError(0, '')
+        })} />} />}
       <ListRow lead={<Icon id="polygon" />} title={C.areaEdit} onClick={onEdit} />
       <div className={s.pad}><p className="ip-hint">{crewText().setup.steps.location.why}</p></div>
     </ListGroup>

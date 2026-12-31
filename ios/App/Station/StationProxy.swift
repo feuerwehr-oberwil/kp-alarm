@@ -129,7 +129,7 @@ final class StationProxy: NSObject, @unchecked Sendable {
         let answer = Collector { status, body in
             // somebody chose meanwhile
             guard asked == self.visit, self.chosen == nil else { return done(.no(.address)) }
-            if let status, status >= 500, .now() < until {
+            if let status, status >= 500, .now() + self.wakes.pause < until {
                 return self.queue.asyncAfter(deadline: .now() + self.wakes.pause) { self.ask(url, config, take: take, visit: asked, until: until, done) }
             }
             guard let status, status < 500 else { return done(.no(.unreachable)) }
