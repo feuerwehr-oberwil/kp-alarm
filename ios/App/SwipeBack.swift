@@ -21,8 +21,8 @@ final class SwipeBack: NSObject, UIGestureRecognizerDelegate, WKScriptMessageHan
     private weak var web: WKWebView?
     private let edge = UIScreenEdgePanGestureRecognizer()
     private var page = "", to: String?, back = false
-    /// the page the finger came down on
-    private var touched = ""
+    /// the page is still as the finger found it: the same one, with the same sheet or none over it
+    private var same = false
     /// the pages on the way back, as they were when they were left
     private var pictures: [String: UIView] = [:]
     private var stage: Stage?
@@ -41,23 +41,28 @@ final class SwipeBack: NSObject, UIGestureRecognizerDelegate, WKScriptMessageHan
     /// The message comes before the next page's first frame, so the screen still shows the page that is left.
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let web, let said = message.body as? [String: Any], let next = said["page"] as? String else { return }
+        let nextTo = said["to"] as? String, nextBack = said["back"] as? Bool ?? false
         if next != page {
             if next == to { pictures[next] = nil } else { pictures[page] = stage == nil ? web.snapshotView(afterScreenUpdates: false) : nil }
-            // ⚠️ nothing may lie over an alarm that comes under the finger
-            if stage != nil, !(leaving && next == to) { drop() }
-            page = next
         }
-        to = said["to"] as? String
-        back = said["back"] as? Bool ?? false
+        if next != page || nextTo != to || nextBack != back {
+            same = false
+            // ⚠️ nothing may lie over an alarm that comes under the finger
+            if stage != nil, !(leaving && (next == to || next == page)) { drop() }
+        }
+        page = next
+        to = nextTo
+        back = nextBack
     }
 
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        touched = page
+        same = true
         return true
     }
 
-    /// Without a way back the touch stays the page's. ⚠️ A finger that came down before an alarm does not put it aside.
-    func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool { back && stage == nil && touched == page }
+    /// Without a way back the touch stays the page's. ⚠️ A finger that came down before an alarm does not put it aside, and
+    /// one that came down on a sheet that closes does not leave the page under it.
+    func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool { back && stage == nil && same }
 
     @objc private func move(_ finger: UIScreenEdgePanGestureRecognizer) {
         guard let web else { return }
@@ -69,7 +74,7 @@ final class SwipeBack: NSObject, UIGestureRecognizerDelegate, WKScriptMessageHan
         case .ended:
             // where the finger would come to rest, as a scroll view reckons it
             let far = x + speed * 0.2 > width / 2
-            if stage != nil { end(far, from: x, speed: speed) } else if to == nil ? x > near : far, touched == page { leave {} }
+            if stage != nil { end(far, from: x, speed: speed) } else if to == nil ? x > near : far, same { leave {} }
         default:
             if stage != nil { end(false, from: x, speed: 0) }
         }

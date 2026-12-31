@@ -46,12 +46,18 @@ for (const file of SAME) {
   const theirs = lines(await there(file))
   now[file] = createHash('sha256').update(theirs.join('\n')).digest('hex').slice(0, 16)
   if (now[file] !== known[file]) said.push(`${file}: changed in KP Front`)
-  for (const line of lines(await here(file))) if (!theirs.includes(line)) said.push(`${file}: only here: ${line}`)
+  let at = 0
+  for (const line of lines(await here(file))) {
+    const found = theirs.indexOf(line, at)
+    if (found < 0) said.push(`${file}: ${theirs.includes(line) ? 'in another order here' : 'only here'}: ${line}`)
+    else at = found + 1
+  }
 }
 const [ours, theirs] = [tokens(await here(TOKENS.here)), tokens(await there(TOKENS.front))]
 const shared = [...ours.keys()].filter((name) => theirs.has(name))
-now.tokens = shared.length
-if (now.tokens !== known.tokens) said.push(`${TOKENS.here}: ${now.tokens} tokens in common with KP Front, it was ${known.tokens}`)
+now.tokens = [...shared].sort()
+for (const name of known.tokens ?? []) if (!shared.includes(name)) said.push(`${TOKENS.here}: ${name} is no longer in both apps`)
+for (const name of shared) if (!known.tokens?.includes(name)) said.push(`${TOKENS.here}: ${name} is new in both apps`)
 for (const name of shared) if (theirs.get(name) !== ours.get(name)) said.push(`${TOKENS.here}: ${name} is ${ours.get(name)}, in KP Front ${theirs.get(name)}`)
 if (seen) await writeFile(NOTES, `${JSON.stringify(now, null, 2)}\n`)
 for (const line of said) console.log(`✗ ${line}`)
