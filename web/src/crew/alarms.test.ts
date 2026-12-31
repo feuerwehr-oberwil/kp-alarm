@@ -61,9 +61,10 @@ describe('an alarm out of phone and station', () => {
     const can = (word: StationWord, pushed: CrewPhoneAlarm[], waiting: boolean) => mergeAlarms(word, pushed, [], waiting)[0].canPutAway
     expect(can(says(server()), [], false)).toBe(false)
     expect(can(says(server({ my_answer: 'coming' })), [], false)).toBe(true)
-    expect(can(says(server()), [phone({ answer: 'coming' })], true)).toBe(false)
+    // ⚠️ also when the phone does not say that its answer still waits
+    expect([true, false].map((waiting) => can(says(server()), [phone({ answer: 'coming' })], waiting))).toEqual([false, false])
     const asked = phone({ answer: 'coming' }), after = (min: number): StationWord => ({ ...says(), at: Date.parse(asked.received_at) + min * 60_000 })
-    expect([after(5), after(15)].map((word) => can(word, [asked], true))).toEqual([false, true])
+    expect([after(5), after(15), { ...after(15), open: new Set(['a']) }].map((word) => can(word, [asked], true))).toEqual([false, true, false])
   })
 
   it('follows the station when nothing waits: another phone of this member may have answered later', () => {

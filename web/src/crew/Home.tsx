@@ -190,11 +190,13 @@ function JoinedCard({ alarms, more, onOpen }: { alarms: readonly CrewAlarm[]; mo
 /** The answered alarms behind the joined card. */
 export function AlarmsScreen({ onBack, onAlarm }: { onBack: () => void; onAlarm: (id: string) => void }) {
   const { state } = useCrew()
-  const { joined } = answered(state.alarms, state.now)
+  const { single, joined } = answered(state.alarms, state.now)
+  // two that are left of three stay here, while «Meine Seite» shows each of them by now
+  const running = joined.length ? joined : single.filter((a) => !a.unsent)
   const C = crewText().alarm
   return (
-    <CrewPage title={fillTemplate(C.running, { n: joined.length })} onBack={onBack}>
-      <div className={s.answered}>{joined.map((a) => <AlarmCard key={a.id} alarm={a} onOpen={() => onAlarm(a.id)} />)}</div>
+    <CrewPage title={fillTemplate(C.running, { n: running.length })} onBack={onBack}>
+      <div className={s.answered}>{running.map((a) => <AlarmCard key={a.id} alarm={a} onOpen={() => onAlarm(a.id)} />)}</div>
     </CrewPage>
   )
 }

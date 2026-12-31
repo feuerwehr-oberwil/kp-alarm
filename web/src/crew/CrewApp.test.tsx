@@ -49,7 +49,7 @@ beforeEach(async () => {
   api.status.mockReset().mockResolvedValue({ available: true, source: 'manual', since: null, until: null, absences: [] })
   api.messages.mockResolvedValue([message('Kurs')])
   api.homeArea.mockResolvedValue(boundary('v', 8))
-  await Promise.all(['crew.kept', 'crew.homeArea', 'crew.ownArea', 'crew.areaGiven'].map(idbDel))
+  await Promise.all(['crew.kept', 'crew.homeArea', 'crew.ownArea', 'crew.areaGiven', 'crew.putAway'].map(idbDel))
 })
 afterEach(() => { cleanup(); setInvite(''); setSignInMark(null) })
 
@@ -620,16 +620,41 @@ it('the settings stand where they were left for the own area', async () => {
   expect(screen.getByRole('main').scrollTop).toBe(130)
 })
 
-it('an answered alarm goes from the start page with the ✕ and stays among the past ones, «Rückgängig» brings it back', async () => {
-  phone.alarms = [received('A', { answer: 'coming' })]
+/** runs, and the station has the answer */
+const coming = (...ids: string[]) => {
+  phone.alarms = ids.map((id) => received(id, { rev: 2, answer: 'coming' }))
+  api.alarms.mockResolvedValue(ids.map((id) => told(id, { my_answer: 'coming' })))
+}
+
+it('an answered alarm goes from the start page with the ✕, also for the next start, until it is answered anew', async () => {
+  coming('A')
   render(<CrewApp />)
-  await home()
-  const card = () => screen.queryByRole('button', { name: /Du kommst.*Alarm A/ })
-  fireEvent.click(screen.getByRole('button', { name: '«Alarm A» ausblenden' }))
+  const hide = () => screen.findByRole('button', { name: '«Alarm A» ausblenden' }), card = () => screen.queryByRole('button', { name: /Du kommst.*Alarm A/ })
+  fireEvent.click(await hide())
   expect(card()).toBeNull()
   fireEvent.click(await screen.findByRole('button', { name: 'Rückgängig' }))
-  expect(card()).not.toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: '«Alarm A» ausblenden' }))
+  fireEvent.click(await hide())
+  await pause()
+  cleanup()
+  render(<CrewApp />)
+  await home()
+  await pause()
+  expect(card()).toBeNull()
   past()
-  await screen.findByRole('button', { name: /Alarm A.*Deine Antwort: Ich komme/ })
+  fireEvent.click(await screen.findByRole('button', { name: /Alarm A.*Deine Antwort: Ich komme/ }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Ändern' }))
+  api.alarms.mockResolvedValue([told('A', { my_answer: 'not_coming' })])
+  fireEvent.click(await screen.findByRole('button', { name: /Ich komme nicht/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Zurück' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Meine Seite' }))
+  await screen.findByRole('button', { name: /Du kommst nicht.*Alarm A/ })
+})
+
+it('the open list of running alarms keeps the two that are left of three', async () => {
+  coming('A', 'B', 'C')
+  render(<CrewApp />)
+  fireEvent.click(await screen.findByRole('button', { name: /3 laufende Einsätze/ }))
+  fireEvent.click(await screen.findByRole('button', { name: '«Alarm A» ausblenden' }))
+  await screen.findByRole('heading', { name: '2 laufende Einsätze' })
+  expect(screen.getAllByRole('button', { name: /Du kommst/ })).toHaveLength(2)
 })

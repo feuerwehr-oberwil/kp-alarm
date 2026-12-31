@@ -27,7 +27,7 @@ export interface CrewAlarm {
   answer: CrewAnswer | null
   /** of the newest word about it, from the station or a push */
   latest: number
-  /** it asks nothing from the member any more, and the station has their answer or does not know the alarm */
+  /** the station has the answer that stands here, or does not know the alarm */
   canPutAway: boolean
   /** the member put it away from «Meine Seite», and it did not change since */
   away: boolean
@@ -94,8 +94,9 @@ export function mergeAlarms(station: StationWord, phone: readonly CrewPhoneAlarm
     const from = s && (station.open.has(s.id) || (s.mine === false && s.open)) ? station.at : ahead ? Date.parse(p.received_at) : null
     const answer = kept ?? s?.my_answer ?? own ?? null, latest = Math.max(s?.rev ?? 0, p?.rev ?? 0)
     // an alarm of another station or of a practice: its answer waits for ever
-    const unknown = !s && !!p && station.at > Date.parse(p.received_at) + ON_ITS_WAY_MS
-    const canPutAway = !!answer && (!kept || unknown)
+    const unknown = !s && !!p && !station.open.has(p.id) && station.at > Date.parse(p.received_at) + ON_ITS_WAY_MS
+    // ⚠️ the station's own word: the phone may not have said yet that its answer still waits
+    const canPutAway = !!answer && (s?.my_answer === answer || unknown)
     return {
       id: text.id,
       rev: s?.rev ?? null,
