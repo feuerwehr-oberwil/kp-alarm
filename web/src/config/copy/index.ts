@@ -48,7 +48,7 @@ export const language = () => locale.split('-')[0].toLowerCase()
 /** For dates and sorting. «fr» alone means Switzerland: 24 hours, day before month. */
 export const formatLocale = () => (locale.includes('-') ? locale : `${locale}-CH`)
 
-/** Buttons, dialogs, the time wheel, errors. */
+/** Buttons, dialogs, errors. */
 export const words = (): Words => shown.words
 /** The member's pages. */
 export const crewText = (): CrewCopy['crew'] => shown.crew

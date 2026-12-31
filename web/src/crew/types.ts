@@ -6,7 +6,6 @@ export type ServerAlarm = Wire<'AlarmOut'>
 export type CrewEvent = Wire<'EventOut'>
 export type CrewMessage = Wire<'MessageOut'>
 export type CrewStatus = Wire<'StatusOut'>
-export type Device = Wire<'DeviceOut'>
 export type Me = Wire<'MeOut'>
 export type HomeArea = Wire<'HomeAreaOut'>
 export type Availability = Wire<'AvailabilityOut'>

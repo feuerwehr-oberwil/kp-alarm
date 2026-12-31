@@ -7,11 +7,11 @@ import { crewText } from '../config/copy'
 import { cx } from '../lib/cx'
 import { handOver } from '../lib/download'
 import { Icon } from '../lib/icons'
-import { useFetched } from '../lib/useFetched'
 import type { CrewEvent } from './types'
 import { attempt, useCrew } from './context'
 import { CrewPage } from './CrewPage'
 import { eventDay, eventLine } from './words'
+import { useFetched } from './useFetched'
 import s from './Crew.module.css'
 
 /** A Termin: the date tile, what and where, the member's own line. A tap shows the rest of it. */
@@ -25,7 +25,9 @@ export function EventRow({ event }: { event: CrewEvent }) {
     <>
       <ListRow className={cx(event.cancelled && s.cancelled)} lead={<span className={s.date}><small>{day.weekday}</small><b>{day.day}</b>{day.month && <small>{day.month}</small>}</span>}
         title={event.title} chevron={false} aria-expanded={more ? open : undefined} onClick={more ? () => setOpen(!open) : undefined}
-        sub={<>{event.cancelled && <strong className={s.bad}>{C.cancelled} · </strong>}{eventLine(event)}{event.note && <span className={s.mine}>{event.note}</span>}</>} />
+        sub={<>{event.cancelled && <strong className={s.bad}>{C.cancelled} · </strong>}{eventLine(event, state.now)}</>}>
+        {event.note && <span className={s.mine}>{event.note}</span>}
+      </ListRow>
       {open && (
         <div className={s.more}>
           {event.text && <p>{event.text}</p>}

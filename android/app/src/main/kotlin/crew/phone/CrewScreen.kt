@@ -60,13 +60,16 @@ class CrewScreen : Activity() {
         say(R.id.crew_title, now.title)
         say(R.id.crew_address, now.address)
         say(R.id.crew_text, if (now.test) getString(R.string.crew_test_text) else if (locked) "" else now.text)
-        val done = now.given != null && !rings
+        val done = (now.given != null || now.ended) && !rings
+        val waits = done && !now.test && !now.ended && CrewStore.waits(this, now.id)
         say(R.id.crew_said, when {
             now.test -> if (done) getString(R.string.crew_heard) else ""
+            now.ended -> getString(R.string.crew_ended)
             now.refused -> getString(R.string.crew_refused)
-            done -> getString(if (now.answer == CrewStore.COMING) R.string.crew_you_come else R.string.crew_you_do_not)
+            done -> getString(CrewAlarms.said(now, waits))
             else -> ""
         })
+        findViewById<TextView>(R.id.crew_said).setTextColor(getColor(if (waits) R.color.crew_waits else R.color.crew_text))
         val open = !done && now.id.isNotEmpty()
         findViewById<TextView>(R.id.crew_coming).run {
             text = if (now.test) getString(R.string.crew_heard) else getText(R.string.crew_coming_long)
@@ -93,15 +96,15 @@ class CrewScreen : Activity() {
     private fun say(id: Int, text: String) = findViewById<TextView>(id).run { this.text = text; visibility = if (text.isBlank()) View.GONE else View.VISIBLE }
 
     private fun answer(answer: String) {
-        val id = alarm?.id ?: return
-        if (CrewAlarms.answer(this, id, answer, member) != null) CrewSync.now(this)
+        val alarm = alarm ?: return
+        if (CrewAlarms.answer(this, alarm.id, answer, member, heard = alarm.test) != null) CrewSync.now(this)
     }
 
     private fun app() {
         val id = alarm?.id ?: return
-        // another alarm can ring until the phone is unlocked
+        // the general alarm has no id: only its own ring ends, another alarm can ring until the phone is unlocked
         val own = ring?.takeIf { it.id == id }
-        val go = { own?.let { CrewAlarms.quiet(this, it.token) }; startActivity(CrewAlarms.openIntent(this, id)); finish() }
+        val go = { if (id.isEmpty()) own?.let { CrewAlarms.quiet(this, it.token) } else CrewAlarms.looked(this, id); startActivity(CrewAlarms.openIntent(this, id)); finish() }
         val lock = getSystemService(KeyguardManager::class.java)
         if (Build.VERSION.SDK_INT < 26 || !lock.isKeyguardLocked) go()
         else lock.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() { override fun onDismissSucceeded() { go() } })

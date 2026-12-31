@@ -1,17 +1,20 @@
 """An invented station for the tests: its people, phones and files, and the settings of one test."""
 
+import asyncio
 import base64
 import hashlib
 import json
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import text
 
+from app import restore
 from app.admin import auth as admin_auth
 from app.crew.auth import mint_invite
 from app.keys import hash_secret
@@ -141,9 +144,18 @@ async def set_groups(db, groups: Iterable[dict[str, Any]]) -> None:
     await db.commit()
 
 
-def publish(folder: Path, *, at: datetime | None = None, schemas: dict[str, str] | None = None, **kinds: Any) -> str:
+def publish(
+    folder: Path,
+    *,
+    at: datetime | None = None,
+    renewed: datetime | None = None,
+    schemas: dict[str, str] | None = None,
+    checked: Any = None,
+    **kinds: Any,
+) -> str:
     """Write a station folder: ``groups=[…]``, ``contacts=[…]``, ``agenda=[…]``, ``roster=[…]`` or raw bytes.
-    Returns the path of the index."""
+    ``at``: when the files were made; ``renewed``: the index, unless with them; ``checked``: the
+    ``checked_at`` of each entry. Returns the path of the index."""
     stamp = (at or datetime.now(UTC)).isoformat()
     listed = []
     for kind, content in kinds.items():
@@ -159,9 +171,11 @@ def publish(folder: Path, *, at: datetime | None = None, schemas: dict[str, str]
                 "path": f"{kind}.json",
                 "schema": (schemas or {}).get(kind, f"{kind}-snapshot/1"),
                 "sha256": hashlib.sha256(raw).hexdigest(),
+                **({"checked_at": checked} if checked is not None else {}),
             }
         )
-    index = {"schema": "station-index/1", "generated_at": stamp, "provider": PROVIDER, "files": listed}
+    made = renewed.isoformat() if renewed else stamp
+    index = {"schema": "station-index/1", "generated_at": made, "provider": PROVIDER, "files": listed}
     (folder / "index.json").write_text(json.dumps(index))
     return str(folder / "index.json")
 
@@ -180,3 +194,19 @@ def invitation(who: Person | None = None, **over: Any) -> dict[str, Any]:
     """The body of one click on «Einladen»: one person, or everybody without a phone."""
     target = {"person_id": str(who.id)} if who else {"all_without_phone": True}
     return {"operation_id": str(uuid.uuid4()), **target, **over}
+
+
+async def as_restored(db) -> None:
+    """The database as if it came from a copy of now. The script goes whole, as ``psql`` sends it."""
+    await db.execute(text("select 1"))  # begins the transaction
+    raw = await (await db.connection()).get_raw_connection()
+    await raw.driver_connection.execute(restore.after(datetime.now(UTC)))
+    await db.commit()
+
+
+async def until(done: Callable[[], Any]) -> None:
+    for _ in range(500):
+        if done():
+            return
+        await asyncio.sleep(0.01)
+    raise TimeoutError

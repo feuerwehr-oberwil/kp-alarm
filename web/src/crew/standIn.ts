@@ -1,6 +1,6 @@
 // A stand-in for the phone's part (lib/native/crewPhone): the tests and the dev server run the
 // member's part as on a phone, without one. On the dev server: `/?phone`. No build ships it.
-import type { CrewCheck, CrewPhoneAlarm, CrewPhoneState } from '../lib/native/crewPhone'
+import type { CrewCheck, CrewExtraCheck, CrewPhoneAlarm, CrewPhoneState } from '../lib/native/crewPhone'
 
 export interface StandIn { state?: Partial<CrewPhoneState>; alarms?: CrewPhoneAlarm[]; ios?: boolean; /** the app's own part beside it (native/station); url null = no station yet */ station?: { url: string | null; name: string | null } }
 
@@ -18,12 +18,13 @@ export function installCrewPhone({ state: given, alarms: received, ios, station 
   const methods: Record<string, (o: Record<string, unknown>) => unknown> = {
     state: () => state,
     register: () => { state = { ...state, registered: true }; tell('state', {}) },
-    ask: ({ what }) => { state = { ...state, checks: { ...state.checks, [what as CrewCheck]: true } }; return state },
+    ask: ({ what }) => { state = { ...state, checks: { ...state.checks, [what as CrewCheck | CrewExtraCheck]: true } }; return state },
     alarms: () => ({ alarms }),
+    opened: () => undefined,
     answer: async (o) => {
       alarms = alarms.map((a) => (a.id === o.alarmId ? { ...a, answer: o.answer as CrewPhoneAlarm['answer'] } : a))
       const sent = await fetch(`/api/crew/alarms/${String(o.alarmId)}/answer`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: o.answer, at: o.at }),
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: o.answer, at: new Date().toISOString() }),
       }).then((r) => r.ok, () => false)
       state = { ...state, waiting: sent ? 0 : 1 }
       return { sent }
@@ -32,7 +33,7 @@ export function installCrewPhone({ state: given, alarms: received, ios, station 
     playSound: () => undefined, stopSound: () => undefined,
     chooseSound: ({ id }) => { state = { ...state, sound: id as string } },
     setMuted: ({ muted }) => { state = { ...state, muted: !!muted }; return state },
-    setAreas: ({ areas }) => { state = { ...state, area: { on: !!areas, inside: areas ? true : null } } },
+    setAreas: ({ areas, version }) => { state = { ...state, area: { on: !!areas, inside: areas ? true : null, version: (version ?? null) as string | null } } },
     openEinsatz: ({ url }) => { window.open(url as string) },
     stop: () => { alarms = [] },
   }

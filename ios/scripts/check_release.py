@@ -25,7 +25,9 @@ LANGUAGES = ("de", "en", "fr", "it")
 # Every permission the app may ask for, besides notices. The words are in ios/App/InfoPlist.xcstrings.
 ASKED = {"NSCameraUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription", "NSLocationWhenInUseUsageDescription"}
 # What a library or a merge must not bring in: each needs an answer in App Store Connect first.
-FORBIDDEN = {"UIBackgroundModes", "NSAppTransportSecurity", "CFBundleURLTypes", "UIFileSharingEnabled", "NSSupportsLiveActivities"}
+FORBIDDEN = {"NSAppTransportSecurity", "CFBundleURLTypes", "UIFileSharingEnabled", "NSSupportsLiveActivities"}
+# The station asks how the phone is, and once a day the phone says it by itself (App/AppDelegate.swift).
+BACKGROUND = {"fetch", "remote-notification"}
 # What Firebase needs to start and to give a push token.
 FIREBASE = {"API_KEY": r"A[\w-]{38}", "GCM_SENDER_ID": r"\d+", "GOOGLE_APP_ID": r"1:\d+:ios:[0-9a-f]+", "PROJECT_ID": r".+"}
 PUSH, TIME_SENSITIVE, CRITICAL, GROUPS = (
@@ -65,6 +67,8 @@ def check_plists(files: Files) -> str:
     asked = {key for key in app if key.endswith("UsageDescription")}
     expect(asked == ASKED, f"permission texts: {', '.join(sorted(asked ^ ASKED))} is new or missing")
     expect(not FORBIDDEN & app.keys(), f"Info.plist has {', '.join(sorted(FORBIDDEN & app.keys()))}")
+    expect(set(app.get("UIBackgroundModes", [])) == BACKGROUND, f"UIBackgroundModes is not {', '.join(sorted(BACKGROUND))}")
+    expect(app.get("BGTaskSchedulerPermittedIdentifiers") == [f"{APP}.daily"], "the daily check has another name than the app's code gives it")
     expect(app.get("ITSAppUsesNonExemptEncryption") is False, "Info.plist does not answer the question about encryption")
     expect(app.get("FirebaseAppDelegateProxyEnabled") is False and app.get("FirebaseMessagingAutoInitEnabled") is False, "Firebase would start by itself")
     for language in LANGUAGES:

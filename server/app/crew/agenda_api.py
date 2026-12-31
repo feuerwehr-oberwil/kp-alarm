@@ -85,7 +85,7 @@ async def my_messages(member: CurrentMember, db: Db) -> list[MessageOut]:
 
 @router.post("/messages", response_model=MessageSentOut, status_code=status.HTTP_201_CREATED)
 async def write_message(body: MessageIn, officer: Officer, db: Db) -> MessageSentOut:
-    return await ringing.write_message(db, officer, body)
+    return await messages.write(db, officer, body)
 
 
 @router.get("/messages/groups", response_model=list[TargetGroup])

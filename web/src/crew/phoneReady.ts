@@ -1,14 +1,19 @@
 // Whether this phone would ring, and if not, why – the pill on «Meine Seite» and the card under it.
-import type { CrewCheck } from '../lib/native/crewPhone'
+import type { IconId } from '../lib/icons'
+import type { CrewCheck, CrewExtraCheck, CrewPhoneState } from '../lib/native/crewPhone'
 import type { CrewState } from './store'
 
 /** What the phone must allow, in the order the set-up asks for it. */
-export const CHECKS: { id: CrewCheck; icon: string }[] = [
-  { id: 'notifications', icon: 'bell' }, { id: 'loud', icon: 'phone' }, { id: 'battery', icon: 'play' }, { id: 'location', icon: 'locate' },
+const CHECKS: { id: CrewCheck | CrewExtraCheck; icon: IconId }[] = [
+  { id: 'notifications', icon: 'bell' }, { id: 'loud', icon: 'speaker' }, { id: 'time_sensitive', icon: 'clock' }, { id: 'battery', icon: 'battery' }, { id: 'unused', icon: 'device' }, { id: 'location', icon: 'locate' },
 ]
+/** Those that this phone has: an iPhone has no switch for the background, and an older app does not know every one. */
+export const checksOf = (phone: CrewPhoneState, iphone: boolean) => CHECKS.filter(({ id }) => phone.checks[id] !== undefined && !(iphone && id === 'battery'))
 
 export type PhoneReady =
   | { is: 'rings' }
+  /** all is in order, but no alarm ever came to it: only a test proves that it rings */
+  | { is: 'untested' }
   | { is: 'browser' }
   /** the station has not switched this member on */
   | { is: 'notListed' }
@@ -39,5 +44,5 @@ export function phoneReady({ me, phone, phoneRead, reached, at, now }: Pick<Crew
   if (checks.length || !registered) return { is: 'silent', checks, registered }
   if (!me.rings) return { is: 'notListed' }
   if (!known || !phoneRead || !reached || now - at > OLD_MS) return { is: 'unchecked' }
-  return { is: missing.length ? 'withSound' : 'rings' }
+  return { is: missing.length ? 'withSound' : known.last_rang_at === null ? 'untested' : 'rings' }
 }

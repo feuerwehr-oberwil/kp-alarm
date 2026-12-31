@@ -2,12 +2,15 @@
 // part decides «in» or «out» against it, the station's boundary is only the start.
 import { ApiError } from '../lib/api'
 import { idbDel, idbGet, idbSet } from '../lib/idb'
+import type { CrewPhonePlugin } from '../lib/native/crewPhone'
 import type { CrewApi } from './api'
 import type { HomeArea } from './types'
 import { fromGeo, toGeo, type Area } from './area'
 
 const HOME = 'crew.homeArea'
 const OWN = 'crew.ownArea'
+/** The version of the station's boundary that the phone got last, for a build that does not give it back itself. */
+const GIVEN = 'crew.areaGiven'
 
 export interface AreaState {
   /** the station's boundary, null = it has none */
@@ -40,4 +43,19 @@ export async function keepOwn(own: Area | null) {
   await (own ? idbSet(OWN, own) : idbDel(OWN))
 }
 
-export const forgetArea = () => Promise.all([idbDel(HOME), idbDel(OWN)])
+/** The phone watches this from now on. False = there is no shape. */
+export async function giveArea(phone: Pick<CrewPhonePlugin, 'setAreas'>, known: AreaState): Promise<boolean> {
+  const areas = watched(known)
+  if (!areas) return false
+  await phone.setAreas({ areas, version: known.own ? null : known.home?.version ?? null })
+  return true
+}
+
+export const ownArea = () => idbGet<Area>(OWN)
+
+export const givenArea = () => idbGet<string>(GIVEN)
+export async function keepGiven(version: string | null) {
+  await (version ? idbSet(GIVEN, version) : idbDel(GIVEN))
+}
+
+export const forgetArea = () => Promise.all([HOME, OWN, GIVEN].map(idbDel))

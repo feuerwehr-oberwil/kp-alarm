@@ -10,10 +10,11 @@ import { newId } from '../lib/ids'
 import type { CrewAnswer, CrewPhoneAlarm, CrewPhonePlugin, CrewPhoneState } from '../lib/native/crewPhone'
 import { serverNow, serverNowIso } from '../lib/serverClock'
 import { withTimeout } from '../lib/withTimeout'
-import { mergeAlarms, type CrewAlarm, type PendingAnswer } from './alarms'
+import { asking, mergeAlarms, type CrewAlarm, type PendingAnswer } from './alarms'
 import type { CrewApi } from './api'
 import type { CrewStatus, Me, ServerAlarm } from './types'
-import { forgetArea, readArea, watched } from './myArea'
+import { createAreaWatch } from './areaWatch'
+import { forgetArea } from './myArea'
 import { CHANGING, ENDING, isMemberPhone, setSignInMark, SIGN_IN, signInMark } from './start'
 
 const KEPT = 'crew.kept'
@@ -36,10 +37,13 @@ interface Kept { signIn: string; me: Me; alarms: ServerAlarm[]; at: number }
 /** The station calls the answer itself wrong. A 404 can mean «not yet»: the push was faster than the station. */
 const isRefusal = (e: unknown) => e instanceof ApiError && [400, 409, 422].includes(e.status)
 
-/** The server's own words for a session that is over (server/app/crew/auth.py). */
-const NOT_SIGNED_IN = 'Nicht angemeldet'
-/** ⚠️ Only this ends a sign-in, and with it the ringing. A proxy answers 401 too, and says nothing about the member. */
-const isSignedOut = (e: unknown) => e instanceof ApiError && e.status === 401 && e.detail === NOT_SIGNED_IN
+/** The server's own names for a 401 (server/app/refusals.py). A proxy answers 401 too, and says nothing about the member. */
+const refusedAs = (e: unknown) => (e instanceof ApiError && e.status === 401 ? e.code : undefined)
+/** ⚠️ Only this ends a sign-in, and with it the ringing. */
+const isSignedOut = (e: unknown) => refusedAs(e) === 'signed_out'
+/** The station does not know this sign-in, for example after a restore of its data. It says nothing about the member: all of
+ *  theirs stays, and the phone rings as before. */
+const isUnknown = (e: unknown) => refusedAs(e) === 'session_unknown'
 
 export interface CrewState {
   /** the first look at the phone and the kept state is over */
@@ -48,6 +52,8 @@ export interface CrewState {
   out: boolean
   /** signed out here; the station or the phone's part still has to hear it (`refresh` tries) */
   ending: boolean
+  /** the station does not know this sign-in: the member has to sign in again, and what is here stays */
+  unknown: boolean
   me: Me | null
   phone: CrewPhoneState | null
   /** false = the phone's part did not answer the last time, `phone` is older */
@@ -56,13 +62,15 @@ export interface CrewState {
   /** when the station last answered; `reached` false = it did not answer the last time */
   at: number
   reached: boolean
+  /** moves with each look at the station, answered or not */
+  looks: number
   /** the clock of the last change here: what the screen calls «now» */
   now: number
-  /** the phone's last word: an alarm arrived or was tapped, id null = a tapped message; `n` tells two for one id apart */
-  called: { id: string | null; n: number } | null
+  /** the phone's last word: an alarm arrived or was tapped, id null = a tapped notice about `page`; `n` tells two for one id apart */
+  called: { id: string | null; page?: 'events' | 'messages'; n: number } | null
 }
 
-const EMPTY: CrewState = { ready: false, out: false, ending: false, me: null, phone: null, phoneRead: false, alarms: [], at: 0, reached: true, now: 0, called: null }
+const EMPTY: CrewState = { ready: false, out: false, ending: false, unknown: false, me: null, phone: null, phoneRead: false, alarms: [], at: 0, reached: true, looks: 0, now: 0, called: null }
 
 export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
   let state = EMPTY
@@ -131,15 +139,18 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     set({ phone: now ?? state.phone, phoneRead: !!now })
   }
 
+  const area = phone && createAreaWatch({ api, phone, limitMs: PHONE_MS, get: () => state, askPhone, refresh, ours })
+
   /** Nothing of the member stays in this page's memory. */
   function empty(then: Partial<CrewState>) {
     session++
+    void area?.halt()
     server = []; onPhone = []; pending = []; refusedAnswers = []
     unkept.clear()
     told = false; owed = null
     set({ ...EMPTY, ready: true, ...then })
   }
-  const wipe = () => Promise.all([idbDel(KEPT), idbDel(OWED), forgetArea()])
+  const wipe = () => Promise.all([idbDel(KEPT), idbDel(OWED), area ? area.forget() : forgetArea()])
 
   /** The member is out, on this device at once. `known`: the station said so itself; then a browser keeps the
    *  answers that wait, for a new sign-in of the same member. */
@@ -158,8 +169,9 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     if (!ours()) return false
     const mine = session
     try {
+      await area?.halt()
       await phone?.stop()
-      if (!known) await api.signOut().catch((e: unknown) => { if (!isSignedOut(e)) throw e })
+      if (!known) await api.signOut().catch((e: unknown) => { if (!isSignedOut(e) && !isUnknown(e)) throw e })
     } catch { return false }
     if (mine !== session || !ours()) return false
     sign(null)
@@ -181,8 +193,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     // a tone this app no longer has must not hold up the rest
     await phone?.chooseSound({ id: before.sound }).catch(() => undefined)
     if (before.muted) await phone?.setMuted({ muted: true })
-    const areas = before.area.on && watched(await readArea(api, state.me?.home_area_version ?? null))
-    if (areas) await phone?.setAreas({ areas })
+    if (before.area.on) await area?.restore()
     told = true; owed = null
     await idbDel(OWED)
     await askPhone()
@@ -261,13 +272,15 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
       if (mine !== session || !ours()) return
       if (!isMemberPhone()) sign(newId())
       server = alarms
-      set({ me, at: serverNow(), reached: true })
+      set({ me, at: serverNow(), reached: true, unknown: false, looks: state.looks + 1 })
       looked()
       await keep()
       if (owed?.person === me.person.id) await takeUp(owed.phone).catch(() => undefined)
       // not waited for: it may take a while, and an alarm must show at once
       else if (phone && !told) { told = true; void phone.register().then(askPhone, () => { told = false }) }
-    } catch { if (mine === session && ours()) set({ reached: false }) }
+      // the next refresh tries again
+      void area?.follow().catch(() => undefined)
+    } catch (e) { if (mine === session && ours()) set({ reached: false, unknown: isUnknown(e), looks: state.looks + 1 }) }
   }
 
   async function start() {
@@ -291,16 +304,19 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
   let looked: () => void
   /** the station gave its alarms for the first time */
   const asked = new Promise<void>((done) => { looked = done })
-  const call = (id: string | null) => askPhone().then(() => { set({ called: { id, n: (state.called?.n ?? 0) + 1 } }); return refresh() })
+  const call = (id: string | null, page?: 'events' | 'messages') => askPhone().then(() => { set({ called: { id, page, n: (state.called?.n ?? 0) + 1 } }); return refresh() })
   if (phone) {
     void phone.addListener('alarm', ({ id }) => { void call(id) })
-    void phone.addListener('message', () => { void call(null) })
+    // a build before `page` gives none, or the sender's id
+    void phone.addListener('message', ({ page }) => { void call(null, page === 'events' ? page : 'messages') })
     void phone.addListener('answer', ({ alarmId, refused: no }) => { if (no) refuse(alarmId); void refresh() })
     void phone.addListener('state', () => { void askPhone() })
   }
   window.addEventListener('storage', (e) => { if (e.key === SIGN_IN && started && !ours()) void refresh() })
 
   return {
+    /** what the phone watches; null in a browser */
+    area,
     get: () => state,
     subscribe(listener: () => void) {
       listeners.add(listener)
@@ -314,7 +330,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     /** `useResumingPoll` runs it. */
     refresh: async () => { await (started ??= start()); await refresh() },
     /** 0 = signed in. Else so many answers of before wait for the station: nothing happened yet, and `anyway` says
-     *  that the member accepts their loss. */
+     *  that the member accepts their loss. ⚠️ Never while an alarm waits for an answer: it is the one of the member before. */
     async signIn(invite: string, anyway = false): Promise<number> {
       await (started ??= start())
       const left = anyway ? 0 : await lastTry()
@@ -325,16 +341,27 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
           if (!ours()) await follow()
           if (state.ending && !await settle()) throw new ApiError(0, '')
           // ⚠️ a phone that rings lets go only when the station answers: without a network it would stay silent
-          if (phone && isMemberPhone()) await api.me().catch((e: unknown) => { if (!isSignedOut(e)) throw new ApiError(0, '') })
+          let unknown = false
+          if (phone && isMemberPhone()) {
+            await api.me().catch((e: unknown) => {
+              unknown = isUnknown(e)
+              if (!unknown && !isSignedOut(e)) throw new ApiError(0, '')
+            })
+          }
+          if (asking(state.alarms, serverNow()).length) throw new ApiError(0, '')
           if (isMemberPhone()) before = { mark, phone: state.phone, person: state.me?.person.id }
           session++
           signing = true
           sign(CHANGING)
+          // ⚠️ nobody could take the phone up again for a sign-in that the station does not know, so there the invite has
+          // to be good first: a used one must not make a phone silent that rings
+          if (unknown) await api.signIn(invite)
           // ⚠️ the phone lets go of whoever was signed in before the new session is there: with the new
           // cookie it would send their answers and their area in the name of the new member
           if (before?.phone) await idbSet(OWED, { person: before.person, phone: before.phone } satisfies Owed)
+          await area?.halt()
           await phone?.stop()
-          await api.signIn(invite)
+          if (!unknown) await api.signIn(invite)
         })
       } catch (e) {
         if (!signing) throw e
@@ -342,9 +369,11 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
         sign(before?.mark ?? null)
         owed = before?.phone ? { person: before.person, phone: before.phone } : null
         if (!before && e instanceof ApiError && isRefusedStatus(e.status)) throw e
-        // the station may have taken it although its answer got lost: it says whose phone this is now
         set({ out: false })
-        await refresh()
+        // it rings again at once. How it was before (switched off, its area) comes once the station says who this is
+        if (before?.phone) await withTimeout(phone!.register(), PHONE_MS).catch(() => undefined)
+        // the station may have taken it although its answer got lost: it says whose phone this is now
+        await withTimeout(refresh(), PHONE_MS).catch(() => undefined)
         if (state.me && state.me.person.id !== before?.person) return 0
         throw e
       }
@@ -371,7 +400,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
         if (await idbSet(entry(person, given), given)) unkept.delete(given)
         await Promise.all(older.map((p) => idbDel(entry(person, p))))
       } else {
-        const said = await phone.answer({ alarmId, answer, at }).catch((e: unknown) => {
+        const said = await phone.answer({ alarmId, answer }).catch((e: unknown) => {
           // the phone did not even keep it: the question stands again
           if (mine === session) { pending = pending.filter((p) => p.at !== at); set({}) }
           throw e

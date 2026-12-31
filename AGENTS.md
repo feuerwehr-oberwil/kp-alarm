@@ -16,7 +16,8 @@ The project alarms people for real. Three rules come before every other one:
 
 ## Rules
 
-- `just ci` before every merge. It runs everything, in parallel.
+- `just ci` before every merge. It runs everything, in parallel. GitHub also runs `just image-test` (the image, and a
+  restore from a copy) and `just previous-release` (the live release on the new tables).
 - Settings come from the environment only (`server/app/settings.py`), typed. A wrong value stops the start.
 - A new route: run `just openapi`, and give it a row in the route walk (`server/tests/test_doors.py`).
 - A changed table: `just migration "what it does"`; `just ci` compares the models with the migrations.

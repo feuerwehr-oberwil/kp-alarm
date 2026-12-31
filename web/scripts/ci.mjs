@@ -1,7 +1,7 @@
 // All checks at once; the output of one that fails, and the exit code.
 import { spawn } from 'node:child_process'
 
-const CHECKS = { types: 'pnpm types', lint: 'pnpm lint', test: 'pnpm test', build: 'pnpm build', ios: 'pnpm build:ios', android: 'pnpm build:android' }
+const CHECKS = { types: 'pnpm types', lint: 'pnpm lint', unused: 'pnpm unused', test: 'pnpm test', build: 'pnpm build', ios: 'pnpm build:ios', android: 'pnpm build:android' }
 const run = (name, command) => new Promise((done) => {
   const started = Date.now()
   const child = spawn(command, { shell: true })

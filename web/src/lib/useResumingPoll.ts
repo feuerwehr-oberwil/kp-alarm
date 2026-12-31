@@ -1,13 +1,8 @@
 import { useCallback, useEffect, useRef } from 'react'
 
-/** Cadence of the always-on watches. Slow on purpose: they backstop a push that already
- *  happened (alarm auto-open, a colleague's take), they don't carry it. */
-export const WATCH_POLL_MS = 30_000
-/** A resume within this window is skipped — the interval keeps things fresh. */
-export const WATCH_RESUME_GAP_MS = 10_000
-
 export interface ResumingPollOpts {
   pollMs: number
+  /** a return to the page within this time of the last answer asks nothing */
   resumeGapMs: number
 }
 

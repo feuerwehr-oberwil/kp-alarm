@@ -5,64 +5,87 @@ import { EmptyState } from '../components/EmptyState'
 import { ListGroup, ListRow } from '../components/ListRow'
 import { SearchField } from '../components/SearchField'
 import { OnOff, Segmented } from '../components/Segmented'
+import { crewText } from '../config/copy'
 import { cx } from '../lib/cx'
 import { fillTemplate, formatDate } from '../lib/format'
 import { Icon } from '../lib/icons'
 import { newId } from '../lib/ids'
 import { Sheet } from '../lib/overlays'
 import { finder } from '../lib/search'
-import { confirmDialog } from '../lib/ui'
+import { confirmDialog, toast } from '../lib/ui'
 import type { Wire } from '../lib/wire'
 import { adminApi } from './api'
 import { InviteList } from './Invites'
 import { phoneWord } from './ring'
 import { useAdmin, type Member } from './state'
 import { adminText } from './text'
-import { ago, isReached } from './way'
+import { ago, isReached, phoneLacks, phoneSays } from './way'
 import s from './Admin.module.css'
 
-const TONE = { off: 'faint', muted: 'faint', ready: 'ok', withSound: 'warn', unchecked: 'warn', silent: 'err', invited: 'warn', noPhone: 'faint' } as const
+const TONE = { off: 'faint', muted: 'faint', ready: 'ok', shown_only: 'warn', unknown: 'warn', silent: 'err', invited: 'warn', noPhone: 'faint' } as const
 const PLATFORM = { android: 'Android', ios: 'iPhone', web: 'Browser' } as const
 
-type Target = Pick<Wire<'InviteIn'>, 'person_id' | 'all_without_phone' | 'replaces'>
+/** `again`: the person has an open link, which this page knows only by its last day; it ends for the new one. */
+type Target = Pick<Wire<'InviteIn'>, 'person_id' | 'all_without_phone' | 'replaces'> & { again?: boolean }
 
 /** ⚠️ One id per wish, kept until the server answered: the same tap again after a lost answer must not send a
  *  second mail. */
 function useInvite() {
   const { run, addInvites } = useAdmin()
-  const waiting = useRef<{ key: string; id: string } | null>(null)
-  return (target: Target) => run(async () => {
+  const waiting = useRef<{ key: string; id: string; second: string } | null>(null)
+  return ({ again, ...target }: Target) => run(async () => {
     const key = JSON.stringify(target)
-    if (waiting.current?.key !== key) waiting.current = { key, id: newId() }
-    const made = await adminApi.invite({ all_without_phone: false, ...target, operation_id: waiting.current.id })
+    if (waiting.current?.key !== key) waiting.current = { key, id: newId(), second: newId() }
+    let made = await adminApi.invite({ all_without_phone: false, ...target, operation_id: waiting.current.id })
+    // a link of the last minute stays until it is named; «ended»: the answer to the second request was lost
+    if (again && (made[0]?.state === 'open' || made[0]?.state === 'ended')) made = await adminApi.invite({ all_without_phone: false, ...target, replaces: made[0].invite_id, operation_id: waiting.current.second })
     waiting.current = null
     addInvites(made)
   })
 }
 
+/** The switch of one person. Off is quickly tapped and heard only in the next alarm, so it can be taken back. */
+function useRings() {
+  const { run } = useAdmin()
+  const change = async ({ person_id, name }: Pick<Member, 'person_id' | 'name'>, rings: boolean) => {
+    const done = await run(() => adminApi.change(person_id, { rings }))
+    const C = adminText().people
+    if (done && !rings) toast(fillTemplate(C.offNow, { name }), { action: { label: C.undo, run: () => void change({ person_id, name }, true) } })
+  }
+  return change
+}
+
 export function People({ quiet, onQuiet }: { quiet: boolean; onQuiet: (quiet: boolean) => void }) {
-  const { data: { people, groups, at }, run, invites } = useAdmin()
+  const { data: { me, people, groups, at }, run, invites, openPerson } = useAdmin()
   const [typed, setTyped] = useState('')
-  const [open, setOpen] = useState<string | null>(null)
   const [links, setLinks] = useState(false)
   const invite = useInvite()
+  const setRings = useRings()
   const C = adminText().people
   const fits = finder(useDeferredValue(typed))
-  const shown = people.filter((m) => (!quiet || !isReached(m, at)) && fits(m.name))
-  const without = people.filter((m) => !m.devices.length).length
   const groupName = (key: string) => groups.find((g) => g.key === key)?.name ?? key
+  /** a row holds nine of them: the short names, where the station has some */
+  const groupShort = (key: string) => groups.find((g) => g.key === key)?.short ?? groupName(key)
+  const shown = people.filter((m) => (!quiet || !isReached(m)) && [m.name, ...m.groups.map(groupName)].some(fits))
+  // the server leaves out who has an open link
+  const without = people.filter((m) => !m.devices.length && !m.invite_open_until).length
+  const undecided = me.trial ? 0 : people.filter((m) => !m.rings && !m.off_on_purpose).length
   const inviteAll = async () => {
     if (await confirmDialog({ message: C.inviteAllAsk, confirmLabel: C.invite }) && await invite({ all_without_phone: true })) setLinks(true)
   }
-  const person = people.find((m) => m.person_id === open)
+  const ringAll = () => run(async () => {
+    const { undecided: names = [], left_off: off = [] } = await adminApi.whoIsOff()
+    if (await confirmDialog({ title: C.ringAllAsk, lead: `${names.length}: ${names.join(', ')}`, message: off.length ? fillTemplate(C.ringAllBut, { names: off.join(', ') }) : C.ringAllText, confirmLabel: C.ringAllGo })) await adminApi.ringAll()
+  })
   return (
     <>
       <div className={s.head}>
         <h1>{C.title}</h1>
         {invites.length > 0 && <Button icon={<Icon id="qr" />} onClick={() => setLinks(true)}>{fillTemplate(C.openLinks, { n: invites.length })}</Button>}
+        {undecided > 0 && <Button icon={<Icon id="bell" />} onClick={() => void ringAll()}>{fillTemplate(C.ringAll, { n: undecided })}</Button>}
         {without > 0 && <Button icon={<Icon id="mail" />} onClick={() => void inviteAll()}>{fillTemplate(C.inviteAll, { n: without })}</Button>}
       </div>
-      <p className={s.summary}>{fillTemplate(C.summary, { ready: people.filter((m) => isReached(m, at)).length, total: people.length })}</p>
+      <p className={s.summary}>{fillTemplate(C.summary, { ready: people.filter(isReached).length, total: people.length })}</p>
       <div className={s.tools}>
         <SearchField value={typed} onChange={setTyped} placeholder={C.search} aria-label={C.search} />
         <Segmented ariaLabel={C.phones} value={quiet} onChange={onQuiet} options={[{ value: false, label: C.all }, { value: true, label: C.quiet }]} />
@@ -72,17 +95,16 @@ export function People({ quiet, onQuiet }: { quiet: boolean; onQuiet: (quiet: bo
         <ul className={cx(s.card, s.people)}>
           {shown.map((m) => (
             <li key={m.person_id}>
-              <button type="button" onClick={() => setOpen(m.person_id)}>
-                <span><strong>{m.name}</strong><small>{m.groups.map(groupName).join(' · ')}</small></span>
+              <button type="button" onClick={() => openPerson(m.person_id)}>
+                <span><strong>{m.name}</strong><small>{m.groups.map(groupShort).join(' · ')}</small></span>
                 <PhoneState member={m} now={at} />
                 <small className={s.wide}>{m.last_contact_at && fillTemplate(C.contact, { when: ago(m.last_contact_at, at) })}</small>
               </button>
-              <OnOff ariaLabel={fillTemplate(C.ringsFor, { name: m.name })} value={m.rings} onChange={(rings) => void run(() => adminApi.change(m.person_id, { rings }))} />
+              <OnOff ariaLabel={fillTemplate(C.ringsFor, { name: m.name })} value={m.rings} onChange={(rings) => void setRings(m, rings)} />
             </li>
           ))}
         </ul>
       )}
-      {person && <PersonSheet member={person} onInvite={invite} onClose={() => setOpen(null)} />}
       <Sheet open={links} title={C.invites} onClose={() => setLinks(false)}>
         <InviteList invites={invites} onNew={(i) => void invite({ person_id: i.person_id, replaces: i.invite_id })} />
       </Sheet>
@@ -91,20 +113,25 @@ export function People({ quiet, onQuiet }: { quiet: boolean; onQuiet: (quiet: bo
 }
 
 function PhoneState({ member, now }: { member: Member; now: number }) {
-  const word = phoneWord(member, now)
+  const word = phoneWord(member)
   const until = member.invite_open_until
-  return <span className={cx(s.lamp, s[TONE[word]])} data-phone={word}>{fillTemplate(adminText().people[word], { date: until ? formatDate(new Date(until), { day: '2-digit', month: '2-digit' }) : '' })}</span>
+  // the reason in place of a bare «does not ring»
+  const phone = member.devices.find((d) => d.state === word)
+  return <span className={cx(s.lamp, s[TONE[word]])} data-phone={word}>{phone ? phoneSays(phone, now) : fillTemplate(adminText().people[word], { date: until ? formatDate(new Date(until), { day: '2-digit', month: '2-digit' }) : '' })}</span>
 }
 
-function PersonSheet({ member: m, onInvite, onClose }: { member: Member; onInvite: ReturnType<typeof useInvite>; onClose: () => void }) {
+export function PersonSheet({ member: m, onClose }: { member: Member; onClose: () => void }) {
   const { data: { me, at }, run, invites } = useAdmin()
+  const onInvite = useInvite()
+  const setRings = useRings()
   const [busy, setBusy] = useState(false)
   const C = adminText().people
+  const browsers = m.browsers ?? []
   const mine = invites.filter((i) => i.person_id === m.person_id)
   const invite = async (target: Target) => { setBusy(true); await onInvite(target); setBusy(false) }
-  const end = async (device: string | null) => {
-    if (await confirmDialog({ message: fillTemplate(device ? C.endOneAsk : C.endAllAsk, { name: m.name }), confirmLabel: C.end, danger: true })) await run(() => adminApi.endPhones(m.person_id, device))
-  }
+  const day = (at: string) => formatDate(new Date(at), { day: '2-digit', month: '2-digit' })
+  const known = (since: string | null | undefined, seen: string) => [since && fillTemplate(C.since, { when: day(since) }), fillTemplate(C.contact, { when: ago(seen, at) })].filter(Boolean).join(' · ')
+  const end = async (question: string, does: () => Promise<unknown>) => { if (await confirmDialog({ message: question, confirmLabel: C.end, danger: true })) await run(does) }
   const setAdmin = async (admin: boolean) => {
     if (!admin || await confirmDialog({ message: fillTemplate(C.adminAsk, { name: m.name }), confirmLabel: C.grant })) await run(() => adminApi.change(m.person_id, { admin }))
   }
@@ -113,14 +140,20 @@ function PersonSheet({ member: m, onInvite, onClose }: { member: Member; onInvit
       <div className={s.stack}>
         <PhoneState member={m} now={at} />
         <ListGroup label={C.phones}>
-          <ListRow lead={<Icon id="bell" />} title={C.rings} end={<OnOff ariaLabel={C.rings} value={m.rings} onChange={(rings) => void run(() => adminApi.change(m.person_id, { rings }))} />} />
-          {m.devices.map((d) => <ListRow key={d.id} lead={<Icon id="device" />} title={PLATFORM[d.platform]} sub={fillTemplate(C.contact, { when: ago(d.last_seen_at, at) })} end={<span className={s.bad}>{C.end}</span>} chevron={false}
-            aria-label={fillTemplate(C.endOne, { phone: PLATFORM[d.platform] })} onClick={() => void end(d.id)} />)}
+          <ListRow lead={<Icon id="bell" />} title={C.rings} end={<OnOff ariaLabel={C.rings} value={m.rings} onChange={(rings) => void setRings(m, rings)} />} />
+          {m.devices.map((d) => {
+            const phone = d.model || PLATFORM[d.platform]
+            return <ListRow endInTitle key={d.id} lead={<Icon id="device" />} title={phone} sub={known(d.created_at, d.last_seen_at)} end={<span className={s.bad}>{C.end}</span>} chevron={false}
+              aria-label={fillTemplate(C.endOne, { phone })} onClick={() => void end(fillTemplate(C.endOneAsk, { name: m.name, phone }), () => adminApi.endPhones(m.person_id, d.id))}><span className={cx(s.lamp, s[TONE[d.state ?? 'unknown']])}>{phoneSays(d, at)}</span></ListRow>
+          })}
           {!m.devices.length && <ListRow title={C.noPhone} sub={m.has_email ? undefined : C.noEmail} />}
+          {browsers.map((b) => <ListRow endInTitle key={b.session_id} lead={<Icon id="link" />} title={PLATFORM.web} sub={known(b.signed_in_at, b.last_seen_at)} end={<span className={s.bad}>{C.end}</span>} chevron={false}
+            aria-label={fillTemplate(C.endOne, { phone: PLATFORM.web })} onClick={() => void end(fillTemplate(C.endBrowserAsk, { name: m.name }), () => adminApi.endBrowser(m.person_id, b.session_id))} />)}
         </ListGroup>
+        {m.devices.some((d) => !d.muted && phoneLacks(d).length) && <p className="ip-hint">{fillTemplate(C.howToFix, { fix: crewText().phone.fix })}</p>}
         {mine.length > 0 ? <InviteList open invites={mine} onNew={(i) => void invite({ person_id: i.person_id, replaces: i.invite_id })} />
-          : <Button size="lg" block icon={<Icon id="qr" />} disabled={busy} onClick={() => void invite({ person_id: m.person_id })}>{C.invite}</Button>}
-        {m.devices.length > 1 && <Button variant="danger" block onClick={() => void end(null)}>{C.endAll}</Button>}
+          : <Button size="lg" block icon={<Icon id="qr" />} disabled={busy} onClick={() => void invite({ person_id: m.person_id, again: !!m.invite_open_until })}>{m.invite_open_until ? C.inviteAgain : C.invite}</Button>}
+        {m.devices.length + browsers.length > 1 && <Button variant="danger" block onClick={() => void end(fillTemplate(C.endAllAsk, { name: m.name }), () => adminApi.endPhones(m.person_id, null))}>{C.endAll}</Button>}
         {/* an admin cannot take their own mark: so there is always one */}
         <ListGroup label={C.admin}><ListRow title={C.adminSub} end={m.person_id === me.person_id ? <Icon id="check" /> : <OnOff ariaLabel={C.adminSub} value={m.admin} onChange={(on) => void setAdmin(on)} />} /></ListGroup>
       </div>

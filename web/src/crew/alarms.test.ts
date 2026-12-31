@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CrewPhoneAlarm } from '../lib/native/crewPhone'
-import { asking, isOpen, mergeAlarms, type StationWord } from './alarms'
+import { answered, asking, isOpen, mergeAlarms, type StationWord } from './alarms'
 import type { ServerAlarm } from './types'
 
 const T = Date.parse('2026-01-10T02:00:00Z')
@@ -26,8 +26,14 @@ describe('an alarm out of phone and station', () => {
   })
 
   it('is over when the newest word says so, and stays open against an older stand-down', () => {
-    expect(mergeAlarms(says(server()), [phone({ rev: 6, kind: 'standdown' })], [], false)[0].closed).toBe(true)
-    expect(mergeAlarms(says(server({ rev: 7 })), [phone({ rev: 6, kind: 'standdown' })], [], false)[0].closed).toBe(false)
+    expect(mergeAlarms(says(server()), [phone({ rev: 6, kind: 'ended' })], [], false)[0].closed).toBe(true)
+    expect(mergeAlarms(says(server({ rev: 7 })), [phone({ rev: 6, kind: 'ended' })], [], false)[0].closed).toBe(false)
+  })
+
+  it('is open again as soon as the phone hears that, before the station can be asked', () => {
+    const ended: StationWord = { alarms: [server({ rev: 6, closed_at: iso(1) })], open: new Set(), at: T }
+    expect(asking(mergeAlarms(ended, [phone({ rev: 7 })], [], false), T)).toHaveLength(1)
+    expect(asking(mergeAlarms(ended, [phone({ rev: 6 })], [], false), T)).toEqual([])
   })
 
   it('shows an answer the station does not have yet, and says that it is unsent', () => {
@@ -66,4 +72,11 @@ describe('whether an alarm waits for an answer', () => {
     const [alarm] = mergeAlarms(says(server()), [], [], false)
     expect(asking([{ ...alarm, closed: true }, { ...alarm, answer: 'coming' }], T)).toEqual([])
   })
+})
+
+it('joins answered alarms from three on, and never one that the station does not have yet', () => {
+  const all = (n: number, unsent = 0) => answered(mergeAlarms(says(...Array.from({ length: n }, (_, i) => server({ id: `s${i}`, my_answer: 'coming' })), ...Array.from({ length: unsent }, (_, i) => server({ id: `u${i}` }))),
+    [], Array.from({ length: unsent }, (_, i) => ({ alarmId: `u${i}`, answer: 'coming' as const, at: iso(2) })), false), T)
+  expect(all(2, 1)).toMatchObject({ single: { length: 3 }, joined: [] })
+  expect(all(3, 1)).toMatchObject({ single: [{ id: 'u0', unsent: true }], joined: { length: 3 } })
 })

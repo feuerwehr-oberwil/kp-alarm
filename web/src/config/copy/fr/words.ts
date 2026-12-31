@@ -9,7 +9,6 @@ export const words: Words = {
   retry: 'Réessayer',
   on: 'Activé',
   off: 'Désactivé',
-  timeOfDay: '{time}',
   offline: {
     title: 'Serveur injoignable',
     hint: 'Cela ne marche pas sans réseau.',
@@ -18,15 +17,6 @@ export const words: Words = {
     title: 'Le démarrage prend plus de temps que d’habitude',
     hint: 'Vérifie le réseau et réessaie.',
     reload: 'Redémarrer',
-  },
-  wheel: {
-    invalidTime: 'Heure au format HH:MM, p. ex. 23:53',
-    skippedTime: 'Cette heure n’existe pas (changement d’heure) – choisir 03:00 ou plus tard.',
-    day: 'Jour',
-    hour: 'Heure',
-    minute: 'Minute',
-    now: 'Maintenant',
-    ok: 'OK',
   },
   map: {
     title: 'Carte',

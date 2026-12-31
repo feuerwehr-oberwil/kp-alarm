@@ -13,7 +13,7 @@ import UserNotifications
 class CrewPhone: CAPPlugin, CAPBridgedPlugin {
     let identifier = "CrewPhone"
     let jsName = "CrewPhone"
-    let pluginMethods: [CAPPluginMethod] = ["state", "register", "ask", "alarms", "answer", "sounds", "playSound", "stopSound", "chooseSound", "setMuted", "setAreas", "openEinsatz", "stop"]
+    let pluginMethods: [CAPPluginMethod] = ["state", "register", "ask", "alarms", "opened", "answer", "sounds", "playSound", "stopSound", "chooseSound", "setMuted", "setAreas", "openEinsatz", "stop"]
         .map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
     private static weak var current: CrewPhone?
     /// a tap that opened the app, before its page is there
@@ -38,12 +38,13 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         StationProxy.shared.onCrew = { DispatchQueue.main.async { MainActor.assumeIsolated { signInChanged() } } }
         StationProxy.shared.onOwed = { answered in Task { @MainActor in await CrewSender.shared.handEndings(answered: answered) } }
         CrewNotices.shared.start()
-        box.tidy()
+        // in a later turn: files, place and keychain would hold up the answer that may have started the app (CrewNotices · didReceive)
         Task {
+            box.tidy()
+            if box.active { CrewFence.shared.start() }
             await CrewSender.shared.handEndings()
             await CrewSender.shared.cancelStrays()
         }
-        if box.active { CrewFence.shared.start() }
         #if DEBUG
         Lab.launched()
         #endif
@@ -57,21 +58,29 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
 
     /// Every sign-in, also of the same person, has its own device id and its own key: what still runs for the one before
     /// finds nothing. False when the system gives no key.
+    /// The same session whose key got lost gets a new key and keeps the rest.
     @MainActor @discardableResult
-    private static func begin(_ pass: CrewPass) -> Bool {
-        if box.active, CrewSecrets.of(box.member)?.pass == pass { return true }
+    static func begin(_ pass: CrewPass) -> Bool {
+        let known = CrewSecrets.of(box.member), session = CrewBox.name("\(pass.station) \(pass.cookie)")
+        if box.active, known?.pass == pass { return true }
         guard let key = CrewSecrets.newKey() else { return false }
+        if box.active, known == nil, box.setup.session == session {
+            CrewSecrets.set(CrewSecret(member: box.member, key: key, pass: pass))
+            return true
+        }
         CrewFence.shared.off(tell: false)
         CrewSender.shared.clear()
         CrewNotices.clear()
+        PageFiles.clear()
         let device = "ios-\(UUID().uuidString.lowercased())"
-        box.begin(device, sound: box.setup.sound)
+        box.begin(device, sound: box.setup.sound, session: session)
         CrewSecrets.set(CrewSecret(member: device, key: key, pass: pass))
         Task { await CrewSender.shared.cancelStrays() }
         return true
     }
 
     @MainActor private static func inFront() {
+        CrewNotices.signedOutSeen()
         guard box.active else { return }
         if let newest = box.alarms().first, seen != "\(newest.id) \(newest.rev)" { arrived(newest.id, newest.rev) }
         CrewFence.shared.look()
@@ -99,57 +108,87 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
 
     /// the alarm the page heard of last
     private static var seen: String?
-    private static func arrived(_ id: String, _ rev: Int, keep: Bool = false) {
+    static func arrived(_ id: String, _ rev: Int, keep: Bool = false) {
         seen = "\(id) \(rev)"
         tell("alarm", ["id": id], keep: keep)
     }
-    static func arrived(_ push: CrewPush, tapped: Bool) {
-        // a message opens the list; its id is the sender's own
-        if push.kind == .message { if tapped { tell("message", ["id": push.id], keep: true) } } else { arrived(push.id, push.rev, keep: tapped) }
+    static func tapped(_ push: CrewPush, page: String?) {
+        // the id of a message is the sender's own
+        if push.kind == .message { return tell("message", ["page": page == "events" ? "events" : "messages"], keep: true) }
+        box.mine.markOpened(push.id)
+        arrived(push.id, push.rev, keep: true)
     }
 
-    /// From the page and from the lock screen; `member` = the sign-in a notice was shown for. What became of it, nil when
-    /// it could not be kept.
-    @MainActor @discardableResult
-    static func answer(_ alarm: String, _ answer: String, at: Date, member: String? = nil) async -> CrewBox.Answer? {
-        let box = member.map { CrewBox(Self.box.folder, member: $0) } ?? Self.box.mine
-        guard box.active, box.answer(alarm, answer, at: at, clock: box.clock) else { return nil }
-        CrewNotices.remove(alarm)
+    /// The member's word, from the page and from the lock screen; `r` = the ring it is about, `member` = the sign-in a notice was shown for,
+    /// `heard` = the button said «Gehört», which is no word about an alarm that is no test any more. It waits for nothing.
+    /// False when it is not kept; else `kept` follows.
+    static func keep(_ alarm: String, _ answer: String, r: Int, at: Date, member: String, heard: Bool = false) -> Bool {
+        let box = CrewBox(Self.box.folder, member: member)
+        guard box.active, !heard || box.alarm(alarm).map({ $0.kind == .test }) ?? true, box.answer(alarm, answer, at: at, clock: box.clock) else { return false }
+        CrewNotices.say(alarm, r, box)
+        return true
+    }
+    /// The rest of it, up to the station.
+    @MainActor static func kept(_ alarm: String, _ answer: String, r: Int) async {
+        CrewNotices.remove(alarm, r)
         tell("answer", ["alarmId": alarm, "answer": answer, "sent": false])
         await CrewSender.shared.flush()
-        return box.answer(alarm)
     }
 
     // MARK: This phone at the station
 
     @MainActor private static var registering: Task<Void, Never>?
 
-    /// Makes the key once and tells the station about this phone. One after the other.
-    @MainActor static func register() async {
+    /// How this phone is, for a start of the app that nobody sees: iOS gives it 30 seconds, so this ends after 20 at the latest. Whether
+    /// the station has it.
+    @MainActor static func report() async -> Bool {
+        let done = Flag()
+        Task {
+            // first: an answer that iOS cut off on its way would wait here until somebody opens the app
+            await CrewSender.shared.handOver()
+            done.good = await register(asking: false)
+            done.up = true
+        }
+        for _ in 0..<100 where !done.up { try? await Task.sleep(nanoseconds: 200_000_000) }
+        return done.good
+    }
+
+    /// Makes the key once and tells the station about this phone. One after the other. `asking`: for the push token of now, else the
+    /// last one goes. Whether the station has it.
+    @MainActor @discardableResult
+    static func register(asking: Bool = true) async -> Bool {
         let before = registering
         let task = Task {
             await before?.value
-            await tellStation()
+            return await tellStation(asking)
         }
-        registering = task
-        await task.value
+        registering = Task { _ = await task.value }
+        return await task.value
     }
 
-    @MainActor private static func tellStation() async {
-        guard box.active, let device = box.setup.deviceId, let secret = CrewSecrets.of(device) else { return }
-        let token = await pushToken()
+    @MainActor private static func tellStation(_ asking: Bool) async -> Bool {
+        guard box.active, let device = box.setup.deviceId, let secret = CrewSecrets.of(device) else { return false }
+        let token = asking ? await pushToken() : nil
         // somebody may have signed out or in meanwhile
-        guard box.active, box.setup.deviceId == device else { return }
+        guard box.active, box.setup.deviceId == device else { return false }
         // Apple or Google give none for the moment: the last one still rings
         if let token { box.setup.token = token }
         let now = await present(), plist = Bundle.main.infoDictionary ?? [:]
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "platform": "ios", "push_token": now.token ?? NSNull(), "payload_key": secret.key.base64EncodedString(), "checks": now.checks, "muted": now.muted,
-            "app_version": "\(plist["CFBundleShortVersionString"] ?? "")+\(plist["CFBundleVersion"] ?? "")",
+            "app_version": "\(plist["CFBundleShortVersionString"] ?? "")+\(plist["CFBundleVersion"] ?? "")", "build": build, "proto": proto, "model": CrewModel.name,
         ]
         box.tells()
-        let answer = await CrewSender.shared.call(secret.pass, "PUT", "/api/crew/devices/\(device)", (try? JSONSerialization.data(withJSONObject: body)) ?? Data())
-        guard box.active, box.setup.deviceId == device else { return }
+        func say() async -> (status: Int, body: Data)? {
+            await CrewSender.shared.call(secret.pass, "PUT", "/api/crew/devices/\(device)", (try? JSONSerialization.data(withJSONObject: body)) ?? Data())
+        }
+        var answer = await say()
+        if answer?.status == 422 {
+            // a server from before a check refuses all of it because of that one
+            body["checks"] = now.checks.filter { ["notifications", "loud", "battery", "location"].contains($0.key) }
+            answer = await say()
+        }
+        guard box.active, box.setup.deviceId == device else { return false }
         let done = CrewCall.outcome(answer?.status, answer?.body ?? Data()) == .done
         if done { box.told(now) }
         // also after a refusal: two phones or two calls can stand in each other's way for a moment (409)
@@ -159,12 +198,17 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
             await CrewSender.shared.wakeWhenBack(secret.pass, after: min(15 * pow(2, Double(tries)), 3600))
         } else { box.setup.tries = nil }
         tell("state")
+        return done
     }
+
+    private static let build = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String).flatMap { Int($0) } ?? 0
+    /// the form of the push that this app reads (push/)
+    private static let proto = 2
 
     /// What the station should know of this phone now.
     private static func present() async -> CrewBox.Told {
         let checks = await Self.checks(), setup = box.setup
-        return .init(token: setup.token, muted: setup.muted ?? false, checks: checks)
+        return .init(build: build, token: setup.token, muted: setup.muted ?? false, checks: checks)
     }
 
     /// Only where the station does not know the present state yet. After what is under way.
@@ -203,6 +247,8 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
             // it needs both: Apple's permission in this build and the member's
             "loud": critical && now.criticalAlertSetting == .enabled,
             "battery": true,
+            // the switch «Zeitkritische Mitteilungen»: without it a focus or the night holds the alarm back
+            "time_sensitive": now.timeSensitiveSetting != .disabled,
             "location": await CrewFence.shared.allowed,
         ]
     }
@@ -229,6 +275,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         CrewSender.shared.clear()
         CrewNotices.clear()
         CrewSound.stop()
+        PageFiles.clear()
         CrewSecrets.set(nil)
         box.clear()
         // ⚠️ after `clear`: from then on the extension starts none
@@ -243,20 +290,26 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         tell("state")
     }
 
+    /// The station ended the sign-in (CrewSender).
+    @MainActor static func ended() {
+        stop()
+        if UIApplication.shared.applicationState != .active { CrewNotices.signedOut() }
+    }
+
     // MARK: What the page calls
 
     private func answerState(_ call: CAPPluginCall) {
         Task {
             let now = await Self.present(), setup = Self.box.setup, area = Self.box.area
             call.resolve([
-                "deviceId": setup.deviceId ?? "", "registered": Self.box.registered(now), "muted": now.muted, "checks": now.checks, "sound": setup.sound ?? CrewAlarm.sound,
-                "area": ["on": area != nil, "inside": area?.inside.map { $0 as Any } ?? NSNull()], "waiting": Self.box.unsent().count,
+                "deviceId": setup.deviceId ?? "", "registered": Self.box.registered(now), "muted": now.muted, "build": Self.build, "checks": now.checks, "sound": setup.sound ?? CrewAlarm.sound,
+                "area": ["on": area != nil, "inside": area?.inside.map { $0 as Any } ?? NSNull(), "version": area?.version.map { $0 as Any } ?? NSNull()], "waiting": Self.box.unsent().count,
             ])
         }
     }
     @objc func state(_ call: CAPPluginCall) { answerState(call) }
 
-    @MainActor private final class Flag { var up = false }
+    @MainActor private final class Flag { var up = false, good = false }
 
     /// Also sends what waits: the page calls this before a new sign-in, which drops it. Comes back when both are done,
     /// after 10 seconds at the latest; the rest goes on.
@@ -265,11 +318,12 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
             guard let pass = StationProxy.shared.crew else { return call.reject("Not signed in", "denied") }
             guard Self.begin(pass) else { return call.reject("No key", "failed") }
             CrewSound.share()
+            await CrewDaily.plan()
             let done = Flag()
             Task {
-                async let told: Void = Self.register()
+                async let told = Self.register()
                 await CrewSender.shared.flush()
-                await told
+                _ = await told
                 done.up = true
             }
             for _ in 0..<50 where !done.up { try? await Task.sleep(nanoseconds: 200_000_000) }
@@ -284,6 +338,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
             case "notifications": await Self.askNotices()
             // without Apple's permission there is nothing to ask for, and the settings have no switch
             case "loud": if Self.critical { await Self.askNotices() }
+            case "time_sensitive": await Self.openSettings()
             case "location": await CrewFence.shared.ask()
             default: break
             }
@@ -305,11 +360,22 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         }])
     }
 
+    /// The page shows this alarm: a repeat of it makes no tone.
+    @objc func opened(_ call: CAPPluginCall) {
+        guard let alarm = call.getString("alarmId") else { return call.reject("No alarm", "failed") }
+        if Self.box.active { Self.box.mine.markOpened(alarm) }
+        call.resolve()
+    }
+
     @objc func answer(_ call: CAPPluginCall) {
         guard let alarm = call.getString("alarmId"), let answer = call.getString("answer"), CrewBox.answers.contains(answer) else { return call.reject("No answer", "failed") }
-        let at = call.getString("at").flatMap(CrewTime.date) ?? Date()
+        // a page that never heard of a ring means all of them
+        let box = Self.box.mine, r = box.alarm(alarm)?.newest ?? .max
+        // the phone's own moment: only that is by the station's time and after the press before
+        guard Self.keep(alarm, answer, r: r, at: Date(), member: box.member) else { return call.reject("Not kept", "failed") }
         Task { @MainActor in
-            guard let now = await Self.answer(alarm, answer, at: at) else { return call.reject("Not kept", "failed") }
+            await Self.kept(alarm, answer, r: r)
+            guard let now = box.answer(alarm) else { return call.reject("Not kept", "failed") }
             call.resolve(["answer": now.answer, "sent": now.sent, "refused": now.refused])
         }
     }
@@ -350,7 +416,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         let areas = (call.getObject("areas")?["coordinates"] as? [[[[NSNumber]]]])?.map { $0.map { $0.map { $0.map(\.doubleValue) } } }
         DispatchQueue.main.async {
             guard Self.box.active, call.getObject("areas") == nil || areas.flatMap(CrewArea.init) != nil else { return call.reject("No area", "failed") }
-            MainActor.assumeIsolated { CrewFence.shared.set(areas) }
+            MainActor.assumeIsolated { CrewFence.shared.set(areas, version: call.getString("version")) }
             Self.tell("state")
             call.resolve()
         }

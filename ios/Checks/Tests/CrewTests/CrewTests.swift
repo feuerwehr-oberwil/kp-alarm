@@ -2,31 +2,40 @@ import Foundation
 import XCTest
 @testable import Crew
 
+/// What the server and the Android app test against too.
+private func shared<T: Decodable>(_ name: String) throws -> T {
+    try JSONDecoder().decode(T.self, from: Data(contentsOf: URL(fileURLWithPath: #filePath).appendingPathComponent("../../../../../push/\(name)").standardized))
+}
+
 final class CrewPushTests: XCTestCase {
-    /// The server and the Android app test against the same file.
-    private struct Vector: Decodable { var payload: [String: String] }
-    private let vector: Vector = {
-        let file = URL(fileURLWithPath: "../../../../server/tests/fixtures/push_vector.json", relativeTo: URL(fileURLWithPath: #filePath))
-        return try! JSONDecoder().decode(Vector.self, from: Data(contentsOf: file))
-    }()
+    private struct Vector: Decodable {
+        struct Push: Decodable { var payload: [String: String] }
+        var payload: [String: String], without_r: Push
+    }
+    private let vector: Vector = try! shared("push_vector.json")
     private var key: Data { Data(0..<32) }
     private let now = Date(timeIntervalSince1970: 1_798_542_010)
 
-    private func push(_ kind: String, rev: Int = 10, ts: Double? = nil) -> CrewPush {
-        CrewPush(["v": "1", "id": "a", "rev": String(rev), "k": kind, "ts": String(Int(ts ?? now.timeIntervalSince1970))])!
+    private func push(_ kind: String, rev: Int = 10, r: String? = "1", ts: Double? = nil) -> CrewPush {
+        var data = ["v": "1", "id": "a", "rev": String(rev), "k": kind, "ts": String(Int(ts ?? now.timeIntervalSince1970))]
+        data["r"] = r
+        return CrewPush(data)!
     }
     private func held(_ kind: CrewPush.Kind = .alarm, rev: Int = 10, rang: Bool = true) -> CrewAlarm {
-        CrewAlarm(id: "a", rev: rev, kind: kind, text: .init(title: "Alt"), receivedAt: now, rangRev: rang ? rev : nil)
+        CrewAlarm(id: "a", rev: rev, kind: kind, text: .init(title: "Alt"), receivedAt: now, rung: rang ? 1 : nil, rangRev: rang ? rev : nil)
     }
 
     func testVector() throws {
-        let text = try XCTUnwrap(CrewPush(vector.payload)?.open(key))
-        XCTAssertEqual(text, .init(title: "Brand mittel, Teststrasse 37", address: "Musterdorf, Teststrasse 37", text: "Rauch aus Dachstock – Übung", group: "Alarmgruppe 1", lat: 47.5, lng: 7.5))
+        for payload in [vector.payload, vector.without_r.payload] {
+            let text = try XCTUnwrap(CrewPush(payload)?.open(key))
+            XCTAssertEqual(text, .init(title: "Brand mittel, Teststrasse 37", address: "Musterdorf, Teststrasse 37", text: "Rauch aus Dachstock – Übung", group: "Alarmgruppe 1", lat: 47.5, lng: 7.5))
+        }
+        XCTAssertEqual([CrewPush(vector.payload)?.r, CrewPush(vector.without_r.payload)?.r], [1, nil])
     }
 
     /// Every part that stands in the open is signed; a wrong key or a cut text opens nothing.
     func testChangedPushDoesNotOpen() {
-        for (name, value) in [("id", "test-0002"), ("rev", "3"), ("k", "standdown"), ("ts", "1798542001"), ("n", "AAECAwQFBgcICQoM"), ("c", "AAAA"), ("c", "?")] {
+        for (name, value) in [("id", "test-0002"), ("rev", "3"), ("k", "ended"), ("ts", "1798542001"), ("r", "2"), ("r", nil), ("n", "AAECAwQFBgcICQoM"), ("c", "AAAA"), ("c", "?")] as [(String, String?)] {
             var changed = vector.payload
             changed[name] = value
             XCTAssertNil(CrewPush(changed)?.open(key), name)
@@ -40,15 +49,55 @@ final class CrewPushTests: XCTestCase {
         XCTAssertEqual(CrewPush(["v": "2", "id": "a", "k": "something new"])?.kind, .alarm)
     }
 
-    func testRings() {
-        XCTAssertTrue(push("alarm").rings(nil, now: now))
-        XCTAssertTrue(push("test").rings(nil, now: now))
-        XCTAssertFalse(push("standdown").rings(nil, now: now))
-        XCTAssertFalse(push("message").rings(nil, now: now))
-        XCTAssertFalse(push("alarm").rings(held(), now: now), "the same push twice")
-        XCTAssertTrue(push("alarm", rev: 11).rings(held(), now: now), "called again")
-        XCTAssertTrue(push("alarm", rev: 11).rings(held(.standdown), now: now), "called again after the end")
-        XCTAssertFalse(push("alarm", rev: 9).rings(held(.standdown, rang: false), now: now), "over before it came")
+    /// push/cases.json by the rules alone; AppTests run the same through the extension.
+    func testCases() throws {
+        struct Cases: Decodable {
+            struct Case: Decodable { var name: String, steps: [Step] }
+            struct Step: Decodable {
+                var `do`: String?, k: String?, rev: Int?, r: Ring?, title: String?, seal: String?, rings: Bool?, holds: [String]?
+            }
+            /// a number, or what is none
+            struct Ring: Decodable {
+                var text: String
+                init(from decoder: Decoder) throws {
+                    let one = try decoder.singleValueContainer()
+                    text = try (try? one.decode(Int.self)).map(String.init) ?? one.decode(String.self)
+                }
+            }
+            var cases: [Case]
+        }
+        let all: Cases = try shared("cases.json")
+        XCTAssertGreaterThan(all.cases.count, 20)
+        for one in all.cases {
+            var known: CrewAlarm?, answered = false, opened = false
+            for (n, step) in one.steps.enumerated() {
+                let name = "\(one.name), step \(n + 1)"
+                guard let kind = step.k else {
+                    switch step.do {
+                    case "answer": answered = true
+                    case "open": opened = true
+                    case "reinstall": (known, answered, opened) = (nil, false, false)
+                    default: XCTFail(name)
+                    }
+                    continue
+                }
+                var data = ["v": "1", "id": "a", "rev": String(step.rev ?? 0), "k": kind]
+                data["r"] = step.r?.text
+                if step.title != nil { data["c"] = "sealed" }
+                let push = CrewPush(data)!, rings: Bool
+                if step.seal != nil || push.kind == .check { rings = push.kind != .ended && push.kind != .check } else {
+                    if push.turnsReal(known) { (answered, opened) = (false, false) }
+                    rings = push.rings(known, answered: answered, opened: opened, now: now)
+                    if rings, push.calls { opened = false }
+                    if push.kind != .message {
+                        known = .after(push, .init(title: step.title ?? ""), known: known, now: now)
+                        known?.shown(push, rang: rings)
+                    }
+                }
+                XCTAssertEqual(rings, step.rings, name)
+                XCTAssertEqual(known.map { [$0.kind.rawValue, $0.text.title] }, step.holds, name)
+            }
+        }
     }
 
     func testMutedPhoneIsQuiet() {
@@ -56,43 +105,26 @@ final class CrewPushTests: XCTestCase {
         XCTAssertTrue(push("update", rev: 11).rings(held(rang: false), now: now), "on again while the alarm still runs")
     }
 
-    func testUpdateRingsOnlyWhereNothingRang() {
-        XCTAssertFalse(push("update", rev: 11).rings(held(), now: now))
-        XCTAssertTrue(push("update", rev: 11).rings(nil, now: now))
-        XCTAssertTrue(push("update", rev: 11).rings(held(rang: false), now: now), "the alarm was too old to ring")
-        XCTAssertFalse(push("alarm", rev: 10).rings(held(rev: 11), now: now), "the update was faster and rang")
-    }
-
-    /// Which words are the newest and which tone was are two things.
-    func testNewAlarmRingsBehindAFasterSilentUpdate() {
-        var known = CrewAlarm.after(push("alarm", rev: 10), .init(title: "Alt"), known: nil, now: now)
-        known.shown(push("alarm", rev: 10), rang: true)
-        let update = push("update", rev: 30)
-        XCTAssertFalse(update.rings(known, now: now))
-        known = .after(update, .init(title: "Neu"), known: known, now: now)
-        known.shown(update, rang: false)
-        XCTAssertTrue(push("alarm", rev: 20).rings(known, now: now))
-        known = .after(push("alarm", rev: 20), .init(title: "Dazwischen"), known: known, now: now)
-        known.shown(push("alarm", rev: 20), rang: true)
-        XCTAssertEqual([known.text.title, "\(known.rev) \(known.rangRev ?? 0)"], ["Neu", "30 20"])
-        XCTAssertFalse(push("alarm", rev: 20).rings(known, now: now))
-        XCTAssertTrue(push("alarm", rev: 31).rings(known, now: now))
-    }
-
     /// Not noted as rung: the next push for the alarm rings.
     func testAlarmThatIosNeverGotRingsAgain() {
         let lost = CrewAlarm.after(push("alarm"), .init(), known: nil, now: now)
         XCTAssertFalse(lost.rang)
         XCTAssertTrue(push("alarm").rings(lost, now: now))
+        XCTAssertFalse(push("update", rev: 11).rings(lost, answered: true, now: now), "answered on the page before it came")
         XCTAssertTrue(push("update", rev: 11).rings(lost, now: now))
     }
 
-    func testAnUpdateLeavesTheNoticeThatRang() {
-        let rang = CrewAlarm(id: "a", rev: 11, kind: .alarm, text: .init(), receivedAt: now, rangRev: 11)
-        XCTAssertFalse(rang.replaces(push("update", rev: 11), by: push("update", rev: 13)))
-        XCTAssertTrue(rang.replaces(push("update", rev: 12), by: push("update", rev: 13)))
-        XCTAssertFalse(rang.replaces(push("alarm", rev: 10), by: push("update", rev: 13)))
-        XCTAssertTrue(rang.replaces(push("update", rev: 11), by: push("standdown", rev: 13)))
+    func testANoticeGoesForTheEndAndForANewRingAndTheOneThatRangStaysForAnUpdate() {
+        var rang = CrewAlarm(id: "a", rev: 11, kind: .alarm, text: .init(), receivedAt: now, rung: 1, rangRev: 11)
+        func gone(_ old: CrewPush, _ new: CrewPush, rings: Bool = false) -> Bool { rang.replaces(old, by: new, rings: rings) }
+        XCTAssertFalse(gone(push("update", rev: 11), push("update", rev: 13)))
+        XCTAssertTrue(gone(push("update", rev: 12), push("update", rev: 13)))
+        XCTAssertFalse(gone(push("alarm", rev: 10), push("update", rev: 13)))
+        XCTAssertFalse(gone(push("alarm", rev: 11), push("ended", rev: 12)), "an old end of an alarm that went on")
+        rang.kind = .ended
+        XCTAssertTrue(gone(push("update", rev: 11), push("ended", rev: 13)))
+        XCTAssertTrue(gone(push("alarm", rev: 11), push("ended", rev: 11)))
+        XCTAssertTrue(gone(push("alarm", rev: 11), push("alarm", rev: 11, r: "2"), rings: true))
     }
 
     func testOldPushIsQuiet() {
@@ -110,20 +142,31 @@ final class CrewPushTests: XCTestCase {
         XCTAssertEqual(CrewAlarm.after(push("update", rev: 11), .init(title: "Brand klein"), known: better, now: now).text.title, "Brand gross")
     }
 
-    /// The station counts one result per revision; only a tone after all is news.
-    func testOneReceiptPerRevision() {
+    /// The station counts one result per words and ring; only a tone after all is news.
+    func testOneReceiptPerWordsAndRing() {
         XCTAssertTrue(CrewAlarm.tells(push("alarm"), rang: false, known: nil))
         var quiet = CrewAlarm.after(push("alarm"), .init(), known: nil, now: now)
         quiet.shown(push("alarm"), rang: false)
         XCTAssertFalse(CrewAlarm.tells(push("alarm"), rang: false, known: quiet))
         XCTAssertTrue(CrewAlarm.tells(push("alarm"), rang: true, known: quiet))
         XCTAssertTrue(CrewAlarm.tells(push("update", rev: 11), rang: false, known: quiet))
+        XCTAssertTrue(CrewAlarm.tells(push("alarm", r: "2"), rang: false, known: quiet))
+    }
+
+    func testAnAnswerLooksSentOnlyOnceTheStationHasIt() {
+        var answer = CrewBox.Answer(alarmId: "a", answer: "coming", at: now, after: nil)
+        XCTAssertNil(held().said(nil))
+        XCTAssertEqual(held().said(answer), "Du kommst – noch nicht gesendet")
+        answer.sent = true
+        XCTAssertEqual(held().said(answer), "Du kommst")
+        XCTAssertNil(held(.ended).said(answer))
+        XCTAssertNil(held(.test).said(answer))
     }
 
     func testLockScreenHasOnlyTypeAndAddress() {
         let text = CrewPush.Text(title: "Brand", address: "Teststrasse 1", text: "Schlüssel beim Nachbarn", group: "Gruppe 1")
-        for kind in ["alarm", "test", "update", "standdown"] {
-            let shown = push(kind).words(text)
+        for kind in ["alarm", "test", "update", "ended"] {
+            let shown = push(kind).words(text, push(kind).kind)
             XCTAssertTrue(shown.title.contains("Brand") || shown.body.contains("Brand"), kind)
             XCTAssertTrue(shown.body.contains("Teststrasse 1"), kind)
             XCTAssertFalse((shown.title + shown.body).contains("Schlüssel"), kind)
@@ -134,12 +177,13 @@ final class CrewPushTests: XCTestCase {
     func testOnlyATestSaysThatNobodyHasToCome() {
         let text = CrewPush.Text(title: "Probe", address: "Teststrasse 1"), known = CrewAlarm.after(push("test"), text, known: nil, now: now)
         let real = CrewAlarm.after(push("alarm"), text, known: nil, now: now)
-        for shown in [push("test").words(text), push("update", rev: 11).words(text, known)] {
-            XCTAssertEqual([shown.title, shown.body], ["Test – niemand muss kommen", "Probe\nTeststrasse 1"])
-        }
-        XCTAssertEqual(push("alarm", rev: 11).words(text, known).title, "Probe")
-        XCTAssertEqual(push("update", rev: 11).words(text, real).title, "Neue Angaben: Probe")
-        XCTAssertFalse(push("update").isTest(nil), "news of something unknown is an alarm")
+        func title(_ push: CrewPush, _ known: CrewAlarm?) -> String { push.words(text, CrewAlarm.after(push, text, known: known, now: now).kind).title }
+        for push in [push("test"), push("update", rev: 11)] { XCTAssertEqual(title(push, known), "Test – niemand muss kommen") }
+        XCTAssertEqual(push("test").words(text, .test).body, "Probe\nTeststrasse 1\nHalte ihn gedrückt und tippe auf «Gehört».")
+        XCTAssertEqual(title(push("alarm", rev: 11), known), "Probe")
+        XCTAssertEqual(title(push("alarm", rev: 9, r: "11"), known), "Probe", "its words are older, its ring is not")
+        XCTAssertEqual(title(push("update", rev: 11), real), "Neue Angaben: Probe")
+        XCTAssertEqual(title(push("update"), nil), "Neue Angaben: Probe", "news of something unknown is an alarm")
         XCTAssertTrue(push("test").rings(nil, now: now))
     }
 
@@ -191,11 +235,11 @@ final class CrewBoxTests: XCTestCase {
         // changed while the first one is on its way: the late word about it does not settle the new one
         // …also when the clock went back an hour, and the station still gets a later time
         box.answer("../x/1", "not_coming", at: now.addingTimeInterval(-3600), clock: nil)
-        box.settle(first.name, count: first.count)
+        box.settle(first.name, press: first.press)
         let second = try XCTUnwrap(box.waiting(now: now).first)
         XCTAssertEqual(String(decoding: second.body, as: UTF8.self), #"{"answer":"not_coming","at":"2026-12-29T11:00:00.126Z"}"#)
         XCTAssertEqual(box.answer("../x/1")?.sent, false)
-        box.settle(second.name, count: second.count)
+        box.settle(second.name, press: second.press)
         XCTAssertEqual(box.answer("../x/1")?.sent, true)
         XCTAssertEqual(box.unsent().count, 0)
         XCTAssertEqual(box.answer("../x/1")?.answer, "not_coming", "the page still shows it")
@@ -203,7 +247,8 @@ final class CrewBoxTests: XCTestCase {
 
     func testRefusedAnswerIsNotSentAndNotTriedAgain() throws {
         box.answer("a", "coming", at: now, clock: nil)
-        box.settle(try XCTUnwrap(box.waiting(now: now).first).name, count: 1, refused: true)
+        let waiting = try XCTUnwrap(box.waiting(now: now).first)
+        box.settle(waiting.name, press: waiting.press, refused: true)
         XCTAssertTrue(box.waiting(now: now).isEmpty)
         XCTAssertEqual([box.answer("a")?.sent, box.answer("a")?.refused], [false, true])
         box.answer("a", "not_coming", at: now, clock: nil)
@@ -223,7 +268,7 @@ final class CrewBoxTests: XCTestCase {
             XCTAssertEqual(try XCTUnwrap(clock.time(phone(-10), phone: phone(0), running: 500)).timeIntervalSince(now), -10, accuracy: 0.01)
             XCTAssertEqual(clock.time(phone(99), phone: phone(0), running: 500), now, "never in the station's future")
             let sent = try XCTUnwrap(box.waiting(now: phone(0)).first { $0.path.contains(CrewCall.answer(id)!) })
-            XCTAssertGreaterThan(sent.count, held.count)
+            XCTAssertNotEqual(sent.press, held.press)
             XCTAssertGreaterThan(sent.at, held.at)
             XCTAssertTrue(CrewBox.Waiting.stale(held.mark, [sent]), "iOS gives it back before the newer one goes")
             XCTAssertFalse(CrewBox.Waiting.stale(sent.mark, [sent]) || CrewBox.Waiting.stale("back", [sent]))
@@ -239,7 +284,7 @@ final class CrewBoxTests: XCTestCase {
         box.correct(ahead)
         let exact = try XCTUnwrap(box.answer("a"))
         XCTAssertEqual(exact.at.timeIntervalSince(start), -3600, accuracy: 1)
-        XCTAssertGreaterThan(exact.count, raw.count, "what iOS holds with the old time is stale")
+        XCTAssertNotEqual(exact.press, raw.press, "what iOS holds with the old time is stale")
         box.correct(ahead)
         XCTAssertEqual(box.answer("a")?.at, exact.at, "once")
         // a later press, made after a restart of the phone: not known again, and still newer when it is
@@ -250,17 +295,38 @@ final class CrewBoxTests: XCTestCase {
     }
 
     /// The order is one per alarm: a press for another alarm changes nothing here.
-    func testEachAlarmCountsItsOwnPresses() {
+    func testEachAlarmHasItsOwnOrder() {
         box.answer("a", "coming", at: now, clock: nil)
         box.answer("b", "not_coming", at: now.addingTimeInterval(-60), clock: nil)
         box.answer("b", "coming", at: now.addingTimeInterval(-50), clock: nil)
-        XCTAssertEqual([box.answer("a")?.count, box.answer("b")?.count], [1, 2])
+        XCTAssertEqual(box.answer("a")?.at, now)
         XCTAssertEqual(box.answer("b")?.at, now.addingTimeInterval(-50))
+    }
+
+    /// «Gehört» is still on its way when the test becomes real and the member answers that.
+    func testTheAnswerToATestSettlesNoRealOne() throws {
+        box.answer("a", "coming", at: now, clock: nil)
+        let test = try XCTUnwrap(box.waiting(now: now).first)
+        box.forgetOpened("a", answer: true)
+        box.answer("a", "not_coming", at: now, clock: nil)
+        box.settle(test.name, press: test.press, holds: "coming")
+        XCTAssertEqual(box.answer("a")?.answer, "not_coming")
+        XCTAssertEqual(box.answer("a")?.sent, false)
+        XCTAssertTrue(CrewBox.Waiting.stale(test.mark, box.waiting(now: now)))
+    }
+
+    func testAnAnswerTakesNoNoticeOfANewerRing() throws {
+        func push(_ r: String) throws -> CrewPush { try XCTUnwrap(CrewPush(["v": "1", "id": "a", "rev": "9", "k": "alarm", "r": r])) }
+        XCTAssertEqual(try ["", "1", "3", "11"].map { try push($0).answered(3) }, [true, true, true, false])
+        var alarm = CrewAlarm.after(try push("11"), .init(title: "Brand"), known: nil)
+        alarm.shown(try push("12"), rang: true)
+        XCTAssertEqual(alarm.newest, 12)
     }
 
     func testTheStationsAnswerCounts() throws {
         box.answer("a", "coming", at: now, clock: nil)
-        box.settle(try XCTUnwrap(box.waiting(now: now).first).name, count: 1, holds: CrewCall.holds(Data(#"{"id":"a","my_answer":"not_coming"}"#.utf8)))
+        let waiting = try XCTUnwrap(box.waiting(now: now).first)
+        box.settle(waiting.name, press: waiting.press, holds: CrewCall.holds(Data(#"{"id":"a","my_answer":"not_coming"}"#.utf8)))
         XCTAssertEqual(box.answer("a")?.answer, "not_coming")
         XCTAssertNil(CrewCall.holds(Data(#"{"my_answer":null}"#.utf8)))
         XCTAssertNil(CrewCall.holds(Data("<html>".utf8)))
@@ -275,6 +341,7 @@ final class CrewBoxTests: XCTestCase {
         XCTAssertFalse(box.registered(loud), "on again without a network")
         box.told(muted)
         XCTAssertFalse(box.registered(loud))
+        XCTAssertFalse(box.registered(.init(build: 2, token: "t", muted: true, checks: [:])), "the app was updated")
         box.told(.init(token: nil, muted: false, checks: [:]))
         XCTAssertFalse(box.registered(.init(token: nil, muted: false, checks: [:])), "no token, no push")
     }
@@ -283,12 +350,12 @@ final class CrewBoxTests: XCTestCase {
     func testNothingCrossesASignIn() throws {
         let old = box.mine
         old.answer("a", "coming", at: now, clock: nil)
-        old.save(CrewAlarm(id: "a", rev: 1, kind: .alarm, text: .init(title: "Brand"), receivedAt: now, rangRev: 1))
+        old.save(CrewAlarm(id: "a", rev: 1, kind: .alarm, text: .init(title: "Brand"), receivedAt: now, rung: 1, rangRev: 1))
         box.begin("phone-0002", sound: "horn")
         XCTAssertFalse(old.active)
         XCTAssertTrue(box.active)
         // the extension and an answer button that were still at work
-        old.save(CrewAlarm(id: "b", rev: 1, kind: .alarm, text: .init(title: "Brand"), receivedAt: now, rangRev: 1))
+        old.save(CrewAlarm(id: "b", rev: 1, kind: .alarm, text: .init(title: "Brand"), receivedAt: now, rung: 1, rangRev: 1))
         old.answer("b", "coming", at: now, clock: nil)
         old.receipt(CrewPush(["v": "1", "id": "b", "rev": "1", "k": "alarm"])!, rang: true, now: now)
         XCTAssertTrue(box.alarms().isEmpty && box.waiting(now: now).isEmpty)
@@ -299,13 +366,45 @@ final class CrewBoxTests: XCTestCase {
         XCTAssertEqual(box.waiting(now: now).map(\.member), ["phone-0002"])
     }
 
+    func testOnePushAtATime() throws {
+        let first = try XCTUnwrap(box.lock())
+        XCTAssertNil(box.lock(wait: 0.1), "the push goes on without it")
+        CrewBox.unlock(first)
+        CrewBox.unlock(try XCTUnwrap(box.lock(wait: 0.1)))
+    }
+
+    /// Files as the build before `r` wrote them: an old alarm is none, so it rings again; an old receipt goes out as it is.
+    func testFilesOfTheBuildBefore() throws {
+        func put(_ name: String, _ text: String) throws {
+            let file = box.home.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        for kind in ["alarm", "standdown"] {
+            try put("alarms/\(CrewBox.name("a")).json", #"{"id":"a","rev":10,"kind":"\#(kind)","text":{"title":"Alt","address":"","text":"","group":""},"receivedAt":820234800,"rangRev":10,"told":[10]}"#)
+            XCTAssertNil(box.alarm("a"), kind)
+        }
+        XCTAssertTrue(box.alarms().isEmpty)
+        let old = #"[{"alarm_id":"a","rev":10,"device_id":"phone-0001","received_at":"2026-12-29T11:00:00.125Z","rang":true}]"#
+        try put("receipts/old.json", old)
+        try put("receipts/broken.json", "[{}]")
+        try put("answers/broken.json", "{}")
+        XCTAssertEqual(box.waiting(now: now).map { String(decoding: $0.body, as: UTF8.self) }, [old])
+        try put("area.json", #"{"areas":[[[[7.5,47.5],[7.6,47.5],[7.6,47.6]]]],"inside":true}"#)
+        XCTAssertEqual(box.area?.inside, true)
+        box.save(CrewAlarm(id: "a", rev: 11, kind: .alarm, text: .init(title: "Neu"), receivedAt: now))
+        XCTAssertEqual(box.alarm("a")?.text.title, "Neu")
+        try Data(#"{"deviceId":"phone-0001","signedOut":false,"token":"t","told":{"token":"t","muted":false,"checks":{"loud":false}}}"#.utf8).write(to: box.folder.appendingPathComponent("setup.json"))
+        XCTAssertTrue(box.active)
+    }
+
     func testReceipt() throws {
-        let push = CrewPush(["v": "1", "id": "a", "rev": "7", "k": "alarm"])!
+        let push = CrewPush(["v": "1", "id": "a", "rev": "7", "k": "alarm", "r": "2"])!
         XCTAssertNotNil(box.receipt(push, rang: true, now: now))
         let waiting = try XCTUnwrap(box.waiting(now: now).first)
         XCTAssertEqual(String(decoding: try JSONSerialization.data(withJSONObject: JSONSerialization.jsonObject(with: waiting.body), options: .sortedKeys), as: UTF8.self),
-                       #"[{"alarm_id":"a","device_id":"phone-0001","rang":true,"received_at":"2026-12-29T11:00:00.125Z","rev":7}]"#)
-        box.settle(waiting.name, count: waiting.count)
+                       #"[{"alarm_id":"a","device_id":"phone-0001","r":2,"rang":true,"received_at":"2026-12-29T11:00:00.125Z","rev":7}]"#)
+        box.settle(waiting.name, press: waiting.press)
         XCTAssertTrue(box.waiting(now: now).isEmpty)
     }
 
@@ -322,14 +421,14 @@ final class CrewBoxTests: XCTestCase {
     }
 
     func testAlarmsHaveALimitAndSignOutTakesAll() {
-        for n in 0..<(CrewBox.keepsAlarms + 3) { box.save(CrewAlarm(id: "\(n)", rev: 1, kind: .alarm, text: .init(), receivedAt: now.addingTimeInterval(Double(n)), rangRev: 1)) }
+        for n in 0..<(CrewBox.keepsAlarms + 3) { box.save(CrewAlarm(id: "\(n)", rev: 1, kind: .alarm, text: .init(), receivedAt: now.addingTimeInterval(Double(n)), rung: 1, rangRev: 1)) }
         XCTAssertEqual(box.alarms().count, CrewBox.keepsAlarms)
         XCTAssertNil(box.alarm("0"))
         // an answer that still waits outlives its place in the list
         box.setup.muted = true
         XCTAssertEqual(CrewBox(box.folder).setup.muted, true, "survives a restart")
         box.answer("3", "coming", at: Date(), clock: nil)
-        box.save(CrewAlarm(id: "new", rev: 1, kind: .alarm, text: .init(), receivedAt: now.addingTimeInterval(1000), rangRev: 1))
+        box.save(CrewAlarm(id: "new", rev: 1, kind: .alarm, text: .init(), receivedAt: now.addingTimeInterval(1000), rung: 1, rangRev: 1))
         XCTAssertEqual(box.unsent().map(\.alarmId), ["3"])
         box.clear()
         XCTAssertTrue(box.alarms().isEmpty)
@@ -357,11 +456,24 @@ final class CrewCallTests: XCTestCase {
         XCTAssertEqual(ask?.allHTTPHeaderFields ?? [:], [:])
     }
 
+    func testAModelTheTableDoesNotKnowKeepsItsNumber() {
+        XCTAssertEqual(["iPhone15,2", "iPhone99,1"].map(CrewModel.name), ["iPhone 14 Pro", "iPhone99,1"])
+        XCTAssertFalse(CrewModel.name.isEmpty)
+    }
+
     func testWhatIsTriedAgain() {
         let own = Data(#"{"detail":{"code":"too_late"}}"#.utf8), foreign = Data(#"{"detail":"Forbidden"}"#.utf8), page = Data("<html>Bitte anmelden</html>".utf8), alarm = Data(#"{"id":"a","my_answer":"coming"}"#.utf8)
         XCTAssertEqual([401, 408, 429, 503].map { CrewCall.outcome($0, own) }, Array(repeating: .later, count: 4))
         XCTAssertEqual([400, 403, 404, 409, 422].map { CrewCall.outcome($0, own) }, Array(repeating: .never, count: 5))
         XCTAssertEqual([400, 403, 404, 409, 422].map { CrewCall.outcome($0, foreign) }, Array(repeating: .later, count: 5), "a proxy can say «detail» too")
+        // the phone forgets its member for one code only
+        func says(_ detail: String) -> Data { Data(#"{"detail":\#(detail)}"#.utf8) }
+        XCTAssertTrue(CrewCall.signedOut(401, says(#"{"code":"signed_out"}"#)))
+        for other in [#"{"code":"session_unknown"}"#, #""Nicht angemeldet""#, #""signed_out""#, "{}"] {
+            XCTAssertFalse(CrewCall.signedOut(401, says(other)), other)
+            XCTAssertEqual(CrewCall.outcome(401, says(other)), .later, "the answer waits on")
+        }
+        XCTAssertFalse(CrewCall.signedOut(403, says(#"{"code":"signed_out"}"#)) || CrewCall.signedOut(401, page) || CrewCall.signedOut(nil, Data()))
         // a session is over by the station's word only
         XCTAssertTrue(CrewCall.ended(204, Data()) && CrewCall.ended(401, own))
         XCTAssertFalse(CrewCall.ended(200, page) || CrewCall.ended(401, foreign) || CrewCall.ended(503, own) || CrewCall.ended(nil, Data()))

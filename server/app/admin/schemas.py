@@ -6,11 +6,11 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from ..comparison import ComparisonOut
-from ..crew.schemas import AnswersOut, StationAlarm
+from ..crew.schemas import StationAlarm
 from ..settings import PushMode
-from ..station.files import Match, Release
+from ..station.files import Match, Release, Weak
 from ..station.index import Problem
+from ..station.roster import Conflict, Decision
 
 
 class LinkIn(BaseModel):
@@ -27,6 +27,8 @@ class AdminOut(BaseModel):
     name: str
     #: the server's present mode; only its environment changes it
     mode: PushMode
+    #: ``TRIAL``: who is new does not ring until an admin switches them on
+    trial: bool = True
 
 
 class ReadProblem(BaseModel):
@@ -45,17 +47,23 @@ class FileState(ReadProblem):
     """One file of the station."""
 
     #: ``applied``: taken by the last read. ``unchanged``: the same as before. ``held``: short or older, an admin
-    #: can release it. ``refused``: not usable, the last good one stays. ``not_listed``: the station has none.
+    #: can release it, or the roster is ``unclear``: an admin decides each of ``conflicts``. Without ``sha256`` it
+    #: waits for the roster of the same index. ``refused``: not usable, the last good one stays. ``not_listed``: the station has none.
     state: Literal["applied", "unchanged", "held", "refused", "not_listed"]
     #: entries of the file in use
     count: int | None = None
     #: when the publisher made the file in use, and when it came here
     generated_at: datetime | None = None
     at: datetime | None = None
-    #: names a held file, for ``release``
+    #: names a held file, for ``release`` and ``decision``
     sha256: str | None = None
-    #: entries of the roster that fit nobody for sure
+    #: Entries of the held roster that fit nobody for sure: how many are open, and all of them. Until the roster is
+    #: taken, an admin can decide each again.
     unclear: int = 0
+    conflicts: list[Conflict] = []
+    #: Decisions about the held roster that are made. They hold when no entry is open any more; when they would
+    #: take too many away, the file waits for a ``release`` too.
+    pending: list[Decision] = []
 
 
 class PeopleDoor(BaseModel):
@@ -66,6 +74,12 @@ class PeopleDoor(BaseModel):
     last_success: datetime | None
     #: of the last read, in English, for IT
     last_error: str | None
+    #: What needs a person, the worst of it; None = all is well. ``missing``: the index lists the roster or the groups
+    #: no more. ``unreadable``: a file, or the index. ``too_old``: the index, the roster or the groups can be read, and
+    #: the publisher renews them no more.
+    weak: Weak | None = None
+    #: when the publisher last renewed the index
+    published_at: datetime | None = None
     #: the index itself; what is wrong with one file stands there
     index: ReadProblem
     #: by kind: ``roster``, ``groups``, ``contacts``, ``agenda``
@@ -76,6 +90,8 @@ class PeopleDoor(BaseModel):
 
 class SyncIn(BaseModel):
     release: Release | None = None
+    #: about one of the ``conflicts`` of the roster
+    decision: Decision | None = None
 
 
 class SourceState(BaseModel):
@@ -91,14 +107,17 @@ class PushState(BaseModel):
     """The last push that ended."""
 
     at: datetime
-    kind: Literal["alarm", "update", "test", "message"]
+    kind: Literal["alarm", "update", "test", "message", "ended"]
     #: ``sent``: Google took it. ``would_ring``: shadow mode, nothing was sent.
     outcome: Literal["sent", "would_ring", "failed", "timeout", "dead_token"]
 
 
-class AlarmAnswersOut(AnswersOut):
-    #: what other alarm systems beside this one did, the last word of each
-    comparisons: list[ComparisonOut]
+class RestoredOut(BaseModel):
+    """The database is a copy that somebody brought back."""
+
+    at: datetime
+    #: when the copy was made: everything after that is lost
+    copied_at: datetime
 
 
 class OverviewOut(BaseModel):
@@ -112,3 +131,5 @@ class OverviewOut(BaseModel):
     mail: bool
     #: with its receipts and the time of the first answer; no tests
     last_alarm: StationAlarm | None
+    #: until an admin confirms it (``DELETE restored``)
+    restored: RestoredOut | None = None

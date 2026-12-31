@@ -7,6 +7,13 @@ import s from './Admin.module.css'
 
 const REASONS = ['phone_does_not_ring', 'no_phone', 'other_group', 'not_on_list', 'switched_off'] as const
 
+/** The line that opens it: how many people only the other system addressed. */
+export function comparisonLine({ provider, people, extra }: Wire<'ComparisonOut'>): string {
+  const C = adminText().comparison, system = sourceName(provider)
+  const there = people.filter((p) => p.reason !== 'rings').length
+  return there ? fillTemplate(C.onlyThere, { n: there, system }) : extra.length ? `${C.extra}: ${extra.length}` : fillTemplate(C.same, { system })
+}
+
 /** Whom another alarm system addressed for the same alarm and why no phone rang for them here, and who rang only here. */
 export function Comparison({ of: { provider, people, extra } }: { of: Wire<'ComparisonOut'> }) {
   const C = adminText().comparison

@@ -4,7 +4,7 @@ import { cx } from '../lib/cx'
 
 
 /** One row of a list: lead, title with a quiet line under it, end, chevron. A button when it has `onClick`.
- *  `on` = this is where you are. `children` stand under the text. */
+ *  `on` = this is where you are. `children` stand under the text, never cut. */
 export function ListRow({ lead, title, sub, end, endInTitle, chevron, on, disabled, onClick, className, children, ...rest }: {
   /** the leading slot: a 18px glyph, a hazard chip, a thumbnail, a number – sized by itself */
   lead?: ReactNode
@@ -28,12 +28,14 @@ export function ListRow({ lead, title, sub, end, endInTitle, chevron, on, disabl
   const body = (
     <>
       {lead != null && <span className="list-row-lead">{lead}</span>}
-      <span className="list-row-text">
-        {endInTitle ? <span className="list-row-heading">{heading}{readout}</span> : heading}
-        {sub != null && sub !== '' && <span className="list-row-sub">{sub}</span>}
-        {children}
+      <span className="list-row-main">
+        <span className="list-row-text">
+          {endInTitle ? <span className="list-row-heading">{heading}{readout}</span> : heading}
+          {sub != null && sub !== '' && <span className="list-row-sub">{sub}</span>}
+          {children}
+        </span>
+        {!endInTitle && readout}
       </span>
-      {!endInTitle && readout}
       {(chevron ?? !!onClick) && <Icon id="chevron" className="list-row-chev" />}
     </>
   )

@@ -10,10 +10,12 @@
   .toaster { top: auto; bottom: 28px; flex-direction: column-reverse; }
 }
 .toast { white-space: normal; }
+.toast .ip-btn { color: var(--blue-strong); }
 .toast.success .i { color: var(--green-strong); }
 .toast.warn .i { color: var(--amber-strong); }
 .toast.fail .i { color: var(--red-strong); }
-.list-row-title { hyphens: auto; hyphenate-limit-chars: 12 5 4; }
+/* only a long word is broken. Safari knows no length of the word, but how much stays before and after the hyphen */
+.list-row-title, h1 { hyphens: auto; hyphenate-limit-chars: 12 5 4; -webkit-hyphenate-limit-before: 5; -webkit-hyphenate-limit-after: 4; }
 
 /* A page that says one thing stands in the middle; a form in it takes the whole width. */
 .cv-shell { justify-content: center; padding-top: calc(24px + env(safe-area-inset-top)); }

@@ -4,11 +4,11 @@
 
 .chip {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--sp-1);
-  box-sizing: border-box; min-height: var(--tap); padding: 0 var(--sp-3);
+  box-sizing: border-box; min-width: 0; max-width: 100%; min-height: var(--tap); padding: var(--sp-1) var(--sp-3);
   border: none; border-radius: var(--r-sm);
   background: var(--ink-8); color: var(--ink);
   font: var(--fw-bold) var(--fs-1)/var(--lh-1) var(--body);
-  text-align: center; cursor: pointer;
+  text-align: center; overflow-wrap: anywhere; cursor: pointer;
   transition: background-color .14s var(--ease);
   -webkit-tap-highlight-color: transparent;
 }

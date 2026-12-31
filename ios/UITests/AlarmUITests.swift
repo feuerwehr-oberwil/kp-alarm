@@ -44,15 +44,13 @@ final class AlarmUITests: XCTestCase {
         // the station, and with a personal link the member
         try open()
         shot("1-door")
-        tap("Adresse eingeben")
+        tap("Link einfügen")
         let field = app.textFields.firstMatch
         XCTAssert(field.waitForExistence(timeout: 10))
         field.tap()
         field.typeText("https://station.invalid/crew#invented-invite-0123456789")
         tap("Weiter")
-        XCTAssert(app.staticTexts["Feuerwehr gefunden"].waitForExistence(timeout: 30))
-        shot("2-found")
-        tap("Verbinden")
+        // a personal link names its station: the next question is the sign-in
         tap("Anmelden")
         XCTAssert(app.staticTexts["Alarme anzeigen"].waitForExistence(timeout: 60))
         shot("3-setup")
@@ -61,13 +59,16 @@ final class AlarmUITests: XCTestCase {
 
         // the area: the phone finds out by itself
         XCUIDevice.shared.location = XCUILocation(location: CLLocation(latitude: 47.5, longitude: 7.5))
+        app.launchArguments = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]
         let first = try ask("""
         const square = [[[[7.49, 47.49], [7.51, 47.49], [7.51, 47.51], [7.49, 47.51], [7.49, 47.49]]]]
         await P.setAreas({ areas: { type: 'MultiPolygon', coordinates: square } })
         await new Promise((r) => setTimeout(r, 6000))
         const muted = (await P.setMuted({ muted: true })).muted && !(await P.setMuted({ muted: false })).muted
-        return JSON.stringify({ muted, state: await P.state(), sounds: (await P.sounds()).sounds.length })
+        return JSON.stringify({ muted, state: await P.state(), sounds: (await P.sounds()).sounds.length, text: getComputedStyle(document.body).webkitTextSizeAdjust })
         """)
+        app.launchArguments = []
+        XCTAssert(first.contains(#""text":"130%""#), "the system's text size: \(first)")
         // no push token without Firebase: the phone never says that it is ready
         for part in [#""muted":true"#, #""notifications":true"#, #""loud":false"#, #""registered":false"#, #""sounds":5"#] { XCTAssert(first.contains(part), "\(part): \(first)") }
         if ProcessInfo.processInfo.environment["LAB_LOCATION"] != nil { XCTAssert(first.contains(#""inside":true"#), first) }
@@ -91,9 +92,9 @@ final class AlarmUITests: XCTestCase {
         sleep(20)
         let after = try ask("""
         for (let i = 0; i < 20 && (await P.state()).waiting; i++) await new Promise((r) => setTimeout(r, 1000))
-        return JSON.stringify({ waiting: (await P.state()).waiting, alarms: (await P.alarms()).alarms })
+        return JSON.stringify({ waiting: (await P.state()).waiting, alarms: (await P.alarms()).alarms, notices })
         """)
-        for part in [#""answer":"coming""#, #""rang":true"#, #""waiting":0"#] { XCTAssert(after.contains(part), "\(part): \(after)") }
+        for part in [#""notices":["Du kommst"#, #""answer":"coming""#, #""rang":true"#, #""waiting":0"#] { XCTAssert(after.contains(part), "\(part): \(after)") }
         shot("6-page")
 
         // the officer's way to the Einsatz: no other app here, so the page in the browser
@@ -103,7 +104,7 @@ final class AlarmUITests: XCTestCase {
 
         // the way out: nothing of the member stays, and the door is back
         _ = try ask("void Capacitor.Plugins.Station.leave(); return 'asked'")
-        XCTAssert(app.webViews.firstMatch.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Adresse eingeben'")).firstMatch.waitForExistence(timeout: 30))
+        XCTAssert(app.webViews.firstMatch.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Link einfügen'")).firstMatch.waitForExistence(timeout: 30))
         shot("7-door-again")
         let left = try ask("return JSON.stringify({ station: await Capacitor.Plugins.Station.current(), alarms: (await P.alarms()).alarms.length, device: (await P.state()).deviceId })")
         for part in [#""url":null"#, #""alarms":0"#, #""device":"""#] { XCTAssert(left.contains(part), "\(part): \(left)") }

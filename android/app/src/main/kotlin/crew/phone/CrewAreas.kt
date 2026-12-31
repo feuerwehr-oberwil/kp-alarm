@@ -109,14 +109,15 @@ object CrewAreas {
     /** Android's fences; a test puts its own list here. */
     internal var fence: (Context, List<Fence>) -> Unit = ::toAndroid
 
-    /** The member's choice, null = off. */
-    fun set(context: Context, coordinates: String?): Unit = synchronized(CrewAlarms) {
+    /** The member's choice, null = off. [version]: of the station's boundary, null = the member drew them. */
+    fun set(context: Context, coordinates: String?, version: String? = null): Unit = synchronized(CrewAlarms) {
         if (coordinates != CrewStore.areas(context)) {
             forget(context)
             CrewStore.areas(context, coordinates)
             // a last «out» must not stay when nobody watches any more
             if (coordinates == null) say(context, true)
         }
+        CrewStore.areaVersion(context, version)
         if (coordinates != null) arm(context)
     }
 
@@ -169,7 +170,7 @@ object CrewAreas {
     }
 
     private fun say(context: Context, inside: Boolean) {
-        CrewStore.say(context, "status:", JSONObject().put("available", inside).put("source", "location").put("at", CrewStore.iso(System.currentTimeMillis())))
+        CrewStore.say(context, "status:", CrewStore.stamped(context, JSONObject().put("available", inside).put("source", "location")))
         CrewSync.now(context)
     }
 
@@ -208,8 +209,10 @@ class CrewFenceReceiver : BroadcastReceiver() {
     }
 }
 
+/** The phone's regular looks: at the place (CrewAreas · arm), and once a day at itself (CrewSync · daily). */
 class CrewJob : JobService() {
     override fun onStartJob(job: JobParameters): Boolean {
+        if (CrewSync.isDaily(job.jobId)) { CrewSync.register(this) { jobFinished(job, false) }; return true }
         if (CrewStore.active(this) && CrewSync.outdated(this)) CrewSync.register(this)
         CrewAreas.check(this) { jobFinished(job, false) }
         return true

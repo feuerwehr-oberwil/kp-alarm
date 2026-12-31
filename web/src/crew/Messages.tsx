@@ -13,11 +13,11 @@ import { fillTemplate } from '../lib/format'
 import { Icon } from '../lib/icons'
 import { Sheet } from '../lib/overlays'
 import { toast } from '../lib/ui'
-import { useFetched } from '../lib/useFetched'
 import type { CrewMessage } from './types'
 import { attempt, useCrew } from './context'
 import { CrewPage } from './CrewPage'
 import { when } from './words'
+import { useFetched } from './useFetched'
 import s from './Crew.module.css'
 
 /** Open = the whole text, and read from then on. The choices stay in sight, open or not. */
@@ -76,7 +76,7 @@ export function MessagesScreen({ onBack }: { onBack: () => void }) {
   )
 }
 
-function WriteSheet({ onClose, onSent }: { onClose: () => void; onSent: () => Promise<void> }) {
+export function WriteSheet({ onClose, onSent }: { onClose: () => void; onSent: () => Promise<void> }) {
   const { api } = useCrew()
   const groups = useFetched(api.messageGroups)
   const [to, setTo] = useState<readonly string[]>([])
@@ -85,11 +85,12 @@ function WriteSheet({ onClose, onSent }: { onClose: () => void; onSent: () => Pr
   const [question, setQuestion] = useState(false)
   const [busy, setBusy] = useState(false)
   const C = crewText().messages
+  const missing = !to.length ? C.needTo : !title.trim() ? C.needTitle : ''
   const send = async () => {
     setBusy(true)
     const ok = await attempt(async () => {
-      const { recipients } = await api.send({ title: title.trim(), text: text.trim(), group_keys: [...to], choices: question ? C.choices : [] })
-      toast(fillTemplate(C.sent, { n: recipients }), { tone: 'success' })
+      const { recipients, left = [] } = await api.send({ title: title.trim(), text: text.trim(), group_keys: [...to], choices: question ? C.choices : [] })
+      toast([fillTemplate(C.sent, { n: recipients }), left.length > 0 && fillTemplate(C.left, { names: left.join(', ') })].filter(Boolean).join('. '), { tone: 'success' })
     })
     setBusy(false)
     if (!ok) return
@@ -98,14 +99,22 @@ function WriteSheet({ onClose, onSent }: { onClose: () => void; onSent: () => Pr
   }
   return (
     <Sheet open onClose={onClose} title={C.write} fit
-      footer={<Button variant="primary" size="lg" block disabled={busy || !to.length || !title.trim()} onClick={() => void send()}>{C.send}</Button>}>
+      footer={(
+        <div className={s.sheetFoot}>
+          {missing && <p className="ip-hint">{missing}</p>}
+          <Button variant="primary" size="lg" block disabled={busy || !!missing} onClick={() => void send()}>{C.send}</Button>
+        </div>
+      )}>
       <div className={s.stack}>
-        <div role="group" aria-label={C.to} className={s.choices}>
-          {!groups.data && !groups.failed && <ShellLoader />}
-          {groups.failed && <p className="form-warn" role="alert">{crewText().offline}</p>}
-          {groups.data?.map((g) => (
-            <Chip key={g.key} selected={to.includes(g.key)} onClick={() => setTo(to.includes(g.key) ? to.filter((k) => k !== g.key) : [...to, g.key])}>{g.name} · {g.people}</Chip>
-          ))}
+        <div role="group" aria-label={C.to} className="ip-field">
+          <span aria-hidden>{C.to}</span>
+          <div className={s.choices}>
+            {!groups.data && !groups.failed && <ShellLoader />}
+            {groups.failed && <p className="form-warn" role="alert">{crewText().offline}</p>}
+            {groups.data?.map((g) => (
+              <Chip key={g.key} selected={to.includes(g.key)} onClick={() => setTo(to.includes(g.key) ? to.filter((k) => k !== g.key) : [...to, g.key])}>{g.name} · {g.people}</Chip>
+            ))}
+          </div>
         </div>
         <label className="ip-field"><span>{C.subject}</span><input value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} /></label>
         <label className="ip-field"><span>{C.text}</span><textarea className="ip-textarea" rows={4} value={text} maxLength={4000} onChange={(e) => setText(e.target.value)} /></label>
@@ -126,7 +135,7 @@ function AnswersSheet({ id, onClose }: { id: string; onClose: () => void }) {
       {data && (
         <div className={s.stack}>
           <p className={s.counts}>{data.choices.map((c) => `${c} ${data.people.filter((p) => p.choice === c).length}`).join(' · ')}</p>
-          <ListCard>{data.people.map((p) => <ListRow key={p.person_id} title={p.name} end={p.choice ?? C.open} />)}</ListCard>
+          <ListCard>{data.people.map((p) => <ListRow key={p.person_id} title={p.name} sub={p.push && p.push in C.push && C.push[p.push as keyof typeof C.push]} end={p.choice ?? C.open} />)}</ListCard>
         </div>
       )}
     </Sheet>

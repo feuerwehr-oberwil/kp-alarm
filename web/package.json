@@ -12,6 +12,7 @@
     "wire": "openapi-typescript ../server/openapi.json -o src/lib/wire.gen.ts --default-non-nullable false",
     "types": "pnpm -s wire && tsc --noEmit",
     "lint": "eslint . --max-warnings 0",
+    "unused": "knip",
     "test": "vitest run",
     "e2e": "vite build && playwright test",
     "ci": "node scripts/ci.mjs"
@@ -45,6 +46,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "fake-indexeddb": "^6.2.9",
     "jsdom": "~30.0.1",
+    "knip": "6.57.0",
     "openapi-typescript": "^7.13.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-eslint": "^8.76.0",

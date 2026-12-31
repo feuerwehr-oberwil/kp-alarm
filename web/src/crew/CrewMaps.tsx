@@ -1,8 +1,8 @@
-// The two still maps of the member's part. A chunk of its own (MapLibre): the words of an alarm
+// The still maps of the member's part. A chunk of its own (MapLibre): the words of an alarm
 // never wait for it.
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState, type RefObject } from 'react'
 import type { MultiPolygon } from 'geojson'
-import Map, { Layer, Marker, Source } from 'react-map-gl/maplibre'
+import Map, { Layer, Marker, Source, type MapRef } from 'react-map-gl/maplibre'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import '../lib/maplibreWorker'
 import { QuietAttributionControl } from '../components/MapAttribution'
@@ -29,15 +29,47 @@ export function PlaceMap({ at }: { at: [number, number] }) {
   )
 }
 
-/** The member's area behind the status: green while available, grey while away. */
-export function TownMap({ area, available }: { area: MultiPolygon; available: boolean }) {
+const boundsOf = (area: MultiPolygon) => bounds(area.coordinates.map((p): Area[number] => p[0].map(([lng, lat]): LngLat => [lng, lat])))
+
+/** The whole area of the station for an alarm without a point: its boundary and no pin, so that it does not look like a place. */
+export function AreaMap({ area }: { area: MultiPolygon }) {
   const night = useNightTheme()
-  const style = useMemo(() => quietStyle(night, false), [night])
-  const box = useMemo(() => bounds(area.coordinates.map((p): Area[number] => p[0].map(([lng, lat]): LngLat => [lng, lat]))), [area])
-  const color = available ? themeToken('--green-strong', '#0f6a37') : themeToken('--ink-faint', '#556071')
+  const style = useMemo(() => mapStyle(night), [night])
+  const box = useMemo(() => boundsOf(area), [area])
   if (!box) return null
   return (
-    <Map key={String(box)} initialViewState={{ bounds: box, fitBoundsOptions: { padding: { top: 72, bottom: 96, left: 20, right: 20 } } }} mapStyle={style}
+    <Map initialViewState={{ bounds: box, fitBoundsOptions: { padding: 16 } }} mapStyle={style} locale={mapLocale()} attributionControl={false}
+      dragRotate={false} touchPitch={false} style={FILL}>
+      <Source id="area" type="geojson" data={area}>
+        <Layer id="area-line" type="line" paint={{ 'line-color': themeToken('--ink-dim', '#424d5e'), 'line-width': 2, 'line-dasharray': [2, 2] }} />
+      </Source>
+      <QuietAttributionControl />
+    </Map>
+  )
+}
+
+/** The member's area behind the status: green while available, grey while away. `free` is the part of it that no words
+ *  cover: the area always fits in there. */
+export function TownMap({ area, available, free }: { area: MultiPolygon; available: boolean; free: RefObject<HTMLElement | null> }) {
+  const [map, setMap] = useState<MapRef | null>(null)
+  const night = useNightTheme()
+  const style = useMemo(() => quietStyle(night, false), [night])
+  const box = useMemo(() => boundsOf(area), [area])
+  const color = available ? themeToken('--green-strong', '#0f6a37') : themeToken('--ink-faint', '#556071')
+  useEffect(() => {
+    const part = free.current
+    if (!map || !part || !box) return
+    const fit = () => {
+      const top = part.offsetTop, bottom = map.getContainer().clientHeight - top - part.offsetHeight
+      map.fitBounds(box, { padding: { top, bottom, left: 20, right: 20 }, duration: 0 })
+    }
+    const sizes = new ResizeObserver(fit)
+    sizes.observe(part)
+    return () => sizes.disconnect()
+  }, [map, free, box])
+  if (!box) return null
+  return (
+    <Map ref={setMap} initialViewState={{ bounds: box }} mapStyle={style}
       locale={mapLocale()} interactive={false} attributionControl={false} style={FILL}>
       <Source id="area" type="geojson" data={area}>
         <Layer id="area-fill" type="fill" paint={{ 'fill-color': color, 'fill-opacity': 0.12 }} />

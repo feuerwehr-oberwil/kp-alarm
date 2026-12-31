@@ -37,8 +37,8 @@ enum CrewCall {
     }
 
     enum Outcome { case done, later, never }
-    /// A 404 without a code: the push can be faster than the station's own note of the alarm. ⚠️ 401 ends nothing here: it can come from
-    /// a proxy on the way. Whether the sign-in is over is the page's to find out, and then it calls `stop`.
+    /// A 404 without a code: the push can be faster than the station's own note of the alarm. ⚠️ After a 401 everything waits on:
+    /// only `signedOut` ends the sign-in.
     /// ⚠️ Only the station's own word settles anything: a proxy on the way answers too, also with 200 or 403. So a success
     /// is JSON, and a refusal is final only with the station's `detail.code`. `press`: an answer to an alarm is there once the station says which one it holds.
     static func outcome(_ status: Int?, _ body: Data, press: Bool = false) -> Outcome {
@@ -51,10 +51,15 @@ enum CrewCall {
         }
     }
     /// The station's own refusal: `{"detail": {"code": …}}`.
-    private static func refused(_ body: Data) -> Bool {
+    private static func code(_ body: Data) -> String? {
         let said = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
-        return ((said?["detail"] as? [String: Any])?["code"] as? String)?.isEmpty == false
+        return (said?["detail"] as? [String: Any])?["code"] as? String
     }
+    private static func refused(_ body: Data) -> Bool { code(body)?.isEmpty == false }
+    /// The station ended this session, and the phone lets go of all it kept. ⚠️ `session_unknown` does not: a station that lost its
+    /// memory must not make its phones silent.
+    static func signedOut(_ status: Int?, _ body: Data) -> Bool { status == 401 && code(body) == "signed_out" }
+    static let me = "/api/crew/me"
 
     static let session = "/api/crew/session"
     /// Whether the station has ended the session it was asked to end, or knows none like it.

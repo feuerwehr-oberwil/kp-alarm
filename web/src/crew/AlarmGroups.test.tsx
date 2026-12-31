@@ -6,16 +6,16 @@ import { AlarmScreen } from './AlarmScreen'
 import { CrewContext, type Crew } from './context'
 
 const alarm: CrewAlarm = {
-  id: 'a', test: false, title: 'Brand', address: '', text: '', place: null, groups: ['Alarmgruppe 1'], at: new Date().toISOString(), closed: false, openUntil: Infinity,
+  id: 'a', rev: 1, test: false, title: 'Brand', address: '', text: '', place: null, groups: ['Alarmgruppe 1'], at: new Date().toISOString(), closed: false, openUntil: Infinity,
   answer: 'coming', unsent: false, refused: false, received: null, counts: { coming: 1, not_coming: 0, open: 4 }, coming: null, alarmGroups: null, nextGroup: null,
 }
 const alarmGroups = [
   { key: 'g1', name: 'Alarmgruppe 1', short: null, available: 3, total: 5, alarmed: true }, { key: 'g2', name: 'Alarmgruppe 2', short: null, available: 2, total: 2, alarmed: false },
 ]
 function show(more: Partial<CrewAlarm>) {
-  const state = { now: Date.now(), me: null, phone: null, alarms: [] }
+  const state = { now: Date.now(), me: null, phone: null, alarms: [], reached: true }
   const crew = { api: {}, phone: null, store: { get: () => state, subscribe: () => () => undefined } } as unknown as Crew
-  render(<CrewContext.Provider value={crew}><AlarmScreen alarm={{ ...alarm, ...more }} onOther={() => undefined} onBack={() => undefined} onAnswer={async () => undefined} /></CrewContext.Provider>)
+  render(<CrewContext.Provider value={crew}><AlarmScreen alarm={{ ...alarm, ...more }} onOther={() => undefined} onSeen={() => undefined} onBack={() => undefined} onAnswer={async () => undefined} /></CrewContext.Provider>)
 }
 const row = (count: string) => screen.getByLabelText(count).closest<HTMLElement>('.list-row')?.textContent
 

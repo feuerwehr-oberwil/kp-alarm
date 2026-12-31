@@ -24,16 +24,21 @@ The name, the app ID and the kind of server come from `brand.json`, the sounds f
 | `ios/scripts/archive.sh` | Mac | the Release build with its check. `TEAM=…` signs it and makes `App.ipa`; nothing is uploaded |
 | `node ios/scripts/icon.mjs` | anywhere | the app icon out of `web/icons/icon.svg` |
 
-GitHub runs the two Mac scripts for a pull request that touches the app, the web part or the sounds.
+GitHub runs the two Mac scripts for a pull request that touches the app, the web part, the sounds or `push/`.
 
 ## Rules
 
 - In doubt it rings: a key that is missing, a text that does not open or a clock nobody knows never make an alarm quiet.
-  Such a push changes nothing that the phone keeps.
-- It rings once per call: a newer `alarm` rings again, an `update` only where nothing rang.
-- The phone reports what it did (one receipt per revision), and an answer waits on the phone until the station has it.
+  Such a push changes nothing that the phone keeps. Only `ended` and `check` are silent by their kind alone.
+- `r` in the push alone says whether it is a new ring, `rev` alone which words are the newest. It counts calls in tens: 1, 11, 21 … starts a call, the
+  numbers behind it repeat it for somebody who did not look yet. Without `r` it rings. An
+  `update` rings only where nothing rang. `push/cases.json` has the cases, the same for Android.
+- The phone reports what it did (one receipt per words and ring), and an answer waits on the phone until the station has it.
+- The phone says how it is by itself: when the station asks (`check`, a silent push) and about once a day (`CrewDaily`). Both need
+  the two background modes of `Config/App-Info.plist`; the release check allows no other.
 - Everything belongs to one sign-in, with its own device ID and key. What still runs for an older one finds nothing.
-- The session goes to `/api/crew/…` of the one chosen station. No answer ends it: the page decides that, and calls `stop`.
+- The session goes to `/api/crew/…` of the one chosen station. Only the station's 401 with the
+  code `signed_out` ends it, twice said; after `session_unknown` the phone keeps everything and rings on.
 - The area is checked on the phone. The station hears only «available» or «away»; no position is kept, logged or sent.
 - No `print` and no log of tokens, keys, links or positions.
 

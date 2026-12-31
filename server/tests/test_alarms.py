@@ -382,6 +382,28 @@ async def test_a_repeated_status_from_a_clock_ahead_does_not_beat_a_newer_one(cr
         assert [await _say({**first, "available": a, "at": at}) for a in order][-1] is False
 
 
+async def test_no_history_of_in_and_out_stays_of_a_clock_ahead(crew, client, db):
+    anna = await sign_in(db, crew["anna"])
+    for minutes, inside in enumerate((True, False, True, False)):
+        body = {"available": inside, "source": "location", "at": _at(60 + minutes)}
+        assert (await anna.put("/api/crew/status", json=body)).status_code == 200
+    row = (await db.execute(select(Status))).scalar_one()
+    [[what, arrived]] = row.early
+    # an older one again, late: it is no news
+    late = {"available": True, "source": "location", "at": _at(60)}
+    assert (await anna.put("/api/crew/status", json=late)).status_code == 200
+    await db.refresh(row)
+    assert row.location is False and row.early == [[what, arrived]]
+    assert "True" not in what and "False" not in what and row.location is False
+
+    await availability.prune(db)
+    assert len(row.early) == 1  # the phone can still say it again
+    row.early = [[what, (datetime.fromisoformat(arrived) - 2 * H).isoformat()]]
+    await db.flush()
+    await availability.prune(db)
+    assert row.early == [] and row.location is False
+
+
 async def test_who_is_there_names_for_officers_and_numbers_for_everybody(crew, client, db):
     await _groups(db)
     officer, crewman = await sign_in(db, crew["anna"]), await sign_in(db, crew["beat"])

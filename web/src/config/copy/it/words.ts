@@ -9,7 +9,6 @@ export const words: Words = {
   retry: 'Riprova',
   on: 'Attivo',
   off: 'Spento',
-  timeOfDay: '{time}',
   offline: {
     title: 'Server non raggiungibile',
     hint: 'Senza rete non funziona.',
@@ -18,15 +17,6 @@ export const words: Words = {
     title: 'L’avvio richiede più tempo del solito',
     hint: 'Controlla la rete e riprova.',
     reload: 'Riavvia',
-  },
-  wheel: {
-    invalidTime: 'Ora nel formato HH:MM, ad es. 23:53',
-    skippedTime: 'Quest\'ora non esiste (cambio dell\'ora) – scegliere le 03:00 o più tardi.',
-    day: 'Giorno',
-    hour: 'Ora',
-    minute: 'Minuto',
-    now: 'Adesso',
-    ok: 'OK',
   },
   map: {
     title: 'Mappa',

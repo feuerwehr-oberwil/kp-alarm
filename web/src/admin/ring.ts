@@ -7,30 +7,10 @@ export type Member = Wire<'MemberOut'>
 
 export interface Chosen { groups: readonly string[]; people: readonly string[] }
 
-type Phone = Member['devices'][number]
-
-/** A phone speaks up at each start of the app. After this long without a word its state is old. */
-const OLD_MS = 30 * 86_400_000
-
-type PhoneWord = 'ready' | 'withSound' | 'unchecked' | 'silent'
-const BEST: readonly PhoneWord[] = ['ready', 'withSound', 'unchecked', 'silent']
-
-/** ⚠️ Without a push token (`registered`) no alarm reaches a phone, whatever it allows. An iPhone that is not
- *  loud rings while its ring switch is on. */
-function wordOf({ platform, registered, muted, checks, last_seen_at }: Phone, now: number): PhoneWord {
-  const { notifications, battery, loud } = checks
-  if (!registered || muted || notifications === false || battery === false || (loud === false && platform !== 'ios')) return 'silent'
-  if ([notifications, battery, loud].some((c) => c == null) || now - Date.parse(last_seen_at) > OLD_MS) return 'unchecked'
-  return loud ? 'ready' : 'withSound'
-}
-
 /** What the list says about a person's phones; the best one counts. */
-export function phoneWord(m: Member, now = Date.now()): 'off' | 'muted' | 'invited' | 'noPhone' | PhoneWord {
-  if (!m.devices.length) return m.invite_open_until ? 'invited' : 'noPhone'
-  if (!m.rings) return 'off'
-  if (m.muted) return 'muted'
-  const words = m.devices.map((d) => wordOf(d, now))
-  return BEST.find((w) => words.includes(w)) ?? 'silent'
+export function phoneWord(m: Member) {
+  if (!m.phone_state) return m.invite_open_until ? 'invited' : 'noPhone'
+  return !m.rings ? 'off' : m.muted ? 'muted' : m.phone_state
 }
 
 /** A forecast before the server is asked: the phones that are registered and not muted, and how many

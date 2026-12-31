@@ -5,14 +5,14 @@ import { Button } from '../components/Button'
 import { brand } from '../config/brand'
 import { stationCopy as C } from '../config/copy/de/station'
 import { fillTemplate } from '../lib/format'
-import { Icon, IconSprite } from '../lib/icons'
+import { Icon, IconSprite, type IconId } from '../lib/icons'
 import { CREW_PATH, inviteIn } from '../crew/start'
 import { StationScan } from './StationScan'
 import { askStation, stationAddress, takeStation, type StationAnswer } from './station'
 import s from './station.module.css'
 
 type Step = { at: 'doors' } | { at: 'type'; text: string; problem?: string } | { at: 'scan' } | { at: 'searching'; url: string }
-  | { at: 'found'; url: string; name: string | null; path: string }
+  | { at: 'found'; url: string; name: string | null }
 const host = (url: string) => new URL(url).host
 
 export function StationDoor() {
@@ -26,7 +26,9 @@ export function StationDoor() {
     setStep({ at: 'searching', url })
     const answer = await askStation(url).catch(() => ({ ok: false, reason: 'unreachable' }) as const)
     const invite = inviteIn(text)
-    if (answer.ok) setStep({ at: 'found', url: answer.url, name: answer.name, path: invite ? `${CREW_PATH}#${invite}` : '/' })
+    // a personal link names its station, and the page behind it asks before it signs anybody in
+    if (answer.ok && invite) await connect(answer.url, `${CREW_PATH}#${invite}`)
+    else if (answer.ok) setStep({ at: 'found', url: answer.url, name: answer.name })
     else problem(answer.reason, host(url))
   }
   const connect = async (url: string, path: string) => {
@@ -34,7 +36,7 @@ export function StationDoor() {
     if (!answer.ok) problem(answer.reason, host(url))
   }
 
-  if (step.at === 'scan') return <><IconSprite /><StationScan accepts={(text) => !!stationAddress(text)} onCode={(text) => void search(text)} onBack={() => setStep({ at: 'doors' })} /></>
+  if (step.at === 'scan') return <><IconSprite /><StationScan accepts={(text) => !!stationAddress(text)} onCode={(text) => void search(text)} onBack={() => setStep({ at: 'doors' })} onPaste={() => setStep({ at: 'type', text: '' })} /></>
   return (
     <div className="login">
       <IconSprite />
@@ -48,8 +50,8 @@ export function StationDoor() {
         </div>
         {step.at === 'doors' && (
           <div className={s.doors}>
+            <Door icon="link" title={C.link} sub={C.linkSub} onClick={() => setStep({ at: 'type', text: '' })} />
             <Door icon="scan" title={C.scan} sub={C.scanSub} onClick={() => setStep({ at: 'scan' })} />
-            <Door icon="pen" title={C.type} sub={C.typeSub} onClick={() => setStep({ at: 'type', text: '' })} />
           </div>
         )}
         {step.at === 'type' && (
@@ -71,7 +73,7 @@ export function StationDoor() {
               <strong>{step.name ?? brand.name}</strong>
               <span>{host(step.url)}</span>
             </div>
-            <Button variant="primary" size="lg" block onClick={() => void connect(step.url, step.path)}>{C.connect}</Button>
+            <Button variant="primary" size="lg" block onClick={() => void connect(step.url, '/')}>{C.connect}</Button>
             <Button size="lg" block onClick={() => setStep({ at: 'doors' })}>{C.other}</Button>
           </div>
         )}
@@ -80,7 +82,7 @@ export function StationDoor() {
   )
 }
 
-function Door({ icon, title, sub, onClick }: { icon: Parameters<typeof Icon>[0]['id']; title: string; sub: string; onClick: () => void }) {
+function Door({ icon, title, sub, onClick }: { icon: IconId; title: string; sub: string; onClick: () => void }) {
   return (
     <button type="button" className={s.door} onClick={onClick}>
       <Icon id={icon} />

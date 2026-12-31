@@ -7,7 +7,7 @@ import { brand } from '../config/brand'
 import { words } from '../config/copy'
 import { cx } from '../lib/cx'
 import { fillTemplate, formatTime } from '../lib/format'
-import { Icon, IconSprite } from '../lib/icons'
+import { Icon, IconSprite, type IconId } from '../lib/icons'
 import { station } from '../lib/station'
 import { useTheme } from '../lib/theme'
 import { Overlays } from '../lib/ui'
@@ -16,17 +16,18 @@ import { adminApi } from './api'
 import { Connections } from './Connections'
 import { Door } from './Door'
 import { Overview } from './Overview'
-import { People } from './People'
+import { People, PersonSheet } from './People'
 import { RingSheet, WhoComes, type Shown } from './RingSheet'
 import { AdminContext, PAGES, useAdminState, type Admin, type AdminData, type Invite, type Page } from './state'
 import { adminText } from './text'
 import s from './Admin.module.css'
 
-const ICONS: Record<Page, string> = { overview: 'gauge', people: 'people', alarms: 'bell', connections: 'link' }
+const ICONS: Record<Page, IconId> = { overview: 'gauge', people: 'people', alarms: 'bell', connections: 'link' }
 const PATH = '/admin'
 const pageOf = (path: string): Page => PAGES.find((p) => path === `${PATH}/${p}`) ?? 'overview'
 
-export function AdminApp({ secret: link }: { secret: string }) {
+/** `alarm`: the one to open first. */
+export function AdminApp({ secret: link, alarm }: { secret: string; alarm: string | null }) {
   useTheme(station().center)
   const [secret, setSecret] = useState(link)
   const { state, reload, run } = useAdminState()
@@ -36,7 +37,7 @@ export function AdminApp({ secret: link }: { secret: string }) {
     <>
       <IconSprite />
       {secret || state.out ? <Door secret={secret} onUsed={() => setSecret('')} onIn={signedIn} />
-        : data ? <Frame data={data} lost={state.lost} reload={reload} run={run} />
+        : data ? <Frame first={alarm} data={data} lost={state.lost} reload={reload} run={run} />
         : state.lost ? <NoticePage title={words().offline.title} hint={adminText().shell.loadFailed} onRetry={() => void reload()} />
         : <Splash />}
       <Overlays />
@@ -46,10 +47,11 @@ export function AdminApp({ secret: link }: { secret: string }) {
 
 type Open = { is: 'ring'; test: boolean } | { is: 'answers'; alarm: Shown } | null
 
-function Frame({ data, lost, reload, run }: { data: AdminData; lost: boolean } & Pick<Admin, 'reload' | 'run'>) {
+function Frame({ first, data, lost, reload, run }: { first: string | null; data: AdminData; lost: boolean } & Pick<Admin, 'reload' | 'run'>) {
   const [page, setPage] = useState(() => pageOf(location.pathname))
   const [quiet, setQuiet] = useState(false)
-  const [open, setOpen] = useState<Open>(null)
+  const [open, setOpen] = useState<Open>(() => { const alarm = data.alarms.find((a) => a.id === first); return alarm ? { is: 'answers', alarm } : null })
+  const [person, setPerson] = useState<string | null>(null)
   const [invites, setInvites] = useState<Invite[]>([])
   useEffect(() => {
     const back = () => setPage(pageOf(location.pathname))
@@ -65,10 +67,12 @@ function Frame({ data, lost, reload, run }: { data: AdminData; lost: boolean } &
     data, reload, run, go, invites,
     ring: (test = false) => setOpen({ is: 'ring', test }),
     show: (alarm) => setOpen({ is: 'answers', alarm }),
+    openPerson: setPerson,
     addInvites: (made) => setInvites((old) => [...made, ...old.filter((o) => !made.some((m) => m.person_id === o.person_id))]),
   }), [data, reload, run, go, invites])
   const T = adminText().shell
   const { mode } = data.me
+  const member = data.people.find((m) => m.person_id === person)
   const signOut = <Button onClick={() => void run(adminApi.signOut)}>{T.signOut}</Button>
   return (
     <AdminContext value={admin}>
@@ -91,6 +95,7 @@ function Frame({ data, lost, reload, run }: { data: AdminData; lost: boolean } &
       </div>
       {open?.is === 'ring' && <RingSheet test={open.test} onShow={(alarm) => setOpen({ is: 'answers', alarm })} onClose={() => setOpen(null)} />}
       {open?.is === 'answers' && <WhoComes alarm={open.alarm} onAnother={() => setOpen({ is: 'ring', test: false })} onClose={() => { setOpen(null); void reload() }} />}
+      {member && <PersonSheet member={member} onClose={() => setPerson(null)} />}
     </AdminContext>
   )
 }
