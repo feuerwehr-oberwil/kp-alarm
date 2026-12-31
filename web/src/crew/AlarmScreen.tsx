@@ -2,6 +2,7 @@
 // two give way to who comes – names for an officer, a large map and numbers for the crew. An answer is never
 // presence.
 import { useState } from 'react'
+import { ActionButton } from '../components/ActionButton'
 import { Button, IconButton } from '../components/Button'
 import { later, Safely } from '../components/Later'
 import { ListCard, ListRow } from '../components/ListRow'
@@ -106,7 +107,7 @@ export function AlarmScreen({ alarm, other, onOther, onSeen, onBack, onAnswer }:
         {state.me?.officer && open && !ask && !alarm.test && rev !== null && (
           <section className={s.officers} aria-label={C.officers}>
             <span className="eyebrow">{C.officers}</span>
-            <Button variant="danger" onClick={() => void end(rev)}>{C.end}</Button>
+            <ActionButton variant="danger" run={() => end(rev)}>{C.end}</ActionButton>
           </section>
         )}
       </div>

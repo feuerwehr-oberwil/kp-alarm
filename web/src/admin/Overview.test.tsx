@@ -3,6 +3,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeAll, it, vi } from 'vitest'
 import { ApiError, apiGet } from '../lib/api'
 import { AdminContext, type Admin } from './state'
+import { adminText } from './text'
 
 vi.mock('../lib/api', async (original) => ({ ...await original<typeof import('../lib/api')>(), apiGet: vi.fn() }))
 beforeAll(() => { vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined })) })
@@ -23,4 +24,12 @@ it('counts the proof again with every load, and keeps the numbers with their tim
   await screen.findByText(/^7 von 9 bestätigt/)
   rerender(page(first + 120_000))
   await screen.findByText(/^7 von 9 bestätigt.*Stand 12:01 Uhr$/)
+})
+
+it('says that the proof is not known where its first load fails', async () => {
+  const { Overview } = await import('./Overview')
+  vi.mocked(apiGet).mockReset().mockRejectedValue(new ApiError(0, ''))
+  const data = { me: { mode: 'live' }, people: [], alarms: [], groups: [], at: 0, overview: { people: { configured: true, last_success: null, index: {}, files: {}, roster: {} }, sources: [], last_alarm: null, last_push: null, restored: null } }
+  render(<AdminContext value={{ data } as unknown as Admin}><Overview /></AdminContext>)
+  await screen.findByText(adminText().shell.loadFailed)
 })

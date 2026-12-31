@@ -6,9 +6,11 @@ import { useMemo, useRef, useState } from 'react'
 import Map, { Layer, Marker, Source, type MapRef } from 'react-map-gl/maplibre'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import '../lib/maplibreWorker'
+import { ActionButton } from '../components/ActionButton'
 import { Button, IconButton } from '../components/Button'
 import { BackRow } from '../components/ListRow'
 import { QuietAttributionControl } from '../components/MapAttribution'
+import { ShellLoader } from '../components/ShellLoader'
 import { crewText } from '../config/copy'
 import { cx } from '../lib/cx'
 import { Icon } from '../lib/icons'
@@ -22,6 +24,7 @@ import { addPlace, bounds, edgeAt, insertPoint, middle, movePlace, movePoint, re
 import { attempt, useCrew } from './context'
 import { quietStyle } from './quietMap'
 import { readArea, startArea, watched, type AreaState } from './myArea'
+import { NotLoaded } from './NotLoaded'
 import { useFetched } from './useFetched'
 import s from './Crew.module.css'
 
@@ -33,11 +36,17 @@ interface Props { onBack: () => void; onSaved: () => void; onDrawn: (yes: boolea
 
 export default function AreaEditor(props: Props) {
   const { api, state } = useCrew()
-  const { data } = useFetched(() => readArea(api, state.me?.home_area_version ?? null))
+  const { data, reload } = useFetched(() => readArea(api, state.me?.home_area_version ?? null))
+  // ⚠️ without the station's boundary a new area would start from nothing, as if there were none
+  const missing = data?.unread && !data.home && !data.own
+  // a later look that fails takes no drawing away
+  const [last, setLast] = useState<AreaState | null>(null)
+  if (data && !missing && data !== last) setLast(data)
+  const known = missing ? last : data
   return (
     <main className={s.editor}>
       <BackRow label={crewText().settings.title} onClick={props.onBack} />
-      {data && <Editor known={data} {...props} />}
+      {known ? <Editor known={known} {...props} /> : <div className={s.body}>{missing ? <NotLoaded some={false} onAgain={reload} /> : <ShellLoader />}</div>}
     </main>
   )
 }
@@ -148,7 +157,7 @@ function Editor({ known, onSaved, onDrawn }: Props & { known: AreaState }) {
             : <Button onClick={add}>{C.add}</Button>}
           {known.home && <Button disabled={area === station} onClick={() => change(station)}>{C.reset}</Button>}
         </div>
-        <Button variant="primary" size="lg" block disabled={!area.length || !past.length} onClick={() => void save()}>{C.save}</Button>
+        <ActionButton variant="primary" size="lg" block disabled={!area.length || !past.length} run={save}>{C.save}</ActionButton>
       </div>
     </>
   )

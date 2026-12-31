@@ -23,7 +23,9 @@ function InviteRow({ invite: { name, state, mail, url }, open, onNew }: { invite
   const [qr, setQr] = useState(open)
   const C = adminText().people
   const said = state === 'used' ? C.used : state === 'ended' ? C.ended : mail ? C.mail[mail] : ''
-  const copy = async (link: string) => { await navigator.clipboard.writeText(link); toast(C.copied, { tone: 'success' }) }
+  const copy = async (link: string) => {
+    try { await navigator.clipboard.writeText(link); toast(C.copied, { tone: 'success' }) } catch { toast(C.copyFailed, { tone: 'fail' }) }
+  }
   return (
     <li>
       <div className={s.inviteHead}><strong>{name}</strong><span className={cx(mail === 'not_sent' && s.attention)}>{said}</span></div>
@@ -42,10 +44,12 @@ function InviteRow({ invite: { name, state, mail, url }, open, onNew }: { invite
 }
 
 function QrCode({ url }: { url: string }) {
-  const [image, setImage] = useState('')
+  /** null = its part did not load */
+  const [image, setImage] = useState<string | null>('')
   useEffect(() => {
     // white around it in the dark too: a camera needs the quiet zone
-    void import('qrcode').then((qr) => qr.toDataURL(url, { width: 480, margin: 2 })).then(setImage, () => undefined)
+    void import('qrcode').then((qr) => qr.toDataURL(url, { width: 480, margin: 2 })).then(setImage, () => setImage(null))
   }, [url])
+  if (image === null) return <p className="form-warn" role="alert">{adminText().people.qrFailed}</p>
   return image ? <img className={s.qr} src={image} alt={adminText().people.qr} width="240" height="240" /> : <span className={s.qr} />
 }

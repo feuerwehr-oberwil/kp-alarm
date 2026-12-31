@@ -172,8 +172,10 @@ async def add_absence(db: AsyncSession, member: Member, body: AbsenceIn) -> None
     if body.to <= datetime.now(UTC):
         raise Refusal(status.HTTP_422_UNPROCESSABLE_CONTENT, "absence_over", "Diese Abwesenheit ist schon vorbei")
     await hold(db, member)
-    mine = await db.execute(select(Absence.id).where(Absence.person_id == member.person.id))
-    if len(mine.all()) >= MAX_ABSENCES:
+    mine = (await db.scalars(select(Absence).where(Absence.person_id == member.person.id))).all()
+    if any(a.starts_at == body.from_ and a.ends_at == body.to for a in mine):
+        return  # sent again after a lost answer
+    if len(mine) >= MAX_ABSENCES:
         raise Refusal(status.HTTP_409_CONFLICT, "too_many_absences", "Zu viele Abwesenheiten")
     db.add(Absence(person_id=member.person.id, starts_at=body.from_, ends_at=body.to))
     await db.flush()

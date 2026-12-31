@@ -237,3 +237,5 @@ button.pill > :last-child { width: 14px; height: 14px; }
   font: var(--fw-medium) var(--fs-2)/var(--lh-2) var(--body); }
 .bar .call { flex: 1; min-width: 0; background: none; }
 .bar > :last-child { color: inherit; }
+.notLoaded > :global(.form-warn-text) { min-width: 9em; }
+.notLoaded > button { display: flex; align-items: center; gap: 6px; }

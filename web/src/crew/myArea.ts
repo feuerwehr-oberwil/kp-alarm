@@ -17,6 +17,8 @@ export interface AreaState {
   home: HomeArea | null
   /** drawn by the member; null = the station's */
   own: Area | null
+  /** the station did not say its boundary: `home` is the one of before, or missing */
+  unread?: true
 }
 
 export async function readArea(api: CrewApi, version: string | null): Promise<AreaState> {
@@ -28,7 +30,7 @@ export async function readArea(api: CrewApi, version: string | null): Promise<Ar
     await idbSet(HOME, home)
     return { home, own }
   } catch (e) {
-    return { home: e instanceof ApiError && e.status === 404 ? null : kept, own }
+    return e instanceof ApiError && e.status === 404 ? { home: null, own } : { home: kept, own, unread: true }
   }
 }
 

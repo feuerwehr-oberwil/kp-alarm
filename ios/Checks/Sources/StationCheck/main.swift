@@ -13,7 +13,7 @@ let port = UInt16(CommandLine.arguments[1])!
 var session: Data?, notes: Data?
 var owes: [Bool] = []
 var changes = 0
-let proxy = StationProxy(folder: URL(fileURLWithPath: CommandLine.arguments[2]), vault: .init(read: { session }, write: { session = $0 }), notes: .init(read: { notes }, write: { notes = $0 }), kind: "right", plainHTTP: true)
+let proxy = StationProxy(folder: URL(fileURLWithPath: CommandLine.arguments[2]), vault: .init(read: { session }, write: { session = $0 }), notes: .init(read: { notes }, write: { notes = $0 }), kind: "right", plainHTTP: true, wakes: (0.6, 0.1))
 proxy.onCrew = { changes += 1 }
 proxy.onOwed = { owes.append($0) }
 
