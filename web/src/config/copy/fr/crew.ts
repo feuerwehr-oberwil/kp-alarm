@@ -134,7 +134,6 @@ export const crewCopy: Localizable<CrewCopy> = {
       manual: 'Réglé par toi',
       manualUntil: 'Jusqu’à {when}',
       absence: 'Prévu, jusqu’à {when}',
-      default: 'Tant que tu ne dis rien d’autre',
       ahead: 'Absent du {from} au {to}',
       aheadDay: 'Absent le {from}',
       choice: 'Ton statut',
@@ -163,6 +162,7 @@ export const crewCopy: Localizable<CrewCopy> = {
       order: 'La fin doit être après le début.',
       saved: 'Absence prévue',
       note: 'Les alarmes d’intervention sonnent toujours, même quand tu es absent.',
+      still: 'Les alarmes d’intervention sonnent quand même.',
     },
     alarm: {
       alarmGroups: 'Groupes d’alarme · disponibles / total',
@@ -196,6 +196,7 @@ export const crewCopy: Localizable<CrewCopy> = {
       endTitle: 'Terminer l’alarme pour tous?',
       endAsk: 'Aucun téléphone ne sonnera plus pour elle.',
       reopened: 'Pas terminée: l’alarme a changé. Regarde-la encore une fois.',
+      notSent: 'Pas encore envoyé.',
       unsent: 'Le téléphone continue d’essayer.',
       unsentBrowser: 'Laisse cette page ouverte.',
       refused: 'Les pompiers n’ont pas accepté ta réponse. Réponds encore une fois.',

@@ -85,7 +85,8 @@ it('shows an answer that still waits as given and not sent yet', async () => {
   Object.assign(phone, { alarms: [received('A', { answer: 'coming' })], waiting: 1 })
   render(<CrewApp />)
   fireEvent.click((await screen.findAllByText('Alarm A'))[0])
-  await screen.findByText('Du kommst – noch nicht gesendet')
+  await screen.findByText('Du kommst')
+  screen.getByText('Noch nicht gesendet.')
   expect(screen.queryByText(/nicht angenommen/)).toBeNull()
 })
 

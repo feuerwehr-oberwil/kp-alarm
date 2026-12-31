@@ -135,7 +135,6 @@ export const crewCopy = {
       manual: 'Von dir eingestellt',
       manualUntil: 'Bis {when}',
       absence: 'Geplant, bis {when}',
-      default: 'Solange du nichts anderes sagst',
       ahead: 'Abwesend ab {from} bis {to}',
       aheadDay: 'Abwesend am {from}',
       choice: 'Dein Status',
@@ -164,6 +163,7 @@ export const crewCopy = {
       order: 'Das Ende muss nach dem Anfang liegen.',
       saved: 'Abwesenheit geplant',
       note: 'Einsatzalarme klingeln immer, auch wenn du abwesend bist.',
+      still: 'Einsatzalarme klingeln trotzdem.',
     },
     alarm: {
       alarmGroups: 'Alarmgruppen · verfügbar / gesamt',
@@ -197,6 +197,7 @@ export const crewCopy = {
       endTitle: 'Alarm für alle beenden?',
       endAsk: 'Danach klingelt kein Telefon mehr dafür.',
       reopened: 'Nicht beendet: Der Alarm hat sich geändert. Bitte schau ihn nochmals an.',
+      notSent: 'Noch nicht gesendet.',
       unsent: 'Das Telefon versucht es weiter.',
       unsentBrowser: 'Lass diese Seite offen.',
       refused: 'Die Feuerwehr hat deine Antwort nicht angenommen. Bitte antworte nochmals.',

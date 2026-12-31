@@ -51,41 +51,42 @@
 /* ── «Meine Seite» ─────────────────────────────────────────────────────────────────────────── */
 /* one ground under the map's veil, its wash and the cards: no seam where the map ends */
 .home { background: var(--map-bg); }
-/* the town with the status over it; the wash keeps the words readable on any map */
+/* the town with the status over it; the words at both ends have a ground of their own */
 .town { position: relative; flex: none; min-height: clamp(300px, 46dvh, 400px); box-sizing: border-box; padding: calc(var(--safe-top) + var(--sp-3)) var(--head-pad-x) var(--sp-4);
   display: flex; flex-direction: column; overflow: hidden; background: var(--map-bg); }
-.town::after {
-  content: ''; position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(color-mix(in srgb, var(--map-bg) 88%, transparent), transparent 24%, transparent 74%, var(--map-bg) 83%);
-}
+/* it fades out at the sides, where the names of other places would be cut */
+.town::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(90deg, var(--map-bg), transparent 11%, transparent 89%, var(--map-bg)); }
+.townBare::after { content: none; }
 .townAway { filter: saturate(.4); }
 .townHead, .townFoot { position: relative; z-index: 1; display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-2); }
 .townHead { align-items: center; }
+/* no place name shows through the name and the buttons */
+.townHead::before { content: ''; position: absolute; z-index: -1; inset: -100vh calc(-1 * var(--head-pad-x)) calc(-1 * var(--sp-4)); background: linear-gradient(var(--map-bg) calc(100% - var(--sp-5)), transparent); }
+.townBare .townHead::before { content: none; }
 /* between the words: the member's area lies in here */
 .townFree { flex: 1 0 120px; margin: var(--sp-3) 0; }
 .townTools { display: flex; align-items: center; gap: var(--sp-2); margin-left: auto; }
 /* no map: as high as the words */
 .townBare { min-height: 0; gap: var(--sp-5); }
-.townBare::after { content: none; }
 .townFoot { flex-direction: column; }
-/* large text makes the words higher than the wash: no place name shows through them */
-.townFoot::before { content: ''; position: absolute; z-index: -1; inset: calc(var(--tap) / 2) calc(-1 * var(--head-pad-x)) calc(-1 * var(--sp-4)); background: linear-gradient(transparent, var(--map-bg) var(--sp-6)); }
+/* no place name shows through the words */
+.townFoot::before { content: ''; position: absolute; z-index: -1; inset: 0 calc(-1 * var(--head-pad-x)) calc(-1 * var(--sp-4)); background: linear-gradient(transparent, var(--map-bg) var(--sp-6)); }
 .townBare .townFoot::before { content: none; }
 .townFoot > * { max-width: 100%; }
 .townFoot p { margin: 0; color: var(--ink-dim); overflow-wrap: break-word; }
 /* the size of any other choice; green while the member is available, no colour while away */
 .townFoot > [role='group'] { align-self: flex-start; background: var(--surface); --sel: var(--green-fill); --on-sel: var(--on-fill); }
 .townAway .townFoot > [role='group'] { --sel: var(--ink); --on-sel: var(--surface); }
-.name { flex: 1 1 40%; min-width: 0; margin: 0; font: var(--fw-bold) var(--fs-3)/1.3 var(--body); overflow: hidden;
+/* a long name goes on between its words, never inside one that fits */
+.name { flex: 1 1 40%; hyphens: manual; min-width: 0; margin: 0; font: var(--fw-bold) var(--fs-3)/1.3 var(--body); overflow: hidden;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
-.pill { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; min-height: 32px; padding: 0 var(--sp-3); border-radius: var(--r-pill);
-  background: var(--surface); font: var(--fw-bold) var(--fs-1) var(--body); }
+/* the shape of the settings button beside it: same height, corners and edge */
+.pill { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; box-sizing: border-box; min-height: var(--tap); padding: 0 var(--sp-3);
+  border: 1px solid var(--glass-edge); border-radius: var(--r-ctl); background: var(--surface); font: var(--fw-bold) var(--fs-1) var(--body); }
 .pill svg { width: 16px; height: 16px; }
-button.pill { min-height: var(--tap); border: 0; }
-button.pill > :last-child { width: 14px; height: 14px; }
 .pillOk { color: var(--green-strong); }
 .pillWarn { color: var(--amber-strong); }
-.pillBad { background: var(--red-fill); color: var(--on-fill); }
+.pillBad { border-color: var(--red-fill); background: var(--red-fill); color: var(--on-fill); }
 /* a planned absence, under the status */
 .ahead { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--ink); text-align: left; font: var(--fw-bold) var(--fs-2)/1.3 var(--body); }
 .ahead svg { flex: none; width: 18px; height: 18px; color: var(--ink-dim); }
@@ -107,7 +108,7 @@ button.pill > :last-child { width: 14px; height: 14px; }
 .callUnsent > svg:first-child, .callUnsent small { color: var(--amber-strong); }
 /* the button goes under the words before they get narrow */
 .noteCard { flex-wrap: wrap; }
-.noteCard > span { flex: 1 1 160px; }
+.noteCard > span { flex: 1 1 220px; }
 .noteCard > :global(.ip-btn) { margin-left: auto; }
 .noteWarn { box-shadow: inset 0 0 0 2px var(--amber); }
 .noteBad { box-shadow: inset 0 0 0 2px var(--red); }
@@ -206,6 +207,7 @@ button.pill > :last-child { width: 14px; height: 14px; }
 .said > svg { flex: none; width: 24px; height: 24px; }
 .said > button { margin-left: auto; }
 .said > span { flex: 1 1 9em; min-width: 0; display: flex; flex-direction: column; }
+.said b { display: block; }
 .said strong { font: var(--fw-heavy) var(--fs-4)/1.25 var(--body); }
 .saidComing { box-shadow: inset 0 0 0 2px var(--green); }
 .saidComing > svg, .saidComing strong { color: var(--green-strong); }

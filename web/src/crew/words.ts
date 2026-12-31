@@ -47,10 +47,11 @@ export function untilWord(at: string, now: number): string {
   return isMidnight(d) ? dayWord(addDays(d, -1)) : when(at, now)
 }
 
-/** The line under «Verfügbar» / «Abwesend». `own`: the member drew an area of their own. */
+/** Why it is «Verfügbar» / «Abwesend», '' where nothing was said. `own`: the member drew an area of their own. */
 export function statusLine(status: CrewStatus, own: boolean, now: number): string {
   const C = crewText().status
   const why = statusWhy(status)
+  if (why === 'default') return ''
   if (own && why === 'areaIn') return C.ownIn
   if (own && why === 'areaOut') return C.ownOut
   return fillTemplate(C[why], { when: status.until ? untilWord(status.until, now) : '' })

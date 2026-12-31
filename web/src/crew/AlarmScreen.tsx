@@ -130,8 +130,8 @@ export function AlarmScreen({ alarm, other, onOther, onSeen, onBack, onAnswer }:
           <div className={cx(s.said, alarm.unsent ? s.saidUnsent : alarm.answer === 'coming' && s.saidComing)} role="status">
             <Icon id={answerLook(alarm).icon} />
             <span>
-              <strong>{answerLook(alarm).text}</strong>
-              {alarm.unsent && <small>{phone ? C.unsent : C.unsentBrowser}</small>}
+              <strong>{alarm.answer === 'coming' ? C.youCome : C.youDont}</strong>
+              {alarm.unsent && <small><b>{C.notSent}</b>{phone ? C.unsent : C.unsentBrowser}</small>}
             </span>
             {open && <Button size="lg" onClick={() => setChanging(true)}>{C.change}</Button>}
           </div>
