@@ -11,7 +11,7 @@
 .body { display: flex; flex-direction: column; gap: var(--sp-4); padding: 0 var(--head-pad-x); }
 .pageTitle { margin: 0; font: var(--fw-heavy) var(--fs-5)/var(--lh-5) var(--body); overflow-wrap: break-word; }
 .lead { margin: 0; font-size: var(--fs-3); line-height: var(--lh-3); color: var(--ink-dim); overflow-wrap: break-word; }
-.stack { display: flex; flex-direction: column; gap: var(--sp-3); }
+.stack { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; margin: 0; padding: 0; border: 0; }
 .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2) var(--sp-3); }
 .pad { padding: var(--sp-3) var(--sp-4); }
 .good { color: var(--green-strong); font-weight: var(--fw-bold); }

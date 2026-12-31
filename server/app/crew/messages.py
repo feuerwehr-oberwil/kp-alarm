@@ -90,13 +90,16 @@ async def _left(db: AsyncSession, group_keys: list[str]) -> list[str]:
 
 async def write(db: AsyncSession, author: Member | Program, body: MessageIn) -> MessageSentOut:
     """Store a message with a push for each of its people (outbox.py), none for a ``quiet`` one.
-    A program's ``external_ref`` again gives the message it already made, also for two calls at once."""
+    A program's ``external_ref`` again gives the message it already made, also for two calls at once. An officer's
+    ``operation_id`` does the same: it is the id of the message."""
     program = author if isinstance(author, Program) else None
     writer = author.person.id if isinstance(author, Member) else None
     if program is None and (body.external_ref or body.person_external_ids):
         raise Refusal(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid", "external_ref und person_external_ids sind für Programme"
         )
+    if program and body.operation_id:
+        raise Refusal(status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid", "operation_id ist für Offiziere")
     if program and not program.asks and body.choices:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Dieser Schlüssel stellt keine Fragen")
     if program is not None:
@@ -104,12 +107,14 @@ async def write(db: AsyncSession, author: Member | Program, body: MessageIn) -> 
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "external_ref fehlt")
         if done := await _by_ref(db, program, body.external_ref):
             return await _made_before(db, done)
+    elif done := await _by_operation(db, writer, body.operation_id):
+        return await _made_before(db, done, await _left(db, body.group_keys))
     else:
         write_limiter.check(str(writer))
     who, unknown = await _recipients(db, body)
     if not who:
         raise Refusal(status.HTTP_422_UNPROCESSABLE_CONTENT, "nobody", "Niemand empfängt diese Mitteilung")
-    message_id = uuid.uuid4()
+    message_id = body.operation_id or uuid.uuid4()
     stmt = insert(Message).values(
         id=message_id,
         program=program.name if program else None,
@@ -124,9 +129,12 @@ async def write(db: AsyncSession, author: Member | Program, body: MessageIn) -> 
     made = await db.execute(stmt.on_conflict_do_nothing().returning(Message.id))
     if made.scalar_one_or_none() is None:
         # A call with the same reference was faster. The insert waited for its end.
-        done = await _by_ref(db, program, body.external_ref)
+        if program is None:
+            done = await _by_operation(db, writer, body.operation_id)
+        else:
+            done = await _by_ref(db, program, body.external_ref)
         assert done is not None  # noqa: S101 – nothing else can conflict
-        return await _made_before(db, done)
+        return await _made_before(db, done, [] if program else await _left(db, body.group_keys))
     await db.execute(insert(MessagePerson), [{"message_id": message_id, "person_id": p} for p in sorted(who)])
     if not body.quiet:
         said = dict.fromkeys(who - {writer}, outbox.Words(body.title, body.text))
@@ -158,8 +166,17 @@ async def _by_ref(db: AsyncSession, program: Program | None, external_ref: str |
     return (await db.execute(mine)).scalar_one_or_none()
 
 
-async def _made_before(db: AsyncSession, message: Message) -> MessageSentOut:
-    return MessageSentOut(id=message.id, recipients=len((await _rows(db, message.id)).all()), unknown=message.unknown)
+async def _by_operation(db: AsyncSession, writer: uuid.UUID | None, operation_id: uuid.UUID | None) -> Message | None:
+    if operation_id is None or (message := await db.get(Message, operation_id)) is None:
+        return None
+    if message.author_id != writer:
+        raise Refusal(status.HTTP_409_CONFLICT, "invalid", "operation_id gehört zu einer anderen Mitteilung")
+    return message
+
+
+async def _made_before(db: AsyncSession, message: Message, left: list[str] | None = None) -> MessageSentOut:
+    recipients = len((await _rows(db, message.id)).all())
+    return MessageSentOut(id=message.id, recipients=recipients, unknown=message.unknown, left=left or [])
 
 
 async def _rows(db: AsyncSession, message_id: uuid.UUID) -> Result[MessagePerson, str]:

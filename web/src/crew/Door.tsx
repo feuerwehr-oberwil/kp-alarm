@@ -1,7 +1,8 @@
 // The way in: the personal link of the station (`/crew#<invite>`, by mail or as a QR code). ⚠️ The invite
 // works once and only a tap uses it: a mail scanner opens links too.
-import { lazy, Suspense, useState } from 'react'
+import { useState } from 'react'
 import { Button } from '../components/Button'
+import { later, Safely } from '../components/Later'
 import { NoticePage } from '../components/NoticePage'
 import { Splash } from '../components/Splash'
 import { brand } from '../config/brand'
@@ -18,7 +19,7 @@ import { byMail, LinkByMail } from './LinkByMail'
 import { appLink, incomingInvite, inviteIn, personalLink } from './start'
 import s from './Crew.module.css'
 
-const StationScan = lazy(() => import('../native/StationScan').then((m) => ({ default: m.StationScan })))
+const StationScan = later(() => import('../native/StationScan').then((m) => m.StationScan))
 
 /** The store that this device can use; both where it is no phone. */
 const isAndroid = /android/i.test(navigator.userAgent)
@@ -129,8 +130,7 @@ function LinkField({ onInvite }: { onInvite: (invite: string) => void }) {
     setWrong(!invite)
     if (invite) onInvite(invite)
   }
-  if (scanning) return <Suspense><StationScan accepts={(link) => !!inviteIn(link)} onCode={take} onBack={() => setScanning(false)} onPaste={() => setScanning(false)} /></Suspense>
-  return (
+  const typed = (
     <form className={s.stack} onSubmit={(e) => { e.preventDefault(); take(text) }}>
       <label className="ip-field">
         <span>{C.link}</span>
@@ -138,7 +138,13 @@ function LinkField({ onInvite }: { onInvite: (invite: string) => void }) {
       </label>
       {wrong && <p className="form-warn form-warn-compact" role="alert"><Icon id="warn" /><span className="form-warn-text">{C.linkWrong}</span></p>}
       <Button type="submit" variant="primary" size="lg" block disabled={!text.trim()}>{C.linkGo}</Button>
-      <Button size="lg" block onClick={() => setScanning(true)}><Icon id="scan" />{C.linkScan}</Button>
+      {!scanning && <Button size="lg" block onClick={() => setScanning(true)}><Icon id="scan" />{C.linkScan}</Button>}
     </form>
+  )
+  if (!scanning) return typed
+  return (
+    <Safely failed={<><p className="form-warn" role="alert">{words().broken}</p>{typed}</>}>
+      <StationScan accepts={(link) => !!inviteIn(link)} onCode={take} onBack={() => setScanning(false)} onPaste={() => setScanning(false)} />
+    </Safely>
   )
 }

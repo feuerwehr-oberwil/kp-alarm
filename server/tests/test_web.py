@@ -43,6 +43,7 @@ async def test_the_built_pages_and_nothing_beside_them(tmp_path):
         assert "immutable" in (await c.get("/assets/a.js")).headers["cache-control"]
         assert "secret" not in (await c.get("/%2e%2e/secret")).text
         assert (await c.get("/api/nothing")).status_code == 404
+        assert (await c.get("/assets/of-an-older-build.js")).status_code == 404
     policy = web._policy(root)
     assert "'sha256-" in policy and "'unsafe-inline'" not in policy.split("style-src")[0]
 

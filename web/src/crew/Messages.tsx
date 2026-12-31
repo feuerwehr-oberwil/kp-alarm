@@ -1,6 +1,6 @@
 // «Mitteilungen»: what the station and its officers write, with the choices as buttons in the row. An officer
 // also writes here and reads the answers.
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '../components/Button'
 import { Chip } from '../components/Chip'
 import { EmptyState } from '../components/EmptyState'
@@ -8,6 +8,7 @@ import { ListCard, ListRow } from '../components/ListRow'
 import { OnOff } from '../components/Segmented'
 import { ShellLoader } from '../components/ShellLoader'
 import { crewText } from '../config/copy'
+import { ApiError } from '../lib/api'
 import { fillTemplate } from '../lib/format'
 import { Icon } from '../lib/icons'
 import { Sheet } from '../lib/overlays'
@@ -15,6 +16,7 @@ import { toast } from '../lib/ui'
 import type { CrewMessage } from './types'
 import { attempt, useCrew } from './context'
 import { CrewPage } from './CrewPage'
+import { keepMessage, keptMessage, messageSent, triedAs, tryOf, withoutTry, type MessageDraft } from './messageDraft'
 import { when } from './words'
 import { useFetched } from './useFetched'
 import s from './Crew.module.css'
@@ -78,22 +80,38 @@ export function MessagesScreen({ onBack }: { onBack: () => void }) {
 export function WriteSheet({ onClose, onSent }: { onClose: () => void; onSent: () => Promise<void> }) {
   const { api } = useCrew()
   const groups = useFetched(api.messageGroups)
-  const [to, setTo] = useState<readonly string[]>([])
-  const [title, setTitle] = useState('')
-  const [text, setText] = useState('')
-  const [question, setQuestion] = useState(false)
+  const [draft, setDraft] = useState(keptMessage)
+  const { title, text, question } = draft
+  // A group can be gone since the words were kept. ⚠️ Words that may have arrived go again to the same groups: to others
+  // they would be a second message.
+  const to = triedAs(draft) ? draft.to : draft.to.filter((key) => groups.data?.some((g) => g.key === key) ?? true)
+  const change = (next: MessageDraft) => { setDraft(next); keepMessage(next) }
   const [busy, setBusy] = useState(false)
+  /** the answer of a sheet that somebody closed does not close the next one */
+  const closed = useRef(false)
+  useEffect(() => { closed.current = false; return () => { closed.current = true } }, [])
   const C = crewText().messages
   const missing = !to.length ? C.needTo : !title.trim() ? C.needTitle : ''
   const send = async () => {
     setBusy(true)
+    const { sent, id } = tryOf({ ...draft, to })
+    change(sent)
     const ok = await attempt(async () => {
-      const { recipients, left = [] } = await api.send({ title: title.trim(), text: text.trim(), group_keys: [...to], choices: question ? C.choices : [] })
+      const { recipients, left = [] } = await api.send({ operation_id: id, title: title.trim(), text: text.trim(), group_keys: [...to], choices: question ? C.choices : [] })
+        .catch((e: unknown) => {
+          // the station does not take this message, so it did not go out. Who may not write now says nothing about before
+          if (e instanceof ApiError && [400, 409, 422].includes(e.status)) {
+            setDraft(withoutTry(sent, id))
+            keepMessage(withoutTry(keptMessage(), id))
+          }
+          throw e
+        })
       toast([fillTemplate(C.sent, { n: recipients }), left.length > 0 && fillTemplate(C.left, { names: left.join(', ') })].filter(Boolean).join('. '), { tone: 'success' })
     })
     setBusy(false)
     if (!ok) return
-    onClose()
+    messageSent(id)
+    if (!closed.current) onClose()
     await onSent()
   }
   return (
@@ -104,21 +122,21 @@ export function WriteSheet({ onClose, onSent }: { onClose: () => void; onSent: (
           <Button variant="primary" size="lg" block disabled={busy || !!missing} onClick={() => void send()}>{C.send}</Button>
         </div>
       )}>
-      <div className={s.stack}>
+      <fieldset disabled={busy} className={s.stack}>
         <div role="group" aria-label={C.to} className="ip-field">
           <span aria-hidden>{C.to}</span>
           <div className={s.choices}>
             {!groups.data && !groups.failed && <ShellLoader />}
             {groups.failed && <p className="form-warn" role="alert">{crewText().offline}</p>}
             {groups.data?.map((g) => (
-              <Chip key={g.key} selected={to.includes(g.key)} onClick={() => setTo(to.includes(g.key) ? to.filter((k) => k !== g.key) : [...to, g.key])}>{g.name} · {g.people}</Chip>
+              <Chip key={g.key} selected={to.includes(g.key)} onClick={() => change({ ...draft, to: to.includes(g.key) ? to.filter((k) => k !== g.key) : [...to, g.key] })}>{g.name} · {g.people}</Chip>
             ))}
           </div>
         </div>
-        <label className="ip-field"><span>{C.subject}</span><input value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} /></label>
-        <label className="ip-field"><span>{C.text}</span><textarea className="ip-textarea" rows={4} value={text} maxLength={4000} onChange={(e) => setText(e.target.value)} /></label>
-        <div className={s.row}><span>{C.question}</span><OnOff ariaLabel={C.question} value={question} onChange={setQuestion} /></div>
-      </div>
+        <label className="ip-field"><span>{C.subject}</span><input value={title} maxLength={200} onChange={(e) => change({ ...draft, title: e.target.value })} /></label>
+        <label className="ip-field"><span>{C.text}</span><textarea className="ip-textarea" rows={4} value={text} maxLength={4000} onChange={(e) => change({ ...draft, text: e.target.value })} /></label>
+        <div className={s.row}><span>{C.question}</span><OnOff ariaLabel={C.question} value={question} onChange={(yes) => change({ ...draft, question: yes })} /></div>
+      </fieldset>
     </Sheet>
   )
 }
