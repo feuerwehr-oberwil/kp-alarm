@@ -802,6 +802,21 @@ class CrewTest {
         assertNull(alarm("a")!!.answer)
     }
 
+    @Test fun `somebody switched the screen off while it rang, and the next alarm takes the page`() {
+        val power = shadowOf(context.getSystemService(android.os.PowerManager::class.java))
+        power.turnScreenOn(true)
+        receive(push(id = "a", title = "Brand"))
+        val screen = Robolectric.buildActivity(CrewScreen::class.java).setup()
+        screen.stop()
+        // lit again before the page hears of the next one
+        receive(push(id = "b", title = "Wasser"))
+        assertEquals("Wasser", line(screen.get(), R.id.crew_title))
+        screen.restart().start().resume()
+        screen.get().onUserInteraction()
+        receive(push(id = "c", title = "Rauch"))
+        assertEquals("under a finger it stays", "Wasser", line(screen.get(), R.id.crew_title))
+    }
+
     @Test fun `a test rings one round`() {
         receive(push("test"))
         val service = play()

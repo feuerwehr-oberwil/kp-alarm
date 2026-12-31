@@ -152,13 +152,15 @@ object CrewAlarms {
 
     /** [push] null = the general alarm. A [test] has one round. */
     private fun ring(context: Context, push: CrewPush?, now: Long, test: Boolean = push != null && CrewStore.alarm(context, push.id)?.test == true) {
+        // ⚠️ asked first: the notice of the one before can light the screen
+        val dark = !context.getSystemService(PowerManager::class.java).isInteractive
         // the one before ends here and stays as a notice
         quiet(context)
         val lasts = if (test) RING_MS else RINGS_MS
         val ring = CrewRinging(UUID.randomUUID().toString(), push?.id.orEmpty(), push?.rev ?: 0, push?.r, now, SystemClock.elapsedRealtime() + lasts + SPARE_MS, CrewStore.boot(context))
         CrewStore.ring(context, ring)
         // still open from the alarm before: Android does not start it again, and its buttons must answer this one
-        CrewScreen.rings(context)
+        CrewScreen.rings(dark)
         channels(context)
         CrewRing.raise(context)
         // ends the ring also when Android ends this app meanwhile

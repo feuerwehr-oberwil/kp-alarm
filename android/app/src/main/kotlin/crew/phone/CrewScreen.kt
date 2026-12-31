@@ -11,7 +11,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.PowerManager
 import android.text.format.DateFormat
 import android.view.View
 import android.view.WindowManager
@@ -28,6 +27,8 @@ class CrewScreen : Activity() {
     private var other: CrewAlarm? = null
     /** the alarm whose answer the member wants to change: its buttons are back */
     private var changes: String? = null
+    /** the screen went off or another page came, and nobody touched this one since */
+    private var left = false
 
     /** The big words have their place on every phone: larger than this they push each other off the screen. */
     override fun attachBaseContext(base: Context) {
@@ -158,6 +159,9 @@ class CrewScreen : Activity() {
         else lock.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() { override fun onDismissSucceeded() { go() } })
     }
 
+    override fun onStop() { super.onStop(); left = true }
+    override fun onUserInteraction() { left = false }
+
     override fun onDestroy() {
         super.onDestroy()
         main.removeCallbacksAndMessages(null)
@@ -173,10 +177,9 @@ class CrewScreen : Activity() {
         /** an answer usually needs less to reach the station */
         private const val SEND_MS = 3_000L
         private var shown: CrewScreen? = null
-        /** A ring begins. Whoever it wakes sees the alarm that rings, not an older one on the dark phone, or one that has its answer. */
-        fun rings(context: Context) {
-            val dark = !context.getSystemService(PowerManager::class.java).isInteractive
-            shown?.let { it.runOnUiThread { if (!it.isFinishing) { if (dark || it.answered()) { it.alarm = null; it.changes = null }; it.draw() } } }
+        /** A ring begins. Whoever it wakes sees the alarm that rings, not an older one on the [dark] phone, or one that has its answer. */
+        fun rings(dark: Boolean) {
+            shown?.let { it.runOnUiThread { if (!it.isFinishing) { if (dark || it.left || it.answered()) { it.alarm = null; it.changes = null }; it.draw() } } }
         }
         /** Something about the alarms changed. */
         fun renew() { shown?.let { it.runOnUiThread { if (!it.isFinishing) it.draw() } } }
