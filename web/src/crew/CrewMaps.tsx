@@ -2,6 +2,7 @@
 // never wait for it.
 import { useEffect, useMemo, useState, type RefObject } from 'react'
 import type { MultiPolygon } from 'geojson'
+import type { StyleSpecification } from 'maplibre-gl'
 import Map, { Layer, Marker, Source, type MapRef } from 'react-map-gl/maplibre'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import '../lib/maplibreWorker'
@@ -50,13 +51,20 @@ export function AreaMap({ area }: { area: MultiPolygon }) {
 /** All but the area, to lay a veil over it. */
 const outsideOf = (area: MultiPolygon) => ({ type: 'Polygon' as const, coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]], ...area.coordinates.map((p) => p[0])] })
 
+/** The map with each place name whole: clear for a place in the area, pale for one outside. */
+function namesOf(night: boolean, area: MultiPolygon): StyleSpecification {
+  const style = mapStyle(night)
+  return { ...style, layers: style.layers.map((l) => (l.type === 'symbol' ? { ...l, paint: { ...l.paint, 'text-opacity': ['case', ['within', area], 1, 0.4] } } : l)) }
+}
+
 /** The member's area behind the status: green while available, grey while away. The map is clear in it, with the place
- *  names, and pale around it. `free` is the part of it that no words
- *  cover: the area always fits in there. */
+ *  names, and pale around it. `free` is the part of it that no words cover: the area always fits in there. */
 export function TownMap({ area, available, free }: { area: MultiPolygon; available: boolean; free: RefObject<HTMLElement | null> }) {
   const [map, setMap] = useState<MapRef | null>(null)
   const night = useNightTheme()
-  const style = useMemo(() => mapStyle(night), [night])
+  const style = useMemo(() => namesOf(night, area), [night, area])
+  // veil and border lie under the names
+  const names = style.layers.find((l) => l.type === 'symbol')?.id
   const outside = useMemo(() => outsideOf(area), [area])
   const box = useMemo(() => boundsOf(area), [area])
   const color = available ? themeToken('--green-strong', '#0f6a37') : themeToken('--ink-faint', '#556071')
@@ -78,11 +86,11 @@ export function TownMap({ area, available, free }: { area: MultiPolygon; availab
     <Map ref={setMap} initialViewState={{ bounds: box }} mapStyle={style}
       locale={mapLocale()} interactive={false} attributionControl={false} style={FILL}>
       <Source id="outside" type="geojson" data={outside}>
-        <Layer id="outside-veil" type="fill" paint={{ 'fill-color': themeToken('--map-bg', '#e9eef0'), 'fill-opacity': 0.62 }} />
+        <Layer id="outside-veil" type="fill" beforeId={names} paint={{ 'fill-color': themeToken('--map-bg', '#e9eef0'), 'fill-opacity': 0.62 }} />
       </Source>
       <Source id="area" type="geojson" data={area}>
-        <Layer id="area-fill" type="fill" paint={{ 'fill-color': color, 'fill-opacity': 0.07 }} />
-        <Layer id="area-line" type="line" layout={{ 'line-join': 'round' }} paint={{ 'line-color': color, 'line-width': 2.5 }} />
+        <Layer id="area-fill" type="fill" beforeId={names} paint={{ 'fill-color': color, 'fill-opacity': 0.07 }} />
+        <Layer id="area-line" type="line" beforeId={names} layout={{ 'line-join': 'round' }} paint={{ 'line-color': color, 'line-width': 2.5 }} />
       </Source>
     </Map>
   )
