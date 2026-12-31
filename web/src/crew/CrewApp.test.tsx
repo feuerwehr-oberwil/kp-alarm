@@ -588,3 +588,34 @@ it('changes nothing until «Abwesend» knows until when, and takes «Verfügbar�
   fireEvent.click(screen.getByRole('button', { name: 'Verfügbar' }))
   await waitFor(() => expect(api.status).toHaveBeenCalledWith(expect.objectContaining({ available: true, until: null, source: 'manual' })))
 })
+
+it('the way back shows the start page where it was left, and a page opened again begins at its start', async () => {
+  phone.alarms = [received('old', { kind: 'ended' })]
+  render(<CrewApp />)
+  await home()
+  const scroller = () => screen.getByRole('main')
+  scroller().scrollTop = 420
+  past()
+  await screen.findByRole('heading', { name: 'Vergangene Alarme' })
+  expect(scroller().scrollTop).toBe(0)
+  scroller().scrollTop = 90
+  fireEvent.click(screen.getByRole('button', { name: 'Meine Seite' }))
+  await home()
+  expect(scroller().scrollTop).toBe(420)
+  past()
+  await screen.findByRole('heading', { name: 'Vergangene Alarme' })
+  expect(scroller().scrollTop).toBe(0)
+})
+
+it('the settings stand where they were left for the own area', async () => {
+  render(<CrewApp />)
+  await home()
+  fireEvent.click(screen.getByRole('button', { name: 'Einstellungen' }))
+  const row = await screen.findByRole('button', { name: 'Gebiet anpassen' })
+  screen.getByRole('main').scrollTop = 130
+  fireEvent.click(row)
+  await waitFor(() => expect(screen.queryByRole('heading', { name: 'Einstellungen' })).toBeNull())
+  act(() => { window.dispatchEvent(new Event('native-back', { cancelable: true })) })
+  await screen.findByRole('heading', { name: 'Einstellungen' })
+  expect(screen.getByRole('main').scrollTop).toBe(130)
+})

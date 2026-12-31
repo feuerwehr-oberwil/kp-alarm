@@ -28,6 +28,7 @@ import { readArea, watched } from './myArea'
 import { phoneReady, type PhoneReady } from './phoneReady'
 import { spanWords, statusLine, when } from './words'
 import { useFetched } from './useFetched'
+import { usePlace } from './usePlace'
 import s from './Crew.module.css'
 
 const TownMap = later(() => import('./CrewMaps').then((m) => m.TownMap))
@@ -44,6 +45,7 @@ export function Home({ onOpen, onAlarm, onPhone, onOrder }: { onOpen: (page: Pag
   const [saying, setSaying] = useState(false)
   const [writing, setWriting] = useState(false)
   const free = useRef<HTMLDivElement>(null)
+  const place = usePlace()
   const C = crewText()
   if (!me) return null
   const { status } = me
@@ -70,7 +72,7 @@ export function Home({ onOpen, onAlarm, onPhone, onOrder }: { onOpen: (page: Pag
   const word = <><Icon id={RINGING.includes(ready.is) ? 'bell' : 'bell-off'} />{pillWord(ready)}</>
 
   return (
-    <main className={s.home}>
+    <main ref={place} className={s.home}>
       <section className={cx(s.town, bare && s.townBare, !status.available && s.townAway)} aria-label={C.status[status.available ? 'available' : 'away']}>
         {shape && <Safely failed={null}><TownMap area={shape} available={status.available} free={free} /></Safely>}
         <header className={s.townHead}>
