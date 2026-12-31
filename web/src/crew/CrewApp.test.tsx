@@ -617,7 +617,13 @@ it('the settings stand where they were left for the own area', async () => {
   await waitFor(() => expect(screen.queryByRole('heading', { name: 'Einstellungen' })).toBeNull())
   act(() => { window.dispatchEvent(new Event('native-back', { cancelable: true })) })
   await screen.findByRole('heading', { name: 'Einstellungen' })
-  expect(screen.getByRole('main').scrollTop).toBe(130)
+  const page = screen.getByRole('main')
+  expect(page.scrollTop).toBe(130)
+  // the browser stands elsewhere while the page is short; a late row puts it right, but not after a touch
+  const late = async () => { page.scrollTop = 40; page.firstElementChild!.append(document.createElement('i')); await pause(); return page.scrollTop }
+  expect(await late()).toBe(130)
+  fireEvent.pointerDown(page)
+  expect(await late()).toBe(40)
 })
 
 /** runs, and the station has the answer */
