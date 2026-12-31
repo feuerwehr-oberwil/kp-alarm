@@ -329,7 +329,7 @@ export const crewCopy: Localizable<CrewCopy> = {
       leaveAsk: 'Discard the changes to the area?',
       leave: 'Discard',
     },
-    age: { now: 'As of {when}', offline: 'No connection · as of {when}', partial: 'No connection. List may be old.', refresh: 'Refresh' },
+    age: { now: 'As of {when}', offline: 'No connection · as of {when}', partial: 'Not everything loaded', refresh: 'Refresh' },
     ring: {
       testTitle: 'Test alarm',
       testText: 'This is only a test. Nobody has to come.',

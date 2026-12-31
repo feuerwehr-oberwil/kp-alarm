@@ -19,7 +19,7 @@ it.each([
   const state = { looks: 0, me: nothing, now: Date.now() }
   const crew = { phone: null, store: { get: () => state, subscribe: () => () => undefined }, api: { [path]: load } as unknown as CrewApi } as unknown as Crew
   render(<CrewContext value={crew}><Page onBack={() => undefined} /></CrewContext>)
-  expect((await screen.findByRole('alert')).textContent).toContain('Keine Verbindung')
+  expect((await screen.findByRole('alert')).textContent).toContain('nicht laden')
   expect(screen.queryByText(none)).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
   await screen.findByText(none)
