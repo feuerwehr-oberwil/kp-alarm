@@ -6,10 +6,7 @@ import WebKit
 class AppController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         for part in [NoHttp(), NoCookies(), NoWebView(), PageFiles(), PageShare(), StationPlugin(), CrewPhone()] as [CAPPlugin] { bridge?.registerPluginInstance(part) }
-        let swipe = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(back))
-        swipe.edges = .left
-        webView?.addGestureRecognizer(swipe)
-        webView?.scrollView.panGestureRecognizer.require(toFail: swipe)
+        if let webView { SwipeBack.start(on: webView) }
         largeText()
         NotificationCenter.default.addObserver(forName: UIContentSizeCategory.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.largeText() }
@@ -28,12 +25,6 @@ class AppController: CAPBridgeViewController {
         let script = "document.documentElement.style.webkitTextSizeAdjust = '\(Int(size))%'"
         webView?.configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView?.evaluateJavaScript(script)
-    }
-
-    /// The swipe from the left edge does what Android's back button does: the open layer or screen goes (web: useScreenBack).
-    @objc private func back(_ swipe: UIScreenEdgePanGestureRecognizer) {
-        guard swipe.state == .ended, swipe.translation(in: view).x > 60 else { return }
-        webView?.evaluateJavaScript("window.dispatchEvent(new Event('native-back', { cancelable: true }))")
     }
 
     #if DEBUG
@@ -57,8 +48,13 @@ class AppController: CAPBridgeViewController {
         own.mediaTypesRequiringUserActionForPlayback = given.mediaTypesRequiringUserActionForPlayback
         own.suppressesIncrementalRendering = given.suppressesIncrementalRendering
         own.setURLSchemeHandler(StationScheme(proxy: .shared, files: files), forURLScheme: InstanceDescriptorDefaults.scheme)
-        return WKWebView(frame: frame, configuration: own)
+        return PageView(frame: frame, configuration: own)
     }
+}
+
+/// Without the bar «‹ › Fertig» over the keyboard: it takes the room of a line, and a tap beside the field puts the keyboard away.
+private final class PageView: WKWebView {
+    override var inputAccessoryView: UIView? { nil }
 }
 
 extension StationProxy {
