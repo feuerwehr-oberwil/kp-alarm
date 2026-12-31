@@ -77,6 +77,11 @@ function Screens() {
     if (called.page) setPage(called.page)
     if (!looked || !waiting.includes(looked)) setLooking(called.id)
   }
+  // who is no officer any more sees nothing of others, also where it stands open
+  const officer = !!state.me?.officer
+  if (!officer && page === 'people') setPage('home')
+  if (!officer && ordering) setOrdering(false)
+  useLayoutEffect(() => { if (!officer) clearOverlays() }, [officer])
   const urgent = waiting.filter((a) => !aside.includes(a.id))
   const alarm = looked ?? urgent.at(0)
   if (alarm && !looked && (called?.n ?? 0) === heard) setLooking(alarm.id)
@@ -113,7 +118,7 @@ function Screens() {
       {/* what somebody was doing waits under the alarm – the test alarm of the set-up comes this way */}
       <Covered value={!!alarm}><div hidden={!!alarm}>
         {page === 'setup' && <Setup onDone={() => setPage('home')} />}
-        {ordering && page === 'home' && state.me?.officer && <Suspense><OrderAlarm onSee={(id) => { setOrdering(false); look(id) }} onClose={() => setOrdering(false)} /></Suspense>}
+        {ordering && page === 'home' && <Suspense><OrderAlarm onSee={(id) => { setOrdering(false); look(id) }} onClose={() => setOrdering(false)} /></Suspense>}
         {page === 'area' && state.me && <Suspense fallback={<Splash />}><AreaEditor onBack={() => void leave()} onSaved={closeArea} onDrawn={setDrawn} /></Suspense>}
         {page === 'settings' && state.me && <SettingsScreen onBack={() => setPage('home')} onArea={() => setPage('area')} />}
         {page === 'alarms' && <AlarmsScreen onBack={() => setPage('home')} onAlarm={look} />}

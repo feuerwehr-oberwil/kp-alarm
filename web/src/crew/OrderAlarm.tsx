@@ -13,16 +13,28 @@ import s from './Crew.module.css'
 
 /** `onSee`: opens who comes. ⚠️ It stays in the page under an alarm that comes meanwhile, so the form keeps its words. */
 export default function OrderAlarm({ onSee, onClose }: { onSee: (alarm: string) => void; onClose: () => void }) {
-  const { api, store } = useCrew()
+  const { api, store, state } = useCrew()
   const { data: form, failed } = useFetched(api.orderForm)
   const [sent, setSent] = useState<Sent | null>(null)
+  const [opening, setOpening] = useState(false)
+  /** the alarm could not be loaded; the result stays, and the button tries again */
+  const [missing, setMissing] = useState(false)
   const C = crewText()
   if (sent) {
+    const see = async () => {
+      setOpening(true)
+      await store.refresh()
+      setOpening(false)
+      const here = store.get().alarms.some((a) => a.id === sent.id)
+      setMissing(!here)
+      if (here) onSee(sent.id)
+    }
     const went = !['notLive', 'none'].includes(outcomeKey(sent.order))
     return (
       <Sheet open fit onClose={onClose} title={sent.title} footer={(
         <div className={s.sheetFoot}>
-          {went && <Button variant="primary" size="lg" block onClick={() => { void store.refresh().then(() => onSee(sent.id)) }}>{C.ring.see}</Button>}
+          {missing && !state.alarms.some((a) => a.id === sent.id) && <p className="form-warn" role="alert">{C.offline}</p>}
+          {went && <Button variant="primary" size="lg" block disabled={opening} onClick={() => void see()}>{C.ring.see}</Button>}
           <Button variant="quiet" block onClick={onClose}>{C.ring.done}</Button>
         </div>
       )}>
@@ -38,7 +50,7 @@ export default function OrderAlarm({ onSee, onClose }: { onSee: (alarm: string) 
   }
   return (
     <RingForm title={C.alarm.order} people={form.people} groups={form.groups} mode={form.mode} otherSystem={form.other_alarm_system}
-      post={api.order} askMode={async () => (await api.orderForm()).mode} onClose={onClose}
+      post={api.order} renew={api.orderForm} onClose={onClose}
       onSent={(done) => { setSent(done); void store.refresh() }} />
   )
 }

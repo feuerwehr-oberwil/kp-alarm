@@ -14,7 +14,7 @@ const people = [person('Anna', 'g1', true), person('Beat', 'g1', true), person('
 const said = { alarm_id: 'x', mode: 'live', phones: 2, without_phone: 0, not_on_list: 0, away: 1, repeated: false, outcome: 'all' } as const
 const post = vi.fn<Post>()
 const onSent = vi.fn()
-const show = (mode: Mode = 'live', otherSystem = '') => render(<RingForm title="Alarm auslösen" people={people} groups={groups} mode={mode} otherSystem={otherSystem} post={post} askMode={async () => mode} onSent={onSent} onClose={() => undefined} />)
+const show = (mode: Mode = 'live', otherSystem = '') => render(<RingForm title="Alarm auslösen" people={people} groups={groups} mode={mode} otherSystem={otherSystem} post={post} renew={async () => ({ mode, people })} onSent={onSent} onClose={() => undefined} />)
 const tap = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 
 beforeEach(() => { forgetOrders(); post.mockReset(); onSent.mockReset(); vi.mocked(confirmDialog).mockClear() })
@@ -80,8 +80,36 @@ it('keeps its words also when an alarm takes it off the screen without a close',
 })
 
 it('says that the station has no list yet, and offers no choice and no order', () => {
-  render(<RingForm title="Alarm auslösen" people={[]} groups={[]} mode="live" otherSystem="" post={post} askMode={async () => 'live'} onSent={onSent} onClose={() => undefined} />)
+  render(<RingForm title="Alarm auslösen" people={[]} groups={[]} mode="live" otherSystem="" post={post} renew={async () => ({ mode: 'live' as const, people: [] })} onSent={onSent} onClose={() => undefined} />)
   screen.getByText('Es gibt noch keine Personalliste.')
   expect(screen.queryByRole('button', { name: 'Nur Verfügbare' })).toBeNull()
   expect((screen.getByRole('button', { name: '0 Telefone alarmieren' }) as HTMLButtonElement).disabled).toBe(true)
+})
+
+it('asks for a first try without an answer also when nobody is available by now, under the same reference', async () => {
+  post.mockRejectedValueOnce(new ApiError(0, '')).mockResolvedValue({ ...said, repeated: true })
+  const form = (list: typeof people) => <RingForm title="Alarm auslösen" people={list} groups={groups} mode="live" otherSystem="" post={post} renew={async () => ({ mode: 'live', people: list })} onSent={onSent} onClose={() => undefined} />
+  const { rerender } = render(form(people))
+  tap('Nur Verfügbare')
+  tap('Gruppe 1 · 2 von 3')
+  tap('Nachalarm')
+  tap('2 Telefone alarmieren')
+  await screen.findByRole('alert')
+  rerender(form(people.map((p) => ({ ...p, available: false }))))
+  tap('Nochmals fragen')
+  await waitFor(() => expect(onSent).toHaveBeenCalled())
+  expect(post.mock.calls[1][0]).toEqual(post.mock.calls[0][0])
+})
+
+it('counts anew for the question after the server runs in another mode', async () => {
+  post.mockRejectedValueOnce(new ApiError(409, '', 'crew_sender_mode')).mockResolvedValue(said)
+  render(<RingForm title="Alarm auslösen" people={people} groups={groups} mode="shadow" otherSystem="" post={post} renew={async () => ({ mode: 'live', people: people.map((p) => ({ ...p, available: true })) })} onSent={onSent} onClose={() => undefined} />)
+  tap('Nur Verfügbare')
+  tap('Gruppe 1 · 2 von 3')
+  tap('Nachalarm')
+  tap('2 Telefone alarmieren')
+  await waitFor(() => expect(onSent).toHaveBeenCalled())
+  expect(vi.mocked(confirmDialog).mock.calls.map(([q]) => q.lead)).toEqual(['2 Telefone · 1 abwesend', '3 Telefone'])
+  // the server said that nothing went out, so there is no first try to ask for
+  expect(vi.mocked(confirmDialog).mock.calls[1][0].message).not.toContain('Der erste Versuch')
 })

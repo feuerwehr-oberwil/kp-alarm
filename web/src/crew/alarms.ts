@@ -39,6 +39,8 @@ export interface CrewAlarm {
   alarmGroups: AlarmGroup[] | null
   /** key of the group to call next: a hint by the station's own rule, null = none */
   nextGroup: string | null
+  /** of an alarm by hand, for an officer only */
+  delivery: ServerAlarm['delivery'] | null
 }
 
 /** As long as the station waits for an answer when nobody ends the alarm. The page needs it only without the station's word of now. */
@@ -97,6 +99,7 @@ export function mergeAlarms(station: StationWord, phone: readonly CrewPhoneAlarm
       coming: s?.coming ?? null,
       alarmGroups: s?.alarm_groups ?? null,
       nextGroup: s?.next_group ?? null,
+      delivery: s?.delivery ?? null,
     }
   }
   const ids = new Set([...station.alarms, ...phone].map((a) => a.id))

@@ -147,7 +147,7 @@ it('does not send an order twice that is still under way', async () => {
 
 it('asks again with the new mode when the server runs differently than shown, and sends what was confirmed', async () => {
   vi.mocked(apiPost).mockRejectedValueOnce(new ApiError(409, '', 'crew_sender_mode')).mockResolvedValue(said)
-  vi.mocked(apiGet).mockResolvedValue({ mode: 'live' })
+  vi.mocked(apiGet).mockImplementation(async (url) => (url.endsWith('/people') ? [] : { mode: 'live' }))
   compose('Lindenweg 3', 'shadow')
   expect(screen.getByText('Probebetrieb: Kein Telefon klingelt.')).toBeTruthy()
   await ring()

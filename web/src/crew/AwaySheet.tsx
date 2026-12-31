@@ -35,7 +35,7 @@ export function AwaySheet({ status, automatic, onClose }: { status: CrewStatus; 
 
   const change = async (act: () => Promise<CrewStatus>, close = true) => {
     setBusy(true)
-    const ok = await attempt(async () => store.setStatus(await act()))
+    const ok = await attempt(() => store.changeStatus(act))
     setBusy(false)
     if (ok && close) onClose()
     return ok

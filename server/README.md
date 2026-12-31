@@ -54,7 +54,7 @@ not open it again; a further code does. An answer that comes later still counts.
 A program orders one with `POST /api/station/dispatch`, an admin with `/api/admin/dispatch`, an officer with
 `/api/crew/dispatch`. `external_ref` names the order: the same one again gets the first result and rings nobody.
 
-`available_only` (default false) leaves out who of `group_keys` is away at that moment, by the server's own word. Whom
+`available_only` (default false, of an officer or an admin only: a key always rings the whole groups) leaves out who of `group_keys` is away at that moment, by the server's own word. Whom
 the order names rings all the same, and so does who never said a word. ⚠️ It is the only thing that lets «Abwesend» keep
 a phone silent. `away` in the result counts the left out. When nobody with a phone is left, nothing is sent
 (`nobody_available`); when the availability cannot be read, neither (`not_sent`). An order by hand never rings everybody
@@ -62,6 +62,9 @@ instead, with or without this choice.
 
 Who ordered an alarm as an officer reads and ends it also when it did not go to them: `GET /api/crew/alarms?ordered=true`
 has it too, with `mine` false.
+
+`delivery` in an alarm by hand tells an officer how far it came: `people` it was for, `heard` = those with a phone that
+confirmed it, `unreached` = no phone has it or can still get it.
 
 ### What a phone gets
 

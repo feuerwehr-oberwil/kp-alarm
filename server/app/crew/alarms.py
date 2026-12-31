@@ -17,8 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import execute_dml
 from ..models import Alarm, AlarmPerson, Identity, Person, Receipt
-from ..sending.book import Copy
-from ..sending.store import phones_sent
+from ..sending.book import BY_HAND, Copy
+from ..sending.store import phones_sent, reachable
 from ..settings import settings
 from ..station.next_group import next_group
 from . import availability, devices, people, press
@@ -30,6 +30,7 @@ from .schemas import (
     AnsweredPerson,
     AnswerIn,
     AnswersOut,
+    DeliveryOut,
     ExternalId,
     ReceiptIn,
     ReceiptsOut,
@@ -150,6 +151,35 @@ async def _tally(db: AsyncSession, alarm_ids: Sequence[str]) -> dict[str, tuple[
     }
 
 
+async def _heard(db: AsyncSession, alarm_ids: Sequence[str]) -> dict[str, tuple[int, int]]:
+    """Per alarm the number of people with a phone that confirmed it, and with one that rang."""
+    person = func.count(func.distinct(Receipt.person_id))
+    rows = await db.execute(
+        select(Receipt.alarm_id, person, person.filter(Receipt.rang.is_(True)))
+        .where(Receipt.alarm_id.in_(alarm_ids))
+        .group_by(Receipt.alarm_id)
+    )
+    return {alarm_id: (received, rang) for alarm_id, received, rang in rows}
+
+
+async def _delivery(
+    db: AsyncSession, alarms: Iterable[Alarm], counts: dict[str, AlarmCounts]
+) -> dict[str, DeliveryOut]:
+    """⚠️ For an officer only: how far each alarm by hand came."""
+    ids = [a.id for a in alarms if a.origin == BY_HAND]
+    if not ids:
+        return {}
+    heard, reached = await _heard(db, ids), await reachable(db, ids)
+    return {
+        i: DeliveryOut(
+            people=sum(counts[i].model_dump().values()) if i in counts else 0,
+            heard=heard.get(i, (0, 0))[0],
+            unreached=i not in reached and i not in heard,
+        )
+        for i in ids
+    }
+
+
 async def _coming(db: AsyncSession, alarm_ids: Sequence[str]) -> dict[str, list[str]]:
     """⚠️ For an officer only: the names of who comes."""
     rows = await db.execute(
@@ -217,6 +247,7 @@ async def _out(db: AsyncSession, member: Member, alarms: Sequence[Alarm]) -> lis
     officer = any(g.officers and member.person.id in g.members for g in groups)
     call_out = await _call_out(db, alarms) if officer else {}
     coming = await _coming(db, ids) if officer else {}
+    delivery = await _delivery(db, alarms, {i: c for i, (c, _first) in counts.items()}) if officer else {}
     nothing: tuple[None, None] = (None, None)
     now = datetime.now(UTC)
     return [
@@ -239,6 +270,7 @@ async def _out(db: AsyncSession, member: Member, alarms: Sequence[Alarm]) -> lis
             alarm_groups=call_out.get(a.id, nothing)[0],
             next_group=call_out.get(a.id, nothing)[1],
             mine=a.id in mine,
+            delivery=delivery.get(a.id),
         )
         for a in alarms
     ]
@@ -407,20 +439,7 @@ async def of_station(db: AsyncSession, *, days: int = 400, running: bool = False
     rows = (await db.scalars(stmt.order_by(Alarm.opened_at.desc()).limit(STATION_LIMIT))).all()
     ids = [a.id for a in rows]
     said = await _tally(db, ids)
-    heard = {
-        alarm_id: (received, rang)
-        for alarm_id, received, rang in (
-            await db.execute(
-                select(
-                    Receipt.alarm_id,
-                    func.count(func.distinct(Receipt.person_id)),
-                    func.count(func.distinct(Receipt.person_id)).filter(Receipt.rang.is_(True)),
-                )
-                .where(Receipt.alarm_id.in_(ids))
-                .group_by(Receipt.alarm_id)
-            )
-        )
-    }
+    heard = await _heard(db, ids)
     sent = await phones_sent(db, ids)
     nobody = (AlarmCounts(coming=0, not_coming=0, open=0), None)
     return [

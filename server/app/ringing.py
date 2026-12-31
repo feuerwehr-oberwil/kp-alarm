@@ -17,7 +17,15 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .crew import alarms, availability, devices, messages, people
-from .crew.schemas import DispatchFormOut, DispatchIn, DispatchOut, ExternalId, TargetGroup, TargetPerson
+from .crew.schemas import (
+    DispatchFormOut,
+    DispatchIn,
+    DispatchOut,
+    ExternalId,
+    StationDispatchIn,
+    TargetGroup,
+    TargetPerson,
+)
 from .db import sessions
 from .models import Alarm, AlarmPerson, Identity, Person, Receipt
 from .models import Device as Phone
@@ -314,7 +322,7 @@ async def _who(identities: Sequence[ExternalId]) -> tuple[set[uuid.UUID], list[E
     return set(found.values()), [i for i in identities if (i.provider, i.external_id) not in found]
 
 
-async def _taken(order: DispatchIn) -> DispatchOut | None:
+async def _taken(order: StationDispatchIn) -> DispatchOut | None:
     """The answer to an order whose reference was taken before. ⚠️ Asked before every answer that says «nothing was
     sent»: the reply to the first one can have been lost. When the database does not say, neither do we."""
     try:
@@ -331,12 +339,12 @@ async def _taken(order: DispatchIn) -> DispatchOut | None:
     return _answer(reply) if reply else None
 
 
-def _available_only(order: DispatchIn) -> bool:
+def _available_only(order: StationDispatchIn) -> bool:
     """The choice is about groups: whom an order names rings in any case."""
-    return order.available_only and bool(order.group_keys)
+    return isinstance(order, DispatchIn) and order.available_only and bool(order.group_keys)
 
 
-async def _away(order: DispatchIn) -> list[str] | None:
+async def _away(order: StationDispatchIn) -> list[str] | None:
     """Who of the groups is away at this moment, None when the order is for the whole groups. ⚠️ Read for such an order
     only, and only here: a word about availability must never hold up or shrink any other alarm. Who never said
     anything is not away."""
@@ -348,7 +356,7 @@ async def _away(order: DispatchIn) -> list[str] | None:
     return [str(p) for p, available in word.items() if available is False]
 
 
-def _named(order: DispatchIn) -> list[str]:
+def _named(order: StationDispatchIn) -> list[str]:
     return [*map(str, order.person_ids), *(f"{i.provider}:{i.external_id}" for i in order.identities)]
 
 
@@ -358,7 +366,7 @@ def _answer(reply: Reply) -> DispatchOut:
     return DispatchOut(**reply.result)
 
 
-async def by_hand(order: DispatchIn, by: str) -> DispatchOut:
+async def by_hand(order: StationDispatchIn, by: str) -> DispatchOut:
     """An alarm by hand. Safe to repeat with the same ``external_ref``, also while sending is off. ``by``: who
     orders it (``of_person``, ``of_key``)."""
     sending = sender()

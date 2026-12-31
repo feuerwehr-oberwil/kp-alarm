@@ -51,7 +51,8 @@ const RETRY_MS = 10 * 60_000
 const KNOWN_MS = 24 * 3_600_000
 const UNANSWERED = 'admin.orders'
 
-interface Tried { ref: string; at: number }
+/** `refused`: the server knew nothing of it and sent nothing the last time it answered */
+interface Tried { ref: string; at: number; refused?: true }
 const orderKey = (text: OrderText) => JSON.stringify({ ...text, group_keys: [...text.group_keys ?? []].sort(), person_ids: [...text.person_ids ?? []].sort() })
 
 /** Holds them where the device's storage is full or closed: an alarm goes out all the same. */
@@ -79,6 +80,12 @@ export function ringsAnew(text: OrderText): boolean {
   return !!order && isOld(order)
 }
 
+/** This order was tried within the last minutes and nobody knows how it went: to send it again asks for that first try. */
+export function asksAgain(text: OrderText): boolean {
+  const order = unanswered()[orderKey(text)]
+  return !!order && !order.refused && !isOld(order)
+}
+
 const underWay = new Map<string, Promise<Wire<'DispatchOut'>>>()
 
 /** ⚠️ One reference per order until the server answered, also when the sheet was closed or the page loaded again
@@ -87,12 +94,13 @@ export function sendOrder(post: Post, text: OrderText, expected_mode: Mode): Pro
   const key = orderKey(text), running = underWay.get(key)
   if (running) return running
   const before = unanswered()[key]
-  const order = before && !isOld(before) ? before : { ref: newId(), at: Date.now() }
+  const order = before && !isOld(before) ? { ref: before.ref, at: before.at } : { ref: newId(), at: Date.now() }
   note(key, order)
   const sent = post({ ...text, external_ref: order.ref, expected_mode })
     .then((said) => { note(key, null); return said }, (e: unknown) => {
       // the server looked for this reference first: nothing was ever sent under it
       if (e instanceof ApiError && e.code === 'nobody_available') note(key, null)
+      if (e instanceof ApiError && e.code === 'crew_sender_mode') note(key, { ...order, refused: true })
       throw e
     })
     .finally(() => { underWay.delete(key) })

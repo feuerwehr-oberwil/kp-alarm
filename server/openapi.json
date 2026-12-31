@@ -2071,7 +2071,7 @@
           "station"
         ],
         "summary": "Dispatch",
-        "description": "Ring groups or people by hand. Safe to repeat with the same ``external_ref``; other groups or people\nneed a new one.",
+        "description": "Ring groups or people by hand. Safe to repeat with the same ``external_ref``; other groups or people\nneed a new one. ⚠️ Always the whole groups: only a person may leave out who is away.",
         "operationId": "dispatch_api_station_dispatch_post",
         "parameters": [
           {
@@ -2096,7 +2096,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DispatchIn"
+                "$ref": "#/components/schemas/StationDispatchIn"
               }
             }
           }
@@ -3830,6 +3830,16 @@
             "type": "boolean",
             "title": "Mine",
             "default": true
+          },
+          "delivery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeliveryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -4674,6 +4684,30 @@
         "title": "Decision",
         "description": "What an admin says about an entry in conflict. ``same``: it is this person. ``new``: it is none of them.\n``left``: this person left; an active entry is somebody new. Whoever loses an id by it is judged like everybody\nwho is missing from the file."
       },
+      "DeliveryOut": {
+        "properties": {
+          "people": {
+            "type": "integer",
+            "title": "People"
+          },
+          "heard": {
+            "type": "integer",
+            "title": "Heard"
+          },
+          "unreached": {
+            "type": "boolean",
+            "title": "Unreached"
+          }
+        },
+        "type": "object",
+        "required": [
+          "people",
+          "heard",
+          "unreached"
+        ],
+        "title": "DeliveryOut",
+        "description": "Whether an alarm by hand reached the phones."
+      },
       "DeviceIn": {
         "properties": {
           "platform": {
@@ -5033,7 +5067,7 @@
           "title"
         ],
         "title": "DispatchIn",
-        "description": "An alarm by hand. The caller makes ``external_ref``: the same one is the same alarm."
+        "description": "The same from a person, who alone may choose to leave people out."
       },
       "DispatchOut": {
         "properties": {
@@ -7487,6 +7521,106 @@
         ],
         "title": "StationAnswersOut",
         "description": "What a program of the station shows of one alarm."
+      },
+      "StationDispatchIn": {
+        "properties": {
+          "expected_mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "shadow",
+              "live"
+            ],
+            "title": "Expected Mode"
+          },
+          "external_ref": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 8,
+            "title": "External Ref"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "alarm",
+              "test"
+            ],
+            "title": "Kind",
+            "default": "alarm"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Title"
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Address",
+            "default": ""
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Text",
+            "default": ""
+          },
+          "lat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lat"
+          },
+          "lng": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lng"
+          },
+          "group_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 500,
+            "title": "Group Keys"
+          },
+          "person_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "title": "Person Ids"
+          },
+          "identities": {
+            "items": {
+              "$ref": "#/components/schemas/ExternalId"
+            },
+            "type": "array",
+            "maxItems": 5000,
+            "title": "Identities"
+          }
+        },
+        "type": "object",
+        "required": [
+          "expected_mode",
+          "external_ref",
+          "title"
+        ],
+        "title": "StationDispatchIn",
+        "description": "An alarm by hand for the whole groups. The caller makes ``external_ref``: the same one is the same alarm."
       },
       "StatusIn": {
         "properties": {

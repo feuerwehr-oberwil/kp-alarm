@@ -12,7 +12,7 @@ from app.crew import auth as crew_auth
 from app.crew import availability
 from app.models import Absence, Device, Status
 from app.sending.tables import SendAlarm
-from tests.support import admin_browser, configure, group, set_groups, sign_in
+from tests.support import admin_browser, bearer, configure, consumer, group, key_of, set_groups, sign_in
 
 CHOICE = {"group_keys": ["g1"], "available_only": True}
 
@@ -55,6 +55,15 @@ async def test_only_the_choice_of_a_person_leaves_out_who_is_away(order, google,
     chosen = (await order(**CHOICE, external_ref="nachalarm-2")).json()
     assert google.took() == [("anna", "alarm")]
     assert (chosen["phones"], chosen["away"], chosen["without_phone"], chosen["outcome"]) == (1, 1, 0, "all")
+
+
+async def test_a_key_always_rings_the_whole_group(client, google, village, db, monkeypatch):
+    configure(monkeypatch, consumer_keys=consumer("board", "dispatch"))
+    await away(db, village["beat"])
+    body = {**CHOICE, "expected_mode": "live", "external_ref": "nachalarm-1", "title": "Nachalarm"}
+    r = await client.post("/api/station/dispatch", json=body, headers=bearer(key_of("board")))
+    await google.settled()
+    assert (r.json()["phones"], r.json()["away"], google.took()) == (2, 0, [("anna", "alarm"), ("beat", "alarm")])
 
 
 async def test_the_server_asks_who_is_available_when_the_order_comes(order, officer, google, village, db):
@@ -160,6 +169,28 @@ async def test_who_ordered_an_alarm_reads_and_ends_it_and_nobody_else_does(order
     answer = {"answer": "coming", "at": datetime.now(UTC).isoformat()}
     assert (await officer.put(f"{url}/answer", json=answer)).status_code == 404
     assert (await officer.post(f"{url}/end", json={"rev": seen[0]["rev"]})).json()["closed_at"]
+
+
+async def test_an_officer_sees_how_many_phones_confirmed_it_and_when_none_can(order, officer, google, village, db):
+    first = (await order(group_keys=["g1"])).json()["alarm_id"]
+
+    async def seen(alarm_id: str) -> Any:
+        return (await officer.get(f"/api/crew/alarms/{alarm_id}")).json()["delivery"]
+
+    assert await seen(first) == {"people": 2, "heard": 0, "unreached": False}
+    anna = await sign_in(db, village["anna"])
+    mine = (await anna.get(f"/api/crew/alarms/{first}")).json()
+    assert mine["delivery"] is None
+    receipt = {"alarm_id": first, "rev": mine["rev"], "device_id": "phone-anna", "rang": True}
+    assert (
+        await anna.post("/api/crew/receipts", json=[{**receipt, "received_at": datetime.now(UTC).isoformat()}])
+    ).json()["stored"] == 1
+    assert await seen(first) == {"people": 2, "heard": 1, "unreached": False}
+    google.answers = {name: [(400, {})] for name in ("anna", "beat")}
+    second = (await order(group_keys=["g1"], external_ref="nachalarm-2")).json()
+    assert second["phones"] == 2
+    await google.restart()
+    assert await seen(second["alarm_id"]) == {"people": 2, "heard": 0, "unreached": True}
 
 
 async def test_who_is_no_officer_any_more_neither_orders_nor_reads(order, officer, google, db):

@@ -14,7 +14,7 @@ import { confirmDialog, toast } from '../lib/ui'
 import { useResumingPoll } from '../lib/useResumingPoll'
 import type { Wire } from '../lib/wire'
 import { OrderSaid } from '../ring/OrderSaid'
-import type { Order } from '../ring/ring'
+import type { Candidate, Order } from '../ring/ring'
 import { RingForm } from '../ring/RingForm'
 import { adminApi } from './api'
 import { Comparison, comparisonLine } from './Comparison'
@@ -28,13 +28,14 @@ const ANSWERS_EVERY = { pollMs: 5_000, resumeGapMs: 2_000 }
 /** `order`: how it went, for one that was just sent; the others have a `mode`. */
 export type Shown = Pick<Wire<'StationAlarm'>, 'id' | 'title' | 'kind' | 'address' | 'dispatched_at'> & Partial<Pick<Wire<'StationAlarm'>, 'mode' | 'origin' | 'number'>> & { order?: Order }
 
+const candidates = (people: readonly Wire<'MemberOut'>[]): Candidate[] => people.map((m) => ({ ...m, rings: m.rings && !m.muted, phones: m.devices.filter((d) => d.registered && !d.muted).length }))
+
 /** `test`: one that the phones show as a test. */
 export function RingSheet({ test, onShow, onClose }: { test: boolean; onShow: (alarm: Shown) => void; onClose: () => void }) {
   const { data: { me, people, groups } } = useAdmin()
-  const candidates = people.map((m) => ({ ...m, rings: m.rings && !m.muted, phones: m.devices.filter((d) => d.registered && !d.muted).length }))
   return (
-    <RingForm test={test} title={test ? crewText().ring.testTitle : adminText().ring.title} people={candidates} groups={groups} mode={me.mode} otherSystem={me.other_alarm_system ?? ''}
-      post={adminApi.ring} askMode={async () => (await adminApi.me()).mode} onSent={(sent) => onShow({ ...sent, dispatched_at: serverNowIso() })} onClose={onClose} />
+    <RingForm test={test} title={test ? crewText().ring.testTitle : adminText().ring.title} people={candidates(people)} groups={groups} mode={me.mode} otherSystem={me.other_alarm_system ?? ''}
+      post={adminApi.ring} renew={async () => { const [now, list] = await Promise.all([adminApi.me(), adminApi.people()]); return { mode: now.mode, people: candidates(list) } }} onSent={(sent) => onShow({ ...sent, dispatched_at: serverNowIso() })} onClose={onClose} />
   )
 }
 

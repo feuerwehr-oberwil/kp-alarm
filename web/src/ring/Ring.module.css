@@ -4,6 +4,7 @@
 .chips { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
 .chips > * { max-width: 100%; }
 .kept { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); color: var(--ink-dim); }
+.kept > * { flex: none; }
 .note { margin: 0; padding: var(--sp-3) var(--sp-4); border-radius: var(--r-sm); background: var(--fill-soft); }
 /* a short phone: the warning leaves room for the groups */
 @media (max-height: 700px) {

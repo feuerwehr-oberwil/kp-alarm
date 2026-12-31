@@ -5,7 +5,7 @@ import binascii
 import unicodedata
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from pydantic import (
     AwareDatetime,
@@ -240,6 +240,17 @@ class AlarmGroupOut(BaseModel):
     alarmed: bool
 
 
+class DeliveryOut(BaseModel):
+    """Whether an alarm by hand reached the phones."""
+
+    #: people it was for
+    people: int
+    #: those of them with a phone that confirmed it
+    heard: int
+    #: no phone has it or can still get it: Google refused every push, or nobody had a phone
+    unreached: bool
+
+
 class AlarmOut(BaseModel):
     """An alarm as the member's phone shows it."""
 
@@ -268,6 +279,8 @@ class AlarmOut(BaseModel):
     next_group: str | None
     #: False: it did not go to this member, who only ordered it. Then it asks no answer from them.
     mine: bool = True
+    #: of an alarm by hand, for an officer; else None
+    delivery: DeliveryOut | None = None
 
 
 class EndIn(BaseModel):
@@ -384,8 +397,8 @@ class ExpectedMode(CleanModel):
     expected_mode: PushMode
 
 
-class DispatchIn(ExpectedMode):
-    """An alarm by hand. The caller makes ``external_ref``: the same one is the same alarm."""
+class StationDispatchIn(ExpectedMode):
+    """An alarm by hand for the whole groups. The caller makes ``external_ref``: the same one is the same alarm."""
 
     external_ref: str = Field(min_length=8, max_length=200)
     #: a ``test`` rings the same, and phones show it as a test that asks for no answer
@@ -399,14 +412,19 @@ class DispatchIn(ExpectedMode):
     person_ids: list[uuid.UUID] = Field(default_factory=list, max_length=5000)
     #: People by an id of a provider. One that nobody has stops no alarm: it comes back in ``unknown``.
     identities: list[ExternalId] = Field(default_factory=list, max_length=5000)
-    #: ⚠️ Leaves out who of ``group_keys`` is away at this moment. Whom the order names rings all the same.
-    available_only: bool = False
 
     @model_validator(mode="after")
-    def _somebody(self) -> "DispatchIn":
+    def _somebody(self) -> Self:
         if not (self.group_keys or self.person_ids or self.identities):
             raise ValueError("give group_keys, person_ids or identities")
         return self
+
+
+class DispatchIn(StationDispatchIn):
+    """The same from a person, who alone may choose to leave people out."""
+
+    #: ⚠️ Leaves out who of ``group_keys`` is away at this moment. Whom the order names rings all the same.
+    available_only: bool = False
 
 
 class DispatchOut(BaseModel):

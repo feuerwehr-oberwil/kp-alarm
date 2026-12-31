@@ -11,7 +11,7 @@ import { setInvite, setSignInMark } from './start'
 const CHECKS = vi.hoisted(() => ({ notifications: true, loud: true, battery: true, location: true }))
 /** what this phone received and allows, and what the page called on it */
 const phone = vi.hoisted(() => ({ heard: {} as Record<string, (data: unknown) => void>, alarms: [] as unknown[], checks: {}, watched: false, version: undefined as string | null | undefined, place: true, areas: [] as unknown[], waiting: 0, asked: [] as string[], opened: vi.fn(async (_: { alarmId: string }) => undefined), slow: undefined as Promise<void> | undefined }))
-const api = vi.hoisted(() => ({ version: 'v' as string | null, messages: vi.fn(), alarms: vi.fn(async (): Promise<unknown[]> => []), officer: false, away: false, status: vi.fn(), signIn: vi.fn(), testAlarm: vi.fn(), homeArea: vi.fn() }))
+const api = vi.hoisted(() => ({ version: 'v' as string | null, messages: vi.fn(), alarms: vi.fn(async (): Promise<unknown[]> => []), officer: false, away: false, status: vi.fn(), signIn: vi.fn(), testAlarm: vi.fn(), homeArea: vi.fn(), orderForm: vi.fn(), order: vi.fn(), availability: vi.fn() }))
 vi.mock('../lib/native/crewPhone', async (original) => {
   // `slow`: it read what it says before the wait
   const state = async () => { const now = read(); await phone.slow; return now }
@@ -480,6 +480,57 @@ it('an alarm that the officer only ordered asks no answer from them, stands at t
   await screen.findByText(/Er ging nicht an dich/)
   screen.getByRole('button', { name: 'Alarm beenden' })
   expect(screen.queryByRole('button', { name: /Ich komme/ })).toBeNull()
+})
+
+const FORM = { mode: 'live', other_alarm_system: '', groups: [{ key: 'g', name: 'Gruppe 1', short: null, kind: 'alarm', people: 1, phones: 1, without_phone: 0 }], people: [{ person_id: 'q', name: 'Muster Max', groups: ['g'], rings: true, phones: 1, available: true }] }
+
+it('says on an alarm by hand how many phones confirmed it, and plainly when it reached none', async () => {
+  api.officer = true
+  api.alarms.mockResolvedValue([told('A', { mine: false, open: true, delivery: { people: 12, heard: 9, unreached: false } }), told('B', { mine: false, open: true, delivery: { people: 2, heard: 0, unreached: true } })])
+  render(<CrewApp />)
+  await home()
+  fireEvent.click(await screen.findByRole('button', { name: /Von dir ausgelöst.*Alarm A/ }))
+  await screen.findByText('12 alarmiert · bei 9 hat sich das Telefon gemeldet')
+  fireEvent.click(screen.getByRole('button', { name: 'Zurück' }))
+  fireEvent.click(await screen.findByRole('button', { name: /Von dir ausgelöst.*Alarm B/ }))
+  await screen.findByText('Dieser Alarm hat kein Telefon erreicht.')
+})
+
+it('closes «Wer ist da» and the form when the member is no officer any more', async () => {
+  api.orderForm.mockResolvedValue(FORM)
+  api.availability.mockResolvedValue({ groups: [], people: [{ person_id: 'q', name: 'Muster Max', available: true, until: null }] })
+  for (const [open, shown] of [['Wer ist da', 'Muster Max'], ['Alarm auslösen', 'Person suchen']]) {
+    api.officer = true
+    await idbDel('crew.kept')
+    const { unmount } = render(<CrewApp />)
+    await home()
+    fireEvent.click(await screen.findByRole('button', { name: open }))
+    const there = () => screen.queryByText(shown) ?? screen.queryByPlaceholderText(shown)
+    await waitFor(() => expect(there()).not.toBeNull())
+    api.officer = false
+    act(() => phone.heard.message({ page: 'none' }))
+    await waitFor(() => expect(there()).toBeNull())
+    unmount()
+  }
+})
+
+it('keeps the result of an order until «Wer kommt» can open the alarm', async () => {
+  api.officer = true
+  api.orderForm.mockResolvedValue(FORM)
+  api.order.mockResolvedValue({ alarm_id: 'A', mode: 'live', phones: 1, without_phone: 0, not_on_list: 0, away: 0, repeated: false, outcome: 'all' })
+  render(<CrewApp />)
+  await home()
+  fireEvent.click(await screen.findByRole('button', { name: 'Alarm auslösen' }))
+  for (const name of ['Gruppe 1 · 1', 'Nachalarm']) fireEvent.click(await screen.findByRole('button', { name }))
+  api.alarms.mockRejectedValue(new ApiError(0, ''))
+  fireEvent.click(screen.getByRole('button', { name: '1 Telefon alarmieren' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Alarmieren' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Wer kommt' }))
+  await screen.findByText('Keine Verbindung. Bitte später nochmals versuchen.')
+  screen.getByText('An 1 Telefon gesendet.')
+  api.alarms.mockResolvedValue([told('A', { mine: false, open: true })])
+  fireEvent.click(screen.getByRole('button', { name: 'Wer kommt' }))
+  await screen.findByText(/Er ging nicht an dich/)
 })
 
 it('marks a test in the past alarms, and shows the kept ones without a connection', async () => {

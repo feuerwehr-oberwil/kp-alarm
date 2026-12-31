@@ -1,6 +1,6 @@
 // «Meine Seite»: the town with the member's status on top, then what needs them (an alarm without an answer, a
 // phone that does not ring), the answered alarms, the next Termine, the Mitteilungen, the way to the past alarms and what
-// only officers do. All of it stands // from the kept state at once; the line at the foot says how old it is.
+// only officers do. All of it stands from the kept state at once; the line at the foot says how old it is.
 import { lazy, Suspense, useRef, useState, type ReactNode } from 'react'
 import { Button, IconButton } from '../components/Button'
 import { ListCard, ListGroup, ListRow } from '../components/ListRow'
@@ -60,7 +60,7 @@ export function Home({ onOpen, onAlarm, onPhone, onOrder }: { onOpen: (page: Pag
     if (!available || status.source === 'absence') return setAway(true)
     if (status.available) return
     setSaying(true)
-    await attempt(async () => store.setStatus(await comeBack(api, status, state.phone?.checks.location ? state.phone.area : undefined)))
+    await attempt(() => store.changeStatus(() => comeBack(api, status, state.phone?.checks.location ? state.phone.area : undefined)))
     setSaying(false)
   }
   const word = <><Icon id={RINGING.includes(ready.is) ? 'bell' : 'bell-off'} />{pillWord(ready)}</>

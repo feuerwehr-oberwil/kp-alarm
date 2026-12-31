@@ -86,6 +86,9 @@ export function AlarmScreen({ alarm, other, onOther, onSeen, onBack, onAnswer }:
           {alarm.text && alarm.text !== C.testText && <p className={s.lead}>{alarm.text}</p>}
           {alarm.test && open && <p className={s.lead}>{C.testText}</p>}
         </div>
+        {alarm.delivery && (alarm.delivery.unreached
+          ? <p className="form-warn" role="status">{C.unreached}</p>
+          : <p className={s.delivery} role="status">{fillTemplate(C.delivery, { people: alarm.delivery.people, heard: alarm.delivery.heard })}</p>)}
         {!open && <p className={s.note} role="status">{alarm.closed ? C.closedText : alarm.mine ? C.overText : C.orderedOver}</p>}
         {alarm.place ? (
           <div className={cx(s.place, names && s.placeSmall)}>
