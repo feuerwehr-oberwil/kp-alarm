@@ -1,0 +1,181 @@
+{
+  "$defs": {
+    "Attachment": {
+      "properties": {
+        "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "url_path": {
+          "maxLength": 300,
+          "pattern": "^(?:[A-Za-z0-9_-]|\\.+[A-Za-z0-9_-])[A-Za-z0-9._-]*(?:/(?:[A-Za-z0-9_-]|\\.+[A-Za-z0-9_-])[A-Za-z0-9._-]*)*$",
+          "title": "Url Path",
+          "type": "string"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url_path",
+        "sha256"
+      ],
+      "title": "Attachment",
+      "type": "object"
+    },
+    "Event": {
+      "properties": {
+        "uid": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Uid",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 500,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "start": {
+          "format": "date-time",
+          "title": "Start",
+          "type": "string"
+        },
+        "end": {
+          "format": "date-time",
+          "title": "End",
+          "type": "string"
+        },
+        "all_day": {
+          "title": "All Day",
+          "type": "boolean"
+        },
+        "place": {
+          "maxLength": 500,
+          "title": "Place",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 20000,
+          "title": "Text",
+          "type": "string"
+        },
+        "cancelled": {
+          "title": "Cancelled",
+          "type": "boolean"
+        },
+        "attachments": {
+          "items": {
+            "$ref": "#/$defs/Attachment"
+          },
+          "maxItems": 50,
+          "title": "Attachments",
+          "type": "array"
+        },
+        "people": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 5000,
+          "title": "People",
+          "type": "array"
+        },
+        "notes": {
+          "items": {
+            "$ref": "#/$defs/Note"
+          },
+          "maxItems": 5000,
+          "title": "Notes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "uid",
+        "title",
+        "start",
+        "end",
+        "all_day",
+        "place",
+        "text",
+        "cancelled",
+        "attachments",
+        "people",
+        "notes"
+      ],
+      "title": "Event",
+      "type": "object"
+    },
+    "Note": {
+      "properties": {
+        "external_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "External Id",
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 4000,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "external_id",
+        "text"
+      ],
+      "title": "Note",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "generated_at": {
+      "format": "date-time",
+      "title": "Generated At",
+      "type": "string"
+    },
+    "provider": {
+      "pattern": "^[a-z][a-z0-9_-]{1,31}$",
+      "title": "Provider",
+      "type": "string"
+    },
+    "complete": {
+      "const": true,
+      "title": "Complete",
+      "type": "boolean"
+    },
+    "count": {
+      "minimum": 0,
+      "title": "Count",
+      "type": "integer"
+    },
+    "schema": {
+      "const": "agenda-snapshot/1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "events": {
+      "items": {
+        "$ref": "#/$defs/Event"
+      },
+      "maxItems": 20000,
+      "title": "Events",
+      "type": "array"
+    }
+  },
+  "required": [
+    "generated_at",
+    "provider",
+    "complete",
+    "count",
+    "schema",
+    "events"
+  ],
+  "title": "AgendaFile",
+  "type": "object"
+}

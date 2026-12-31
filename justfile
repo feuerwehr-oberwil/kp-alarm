@@ -37,7 +37,7 @@ server-lint:
 server-types:
     cd server && uv run mypy app
 
-# The migrations build what the models say, and openapi.json is up to date
+# The migrations build what the models say, and openapi.json and docs/station-files are up to date
 server-schema: _db
     #!/usr/bin/env bash
     set -euo pipefail
@@ -50,6 +50,7 @@ server-schema: _db
     uv run alembic upgrade head
     uv run alembic check
     uv run python -m app.openapi --check openapi.json
+    uv run python -m app.station.contract --check ../docs/station-files
 
 # Tests on Postgres. Extra words go to pytest: `just server-test -k intake`
 server-test *args: _db
@@ -92,6 +93,10 @@ android-release *args:
 # Write server/openapi.json (the web part makes its types from it)
 openapi:
     cd server && uv run python -m app.openapi openapi.json
+
+# Write docs/station-files/ (a publisher tests its files against them)
+station-files:
+    cd server && uv run python -m app.station.contract ../docs/station-files
 
 # A new migration from the models
 migration what: _db

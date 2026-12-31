@@ -1,0 +1,72 @@
+{
+  "$defs": {
+    "Contact": {
+      "properties": {
+        "external_id": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "External Id",
+          "type": "string"
+        },
+        "email": {
+          "maxLength": 320,
+          "minLength": 3,
+          "pattern": "^[^@\\s,;<>]+@[^@\\s,;<>]+$",
+          "title": "Email",
+          "type": "string"
+        }
+      },
+      "required": [
+        "external_id",
+        "email"
+      ],
+      "title": "Contact",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "generated_at": {
+      "format": "date-time",
+      "title": "Generated At",
+      "type": "string"
+    },
+    "provider": {
+      "pattern": "^[a-z][a-z0-9_-]{1,31}$",
+      "title": "Provider",
+      "type": "string"
+    },
+    "complete": {
+      "const": true,
+      "title": "Complete",
+      "type": "boolean"
+    },
+    "count": {
+      "minimum": 0,
+      "title": "Count",
+      "type": "integer"
+    },
+    "schema": {
+      "const": "contacts-snapshot/1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "people": {
+      "items": {
+        "$ref": "#/$defs/Contact"
+      },
+      "maxItems": 5000,
+      "title": "People",
+      "type": "array"
+    }
+  },
+  "required": [
+    "generated_at",
+    "provider",
+    "complete",
+    "count",
+    "schema",
+    "people"
+  ],
+  "title": "ContactsFile",
+  "type": "object"
+}

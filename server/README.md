@@ -100,6 +100,12 @@ our sign-in for 5 minutes. After 3 minutes: fewer than `NOTICE_BELOW_PERCENT` of
 confirmed it, by a phone that rang or an answer. Who has no phone counts as not confirmed. A notice about an alarm has the
 address of its page for admins, and never a name. The station's files have a notice of their own.
 
+### The station's files
+
+`docs/station-files/` has a JSON Schema for each file the server reads, made from its own models (`just station-files`).
+Whoever publishes the files tests them against these. ⚠️ A schema that takes less than before stops the files of every
+station that still writes the old form: change the publisher first.
+
 ### People
 
 The roster says who an entry is by its own id, else by another id it lists, else by the name. ⚠️ It decides for the
