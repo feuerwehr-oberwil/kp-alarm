@@ -1,5 +1,6 @@
 // An alarm by hand on the admin page: the form (../ring), then who comes.
 import { useCallback, useState, type ReactNode } from 'react'
+import { ActionButton } from '../components/ActionButton'
 import { Button } from '../components/Button'
 import { ListCard, ListGroup, ListRow } from '../components/ListRow'
 import { ApiError } from '../lib/api'
@@ -97,7 +98,7 @@ export function WhoComes({ alarm: asked, onAnother, onClose }: { alarm: Shown; o
   const by = alarm.origin ? [originName(alarm.origin), alarm.origin !== BY_HAND && fillTemplate(adminText().alarms.number, { n: alarm.number ?? '' })] : []
   return (
     <Sheet open fit onClose={onClose} title={alarm.title} footer={<div className={cx(s.stack, s.foot)}>
-      {canEnd && <Button variant="danger" size="lg" block onClick={() => void end(answers.rev)}>{E.end}</Button>}
+      {canEnd && <ActionButton variant="danger" size="lg" block run={() => end(answers.rev)}>{E.end}</ActionButton>}
       <Button variant="quiet" block onClick={onAnother}>{C.another}</Button>
     </div>}>
       <div className={s.stack}>

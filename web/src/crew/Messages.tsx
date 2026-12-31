@@ -17,6 +17,7 @@ import type { CrewMessage } from './types'
 import { attempt, useCrew } from './context'
 import { CrewPage } from './CrewPage'
 import { keepMessage, keptMessage, messageSent, triedAs, tryOf, withoutTry, type MessageDraft } from './messageDraft'
+import { NotLoaded } from './NotLoaded'
 import { when } from './words'
 import { useFetched } from './useFetched'
 import s from './Crew.module.css'
@@ -69,7 +70,8 @@ export function MessagesScreen({ onBack }: { onBack: () => void }) {
   return (
     <CrewPage title={C.title} onBack={onBack}>
       {state.me?.officer && <Button variant="primary" size="lg" block icon={<Icon id="pen" />} onClick={() => setWriting(true)}>{C.write}</Button>}
-      {!list ? <ShellLoader /> : list.length === 0 ? <EmptyState icon="mail" title={C.none} sub={C.noneSub} />
+      {messages.failed && <NotLoaded some={!!list?.length} onAgain={messages.reload} />}
+      {!list ? !messages.failed && <ShellLoader /> : list.length === 0 ? !messages.failed && <EmptyState icon="mail" title={C.none} sub={C.noneSub} />
         : <ListCard>{list.map((m) => <MessageRow key={m.id} message={m} onChanged={changed} onAnswers={() => setAnswersOf(m.id)} />)}</ListCard>}
       {writing && <WriteSheet onClose={() => setWriting(false)} onSent={changed} />}
       {answersOf && <AnswersSheet id={answersOf} onClose={() => setAnswersOf(null)} />}

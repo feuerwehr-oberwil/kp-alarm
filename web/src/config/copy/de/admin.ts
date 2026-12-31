@@ -91,6 +91,8 @@ export const admin = {
     noEmail: 'keine Mailadresse',
     copyLink: 'Link kopieren',
     copied: 'Kopiert',
+    copyFailed: 'Der Browser lässt das Kopieren nicht zu. Nimm den QR-Code.',
+    qrFailed: 'Der QR-Code liess sich nicht laden. Kopiere den Link.',
     grant: 'Erlauben',
     invites: 'Einladungen',
     invitesCaption: 'Der Link meldet genau diese Person an, einmal. Er steht hier, bis du die Seite schliesst.',

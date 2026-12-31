@@ -330,7 +330,7 @@ export const crewCopy: Localizable<CrewCopy> = {
       leaveAsk: 'Annullare le modifiche alla zona?',
       leave: 'Annulla modifiche',
     },
-    age: { now: 'Stato {when}', offline: 'Nessuna connessione · stato {when}', refresh: 'Aggiorna' },
+    age: { now: 'Stato {when}', offline: 'Nessuna connessione · stato {when}', partial: 'Non tutto è stato caricato', refresh: 'Aggiorna' },
     ring: {
       testTitle: 'Allarme di prova',
       testText: 'È solo una prova. Nessuno deve venire.',

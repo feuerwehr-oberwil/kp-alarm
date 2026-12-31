@@ -1,6 +1,8 @@
 // «Der Weg des Alarms»: four linked steps, the weak ones marked, and the last alarm.
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { ActionButton } from '../components/ActionButton'
 import { Button } from '../components/Button'
+import { words } from '../config/copy'
 import { ListCard, ListRow } from '../components/ListRow'
 import { when } from '../crew/words'
 import { cx } from '../lib/cx'
@@ -97,14 +99,17 @@ function Proof({ now }: { now: number }) {
   const [open, setOpen] = useState(false)
   const C = adminText().proof
   // `now` moves with every load of the page
-  useEffect(() => {
-    let over = false
-    void adminApi.proof().then((alarms) => { if (!over) { setProof({ alarms, at: now }); setFailed(false) } }, () => { if (!over) setFailed(true) })
-    return () => { over = true }
+  const asked = useRef(0)
+  const load = useCallback(() => {
+    const turn = ++asked.current
+    return adminApi.proof().then((alarms) => { if (turn === asked.current) { setProof({ alarms, at: now }); setFailed(false) } }, () => { if (turn === asked.current) setFailed(true) })
   }, [now])
+  useEffect(() => { void load() }, [load])
   const old = failed && fillTemplate(adminText().shell.old, { when: formatTime(new Date(at)) })
   const sum = (of: (a: Wire<'AlarmProof'>) => number) => alarms.reduce((n, a) => n + of(a), 0)
   const got = (a: Wire<'AlarmProof'>) => a.people - a.nothing
+  // ⚠️ nobody may read a failed load as «no alarm»
+  if (failed && !alarms.length) return <ListCard className={s.proof}><ListRow title={C.title} sub={adminText().shell.loadFailed} end={<ActionButton run={load}>{words().retry}</ActionButton>} /></ListCard>
   return alarms.length > 0 && (
     <ListCard className={s.proof}>
       <ListRow title={C.title} sub={[fillTemplate(C.line, { got: sum(got), all: sum((a) => a.people), n: alarms.length }), old].filter(Boolean).join(' · ')} onClick={() => setOpen(true)} />

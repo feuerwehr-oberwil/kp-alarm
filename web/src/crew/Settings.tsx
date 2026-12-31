@@ -1,11 +1,14 @@
 // The member's own settings: whether this phone rings, its tone, the automatic status, the calendar.
 import { useState } from 'react'
+import { ActionButton } from '../components/ActionButton'
 import { Button } from '../components/Button'
 import { later, Safely } from '../components/Later'
 import { ListCard, ListGroup, ListRow } from '../components/ListRow'
 import { OnOff } from '../components/Segmented'
+import { ShellLoader } from '../components/ShellLoader'
 import { crewText } from '../config/copy'
 import { cx } from '../lib/cx'
+import { ApiError } from '../lib/api'
 import { fillTemplate, formatDate } from '../lib/format'
 import { Icon } from '../lib/icons'
 import type { CrewPhonePlugin, CrewPhoneState } from '../lib/native/crewPhone'
@@ -47,7 +50,7 @@ export function SettingsScreen({ onBack, onArea }: { onBack: () => void; onArea:
       <Calendar />
       <Privacy />
       <AppRows />
-      <Button variant="danger" size="lg" block onClick={() => void signOut()}>{C.signOut}</Button>
+      <ActionButton variant="danger" size="lg" block run={signOut}>{C.signOut}</ActionButton>
     </CrewPage>
   )
 }
@@ -70,7 +73,7 @@ function PhoneChecks({ phone }: { phone: CrewPhoneState }) {
   return (
     <ListGroup label={C.phone}>
       <ListRow lead={<Icon id={phone.muted ? 'bell-off' : 'bell'} />} title={C.ring} sub={phone.muted ? withEnd(C.ringIsOff, phone, crew.state.now) : undefined}
-        end={<OnOff ariaLabel={C.ring} value={!phone.muted} onChange={(on) => { if (on) void silence(crew, null); else setAsks(true) }} />} />
+        end={<OnOff ariaLabel={C.ring} value={!phone.muted} onChange={(on) => (on ? silence(crew, null) : setAsks(true))} />} />
       {asks && <MuteSheet onClose={() => setAsks(false)} />}
       <CheckRows phone={phone} />
     </ListGroup>
@@ -93,7 +96,7 @@ function Phones() {
         const name = d.model ?? PLATFORM[d.platform], here = d.id === state.phone?.deviceId
         const since = d.created_at && fillTemplate(C.since, { when: formatDate(new Date(d.created_at), { day: '2-digit', month: '2-digit', year: 'numeric' }) })
         return <ListRow key={d.id} lead={<Icon id="device" />} title={name} sub={<>{here && <span className={s.byline}>{C.phone}</span>}{since}</>}
-          end={!here && <Button variant="danger" onClick={() => void end(d.id, name)}>{C.endPhone}</Button>} />
+          end={!here && <ActionButton variant="danger" run={() => end(d.id, name)}>{C.endPhone}</ActionButton>} />
       })}
       <ListRow lead={<Icon id="mail" />} title={C.newPhone} sub={byMail() ? C.newPhoneSub : C.newPhoneAsk} onClick={byMail() ? () => setMailing(true) : undefined} />
       <Sheet open={mailing} title={C.newPhone} onClose={() => setMailing(false)} fit>
@@ -131,12 +134,17 @@ function AreaSetting({ onEdit }: { onEdit: () => void }) {
   const area = useFetched(() => readArea(api, state.me?.home_area_version ?? null))
   const C = crewText().settings
   const on = !!state.phone?.area.on
-  if (!area.data) return null
+  // until the station's area is read, the switch has its place already, and it keeps it where the station does not answer
+  const known = area.data && !area.data.unread ? area.data.home || area.data.own : state.me?.home_area_version
   return (
     <ListGroup label={C.area}>
       {/* the switch stays as long as the phone watches, whatever the station has by now */}
-      {(on || area.data.home || area.data.own) && <ListRow title={C.areaAuto} sub={!on ? C.areaOff : area.data.own ? C.areaOwn : C.areaStation}
-        end={<OnOff ariaLabel={C.areaAuto} value={on} onChange={(yes) => void attempt(async () => (yes ? store.area?.turnOn() : store.area?.turnOff()))} />} />}
+      {(on || known) && <ListRow title={C.areaAuto} sub={!on ? C.areaOff : area.data?.own ? C.areaOwn : C.areaStation}
+        end={!area.data && !on ? <ShellLoader /> : <OnOff ariaLabel={C.areaAuto} value={on} onChange={(yes) => attempt(async () => {
+          if (!yes) await store.area?.turnOff()
+          // the station's boundary did not come, and there is no other shape
+          else if (await store.area?.turnOn() === false) throw new ApiError(0, '')
+        })} />} />}
       <ListRow lead={<Icon id="polygon" />} title={C.areaEdit} onClick={onEdit} />
       <div className={s.pad}><p className="ip-hint">{crewText().setup.steps.location.why}</p></div>
     </ListGroup>
@@ -168,8 +176,8 @@ function Calendar() {
               <Button variant="primary" block onClick={() => void copy()}>{C.copy}</Button>
               <a className="ip-btn block" href={url.replace(/^https?:/, 'webcal:')}>{C.calendarOpen}</a>
             </>
-          ) : <Button onClick={() => void make()}>{has ? C.calendarRenew : C.calendarNew}</Button>}
-          {(has || url) && <Button variant="quiet" onClick={() => void end()}>{C.calendarOff}</Button>}
+          ) : <ActionButton run={make}>{has ? C.calendarRenew : C.calendarNew}</ActionButton>}
+          {(has || url) && <ActionButton variant="quiet" run={end}>{C.calendarOff}</ActionButton>}
         </div>
       </ListCard>
     </ListGroup>

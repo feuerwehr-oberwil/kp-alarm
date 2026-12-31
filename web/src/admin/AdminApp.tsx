@@ -39,7 +39,7 @@ export function AdminApp({ secret: link, alarm }: { secret: string; alarm: strin
       <IconSprite />
       <Safely>{secret || state.out ? <Door secret={secret} onUsed={() => setSecret('')} onIn={signedIn} />
         : data ? <Frame first={alarm} data={data} lost={state.lost} reload={reload} run={run} />
-        : state.lost ? <NoticePage title={words().offline.title} hint={adminText().shell.loadFailed} onRetry={() => void reload()} />
+        : state.lost ? <NoticePage title={words().offline.title} hint={adminText().shell.loadFailed} onRetry={reload} />
         : <Splash />}</Safely>
       <Overlays />
     </>

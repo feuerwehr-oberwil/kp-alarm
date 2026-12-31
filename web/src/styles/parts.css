@@ -189,6 +189,13 @@ input[type='number'] { -moz-appearance: textfield; appearance: textfield; }
 .form-warn > .i, .form-warn > svg { width: 16px; height: 16px; flex: none; color: var(--warn-glyph); }
 .form-warn-text { flex: 1 1 0; min-width: 12em; }
 .form-warn-compact { min-height: 0; padding: 8px 12px; font-size: var(--fs-1); }
+.form-warn-act { position: relative; flex: none; min-height: 36px; padding: 0 12px; border-radius: var(--r-sm);
+  border: 1px solid color-mix(in srgb, var(--warn-tone) 40%, transparent); background: var(--surface);
+  font: var(--fw-bold) var(--fs-1) var(--body); color: var(--warn-glyph); cursor: pointer; }
+.form-warn-act::after { content: ''; position: absolute; left: 0; right: 0; top: 50%; height: 44px; transform: translateY(-50%); }
+.form-warn-act:active:not(:disabled) { background-image: linear-gradient(var(--press), var(--press)); }
+.form-warn-act:disabled { opacity: var(--disabled); cursor: default; }
+@media (hover: hover) { .form-warn-act:hover:not(:disabled) { background: color-mix(in srgb, var(--warn-tone) 10%, var(--surface)); } }
 .ip-actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
 .ip-sheet > .ip-actions { padding: 8px 24px 16px; }
 .ui-sheet-foot > :is(.ip-btn.danger, .ip-btn-danger):first-child { margin-right: auto; }

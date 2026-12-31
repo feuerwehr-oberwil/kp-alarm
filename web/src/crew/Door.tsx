@@ -52,7 +52,7 @@ export function Door({ invite, onInvite, onAlarm, onIn, onBack }: { invite: stri
     }
     if (state.reached) return <Splash />
     const L = words().offline
-    return <NoticePage title={L.title} hint={L.hint} onRetry={() => void store.refresh()} />
+    return <NoticePage title={L.title} hint={L.hint} onRetry={store.refresh} />
   }
 
   // another link can have come in meanwhile: that one stays

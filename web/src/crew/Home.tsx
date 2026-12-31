@@ -2,6 +2,7 @@
 // phone that does not ring), the answered alarms, the next Termine, the Mitteilungen, the way to the past alarms and what
 // only officers do. All of it stands from the kept state at once; the line at the foot says how old it is.
 import { useRef, useState, type ReactNode } from 'react'
+import { ActionButton } from '../components/ActionButton'
 import { Button, IconButton } from '../components/Button'
 import { later, Safely } from '../components/Later'
 import { ListCard, ListGroup, ListRow } from '../components/ListRow'
@@ -95,7 +96,7 @@ export function Home({ onOpen, onAlarm, onPhone, onOrder }: { onOpen: (page: Pag
         {unsent.length > 0 && <div className={s.answered}>{unsent.map((a) => <AlarmCard key={a.id} alarm={a} onOpen={() => onAlarm(a.id)} />)}</div>}
         {state.unknown && <NoteCard tone="warn" icon="warn" title={C.door.againTitle} text={C.door.againText} action={<Button variant="primary" onClick={() => onOpen('door')}>{C.door.signIn}</Button>} />}
         {ready.is !== 'rings' && ready.is !== 'untested' && !(state.unknown && ready.is === 'unchecked')
-          && <PhoneCard ready={ready} onFix={() => onOpen('setup')} onUnmute={() => void silence(crew, null)} onAgain={() => void attempt(async () => { await phone?.register(); await store.refresh() })} />}
+          && <PhoneCard ready={ready} onFix={() => onOpen('setup')} onUnmute={() => silence(crew, null)} onAgain={() => attempt(async () => { await phone?.register(); await store.refresh() })} />}
         {old && <UpdateCard />}
         {sent.length > 0 && <div className={s.answered}>{sent.map((a) => <AlarmCard key={a.id} alarm={a} onOpen={() => onAlarm(a.id)} />)}</div>}
         {done.joined.length > 0 && <JoinedCard alarms={done.joined} more={waiting.length + done.single.length > 0} onOpen={() => onOpen('alarms')} />}
@@ -121,7 +122,7 @@ export function Home({ onOpen, onAlarm, onPhone, onOrder }: { onOpen: (page: Pag
         <p className={s.age} role="status">
           {!state.reached && !state.unknown && <Icon id="cloud-off" />}
           {fillTemplate(state.reached || state.unknown ? C.age.now : C.age.offline, { when: when(new Date(state.at).toISOString(), now) })}
-          <Button variant="quiet" onClick={() => void store.refresh()}>{C.age.refresh}</Button>
+          <ActionButton variant="quiet" run={store.refresh}>{C.age.refresh}</ActionButton>
         </p>
       </div>
       {away && <AwaySheet status={status} automatic={isAutomatic(status)} onClose={() => setAway(false)} />}
@@ -228,18 +229,18 @@ function UpdateCard() {
   return <NoteCard tone="warn" icon="device" title={C.updateTitle} text={C.updateText} action={store && <a className="ip-btn primary" href={store} target="_blank" rel="noopener">{C.update}</a>} />
 }
 
-function PhoneCard({ ready, onFix, onUnmute, onAgain }: { ready: Exclude<PhoneReady, { is: 'rings' | 'untested' }>; onFix: () => void; onUnmute: () => void; onAgain: () => void }) {
+function PhoneCard({ ready, onFix, onUnmute, onAgain }: { ready: Exclude<PhoneReady, { is: 'rings' | 'untested' }>; onFix: () => void; onUnmute: () => Promise<boolean>; onAgain: () => Promise<boolean> }) {
   const C = crewText().phone
   const { now } = useCrew().state
   switch (ready.is) {
     case 'browser': return <NoteCard icon="bell-off" title={C.browserTitle} text={C.browserText} />
     case 'notListed': return <NoteCard icon="bell-off" title={C.notListedTitle} text={C.notListedText} />
     case 'withSound': return <NoteCard tone="warn" icon="bell" title={C.withSoundTitle} text={C.withSoundText} />
-    case 'unchecked': return <NoteCard tone="warn" icon="bell-off" title={C.uncheckedTitle} text={C.uncheckedText} action={<Button onClick={onAgain}>{C.checkAgain}</Button>} />
-    case 'muted': return <NoteCard tone="bad" icon="bell-off" title={C.silentTitle} text={withEnd(C.mutedText, ready.phone, now)} action={<Button variant="primary" onClick={onUnmute}>{C.unmute}</Button>} />
+    case 'unchecked': return <NoteCard tone="warn" icon="bell-off" title={C.uncheckedTitle} text={C.uncheckedText} action={<ActionButton run={onAgain}>{C.checkAgain}</ActionButton>} />
+    case 'muted': return <NoteCard tone="bad" icon="bell-off" title={C.silentTitle} text={withEnd(C.mutedText, ready.phone, now)} action={<ActionButton variant="primary" run={onUnmute}>{C.unmute}</ActionButton>} />
     case 'silent': return (
       <NoteCard tone="bad" icon="bell-off" title={C.silentTitle} text={fillTemplate(C.silentText, { what: ready.checks.map((c) => C.checks[c]).join(', ') || C.registering })}
-        action={<Button variant="primary" onClick={ready.checks.length ? onFix : onAgain}>{C.fix}</Button>} />
+        action={<ActionButton variant="primary" run={ready.checks.length ? onFix : onAgain}>{C.fix}</ActionButton>} />
     )
   }
 }
