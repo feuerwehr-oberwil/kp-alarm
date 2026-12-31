@@ -9,12 +9,13 @@ import { WriteSheet } from './Messages'
 import { SIGN_IN } from './start'
 import type { MessageIn } from './types'
 
+const closes = vi.fn()
 const send = vi.fn<(body: MessageIn) => Promise<unknown>>()
 const NORD = { key: 'nord', name: 'Gruppe Nord', people: 8, kind: 'alarm' }, SUED = { key: 'sued', name: 'Gruppe Süd', people: 6, kind: 'alarm' }
 let groups = [NORD]
 const state = { looks: 0 }
 const crew = { phone: null, store: { get: () => state, subscribe: () => () => undefined }, api: { send, messageGroups: async () => groups } as unknown as CrewApi } as unknown as Crew
-const open = () => render(<CrewContext value={crew}><WriteSheet onClose={() => undefined} onSent={async () => undefined} /></CrewContext>)
+const open = () => render(<CrewContext value={crew}><WriteSheet onClose={closes} onSent={async () => undefined} /></CrewContext>)
 const title = () => screen.getByLabelText<HTMLInputElement>('Titel')
 const write = async (words: string) => {
   fireEvent.click(await screen.findByRole('button', { name: /Gruppe Nord/ }))
@@ -68,7 +69,9 @@ it('keeps what somebody wrote while the words before were on their way', async (
   cleanup()
   open()
   fireEvent.change(title(), { target: { value: 'Kurs am Montag' } })
+  closes.mockClear()
   await act(async () => arrives({ recipients: 8 }))
+  expect(closes).not.toHaveBeenCalled()
   cleanup()
   open()
   expect(title().value).toBe('Kurs am Montag')

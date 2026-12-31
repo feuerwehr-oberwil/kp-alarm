@@ -138,7 +138,7 @@ function LinkField({ onInvite }: { onInvite: (invite: string) => void }) {
       </label>
       {wrong && <p className="form-warn form-warn-compact" role="alert"><Icon id="warn" /><span className="form-warn-text">{C.linkWrong}</span></p>}
       <Button type="submit" variant="primary" size="lg" block disabled={!text.trim()}>{C.linkGo}</Button>
-      <Button size="lg" block onClick={() => setScanning(true)}><Icon id="scan" />{C.linkScan}</Button>
+      {!scanning && <Button size="lg" block onClick={() => setScanning(true)}><Icon id="scan" />{C.linkScan}</Button>}
     </form>
   )
   if (!scanning) return typed

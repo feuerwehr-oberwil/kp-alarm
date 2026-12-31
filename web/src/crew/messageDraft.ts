@@ -34,7 +34,8 @@ export function keepMessage(draft: MessageDraft | null) {
 
 /** The station answered these words: `left` stays of them. What was written since then stays as it is. */
 export function messageAnswered(sent: MessageDraft, left: MessageDraft | null) {
-  if (JSON.stringify(wordsOf(keptMessage())) === JSON.stringify(wordsOf(sent))) keepMessage(left)
+  const kept = keptMessage()
+  if (kept.signIn === sent.signIn && kept.tried?.id === sent.tried?.id && isTried(kept)) keepMessage(left)
 }
 
 const wordsOf = ({ to, title, text, question }: MessageDraft) => [[...to].sort(), title.trim(), text.trim(), question]
