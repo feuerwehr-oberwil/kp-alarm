@@ -1,9 +1,9 @@
 // KP Alarm began with KP Front's parts, as copies: a fix in one app does not reach the other. This reads the parts below
-// from KP Front. It says where a copy has something of its own, and what changed over there since somebody last looked
-// (front-drift.json). `pnpm front-drift` reads its main branch, `pnpm front-drift <folder>` a checkout. Comments do not count.
+// from KP Front. It says where a copy has something of its own, and what changed in either app since somebody last looked
+// (front-drift.json; a copy may leave out what it does not need). `pnpm front-drift` reads its main branch, `pnpm front-drift <folder>` a checkout. Comments do not count.
 //
 // It says no? Take the change over, or, where the two apps should differ, take the file off the list. Then
-// `pnpm front-drift --seen` notes KP Front as it is now.
+// `pnpm front-drift --seen` notes both as they are now.
 import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -39,19 +39,17 @@ function tokens(text) {
   return all
 }
 
+const print = (all) => createHash('sha256').update(all.join('\n')).digest('hex').slice(0, 16)
+
 const known = JSON.parse(await readFile(NOTES, 'utf8').catch(() => '{}'))
 const now = {}
 const said = []
 for (const file of SAME) {
-  const theirs = lines(await there(file))
-  now[file] = createHash('sha256').update(theirs.join('\n')).digest('hex').slice(0, 16)
-  if (now[file] !== known[file]) said.push(`${file}: changed in KP Front`)
-  let at = 0
-  for (const line of lines(await here(file))) {
-    const found = theirs.indexOf(line, at)
-    if (found < 0) said.push(`${file}: ${theirs.includes(line) ? 'in another order here' : 'only here'}: ${line}`)
-    else at = found + 1
-  }
+  const theirs = lines(await there(file)), ours = lines(await here(file))
+  now[file] = { front: print(theirs), here: print(ours) }
+  if (now[file].front !== known[file]?.front) said.push(`${file}: changed in KP Front`)
+  if (now[file].here !== known[file]?.here) said.push(`${file}: changed here`)
+  for (const line of ours) if (!theirs.includes(line)) said.push(`${file}: only here: ${line}`)
 }
 const [ours, theirs] = [tokens(await here(TOKENS.here)), tokens(await there(TOKENS.front))]
 const shared = [...ours.keys()].filter((name) => theirs.has(name))

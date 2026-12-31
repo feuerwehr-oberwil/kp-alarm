@@ -4,7 +4,8 @@ import { useEffect, useRef } from 'react'
 import { sayLayer } from '../swipeBack'
 
 const ENTRY = 'layer'
-const stack: { close: () => void }[] = []
+const stack: { id: number; close: () => void }[] = []
+let last = 0
 let pushed = false
 let queued = false
 
@@ -12,7 +13,7 @@ const onEntry = () => !!(history.state as Record<string, unknown> | null)?.[ENTR
 
 /** Later, not at once: one layer that closes as the next opens keeps the same entry. */
 function sync() {
-  sayLayer(stack.length > 0)
+  sayLayer(stack.at(-1)?.id ?? 0)
   if (queued) return
   queued = true
   setTimeout(() => {
@@ -49,7 +50,7 @@ export function useBackLayer(open: boolean, close: () => void): void {
   useEffect(() => { latest.current = close })
   useEffect(() => {
     if (!open) return
-    const layer = { close: () => latest.current() }
+    const layer = { id: ++last, close: () => latest.current() }
     stack.push(layer)
     sync()
     return () => { stack.splice(stack.indexOf(layer), 1); sync() }

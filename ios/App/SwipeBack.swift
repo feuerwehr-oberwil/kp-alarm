@@ -20,8 +20,8 @@ final class SwipeBack: NSObject, UIGestureRecognizerDelegate, WKScriptMessageHan
 
     private weak var web: WKWebView?
     private let edge = UIScreenEdgePanGestureRecognizer()
-    private var page = "", to: String?, back = false
-    /// the page is still as the finger found it: the same one, with the same sheet or none over it
+    private var page = "", layer = 0, to: String?, back = false
+    /// the page is still as the finger found it: the same one, with the same sheet on top or none
     private var same = false
     /// the pages on the way back, as they were when they were left
     private var pictures: [String: UIView] = [:]
@@ -41,11 +41,11 @@ final class SwipeBack: NSObject, UIGestureRecognizerDelegate, WKScriptMessageHan
     /// The message comes before the next page's first frame, so the screen still shows the page that is left.
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let web, let said = message.body as? [String: Any], let next = said["page"] as? String else { return }
-        let nextTo = said["to"] as? String, nextBack = said["back"] as? Bool ?? false
+        let nextTo = said["to"] as? String, nextBack = said["back"] as? Bool ?? false, nextLayer = said["layer"] as? Int ?? 0
         if next != page {
             if next == to { pictures[next] = nil } else { pictures[page] = stage == nil ? web.snapshotView(afterScreenUpdates: false) : nil }
         }
-        if next != page || nextTo != to || nextBack != back {
+        if next != page || nextTo != to || nextBack != back || nextLayer != layer {
             same = false
             // ⚠️ nothing may lie over an alarm that comes under the finger
             if stage != nil, !(leaving && (next == to || next == page)) { drop() }
@@ -53,6 +53,7 @@ final class SwipeBack: NSObject, UIGestureRecognizerDelegate, WKScriptMessageHan
         page = next
         to = nextTo
         back = nextBack
+        layer = nextLayer
     }
 
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -81,7 +82,7 @@ final class SwipeBack: NSObject, UIGestureRecognizerDelegate, WKScriptMessageHan
     }
 
     private func leave(_ done: @escaping () -> Void) {
-        web?.callAsyncJavaScript("window.swipeBack(page); await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))", arguments: ["page": page], in: nil, in: .page) { _ in done() }
+        web?.callAsyncJavaScript("window.swipeBack(page, layer); await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))", arguments: ["page": page, "layer": layer], in: nil, in: .page) { _ in done() }
     }
 
     private func drop() {

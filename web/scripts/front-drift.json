@@ -1,17 +1,56 @@
 {
-  "components/Button.module.css": "4af0fb62b890b7fb",
-  "components/Button.tsx": "e4cf6fffdced2b5d",
-  "components/Chip.tsx": "8e9642c9b65fae5d",
-  "components/MapAttribution.tsx": "82d51abf50831c0f",
-  "fonts.css": "40700a7681cd3431",
-  "lib/daylight.ts": "9cab85d26b554158",
-  "lib/overlays/popoverGuard.ts": "16b1395cc709bd57",
-  "lib/overlays/swipeDismiss.ts": "f878cde468fd9321",
-  "lib/tagDecoder.ts": "71f9fb4066c05bdd",
-  "lib/useLate.ts": "66c971895a0afd89",
-  "lib/useNightTheme.ts": "a3626f25f946a6c9",
-  "lib/useQrCamera.ts": "7541a8fbd012c780",
-  "lib/useResumingPoll.ts": "0faec910418193d1",
+  "components/Button.module.css": {
+    "front": "4af0fb62b890b7fb",
+    "here": "4af0fb62b890b7fb"
+  },
+  "components/Button.tsx": {
+    "front": "e4cf6fffdced2b5d",
+    "here": "e4cf6fffdced2b5d"
+  },
+  "components/Chip.tsx": {
+    "front": "8e9642c9b65fae5d",
+    "here": "8e9642c9b65fae5d"
+  },
+  "components/MapAttribution.tsx": {
+    "front": "82d51abf50831c0f",
+    "here": "82d51abf50831c0f"
+  },
+  "fonts.css": {
+    "front": "40700a7681cd3431",
+    "here": "40700a7681cd3431"
+  },
+  "lib/daylight.ts": {
+    "front": "9cab85d26b554158",
+    "here": "a28f844a303da5b4"
+  },
+  "lib/overlays/popoverGuard.ts": {
+    "front": "16b1395cc709bd57",
+    "here": "684de7d7c0e94807"
+  },
+  "lib/overlays/swipeDismiss.ts": {
+    "front": "f878cde468fd9321",
+    "here": "f878cde468fd9321"
+  },
+  "lib/tagDecoder.ts": {
+    "front": "71f9fb4066c05bdd",
+    "here": "adf98e0628e735b2"
+  },
+  "lib/useLate.ts": {
+    "front": "66c971895a0afd89",
+    "here": "66c971895a0afd89"
+  },
+  "lib/useNightTheme.ts": {
+    "front": "a3626f25f946a6c9",
+    "here": "a3626f25f946a6c9"
+  },
+  "lib/useQrCamera.ts": {
+    "front": "7541a8fbd012c780",
+    "here": "7541a8fbd012c780"
+  },
+  "lib/useResumingPoll.ts": {
+    "front": "0faec910418193d1",
+    "here": "cda8b53d5dbf5ec4"
+  },
   "tokens": [
     ":root --accent",
     ":root --amber",
