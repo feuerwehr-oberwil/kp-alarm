@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ApiError } from '../lib/api'
-import { idbDel, idbSet } from '../lib/idb'
+import { idbDel, idbKeys, idbSet } from '../lib/idb'
 import type { CrewPhoneAlarm } from '../lib/native/crewPhone'
 import { serverNowIso } from '../lib/serverClock'
 import CrewApp from './CrewApp'
@@ -49,7 +49,7 @@ beforeEach(async () => {
   api.status.mockReset().mockResolvedValue({ available: true, source: 'manual', since: null, until: null, absences: [] })
   api.messages.mockResolvedValue([message('Kurs')])
   api.homeArea.mockResolvedValue(boundary('v', 8))
-  await Promise.all(['crew.kept', 'crew.homeArea', 'crew.ownArea', 'crew.areaGiven', 'crew.putAway'].map(idbDel))
+  await Promise.all(['crew.kept', 'crew.homeArea', 'crew.ownArea', 'crew.areaGiven', ...await idbKeys('crew.putAway.') ?? []].map(idbDel))
 })
 afterEach(() => { cleanup(); setInvite(''); setSignInMark(null) })
 

@@ -37,12 +37,13 @@ function phonePart(more: Partial<CrewPhonePlugin> = {}) {
 }
 
 const queued = async () => (await idbKeys('crew.pending.')) ?? []
+const hidden = async () => (await idbKeys('crew.putAway.')) ?? []
 const hangs = () => new Promise<never>(() => undefined)
 const listened = vi.spyOn(window, 'addEventListener')
 
 beforeEach(async () => {
   localStorage.clear()
-  await Promise.all(['crew.kept', 'crew.owed', ...await queued()].map(idbDel))
+  await Promise.all(['crew.kept', 'crew.owed', ...await queued(), ...await hidden()].map(idbDel))
 })
 // each store stands for a tab: those of the test before are closed
 afterEach(() => {
@@ -323,6 +324,20 @@ describe('what the member\'s part knows', () => {
     answer = async (id) => { if (id === 'b') throw new ApiError(0, ''); return alarm({ my_answer: 'coming' }) }
     await old.refresh()
     expect(await queued()).toEqual([expect.stringContaining('.b.')])
+  })
+
+  it('keeps every alarm that two tabs put away, until the sign-out', async () => {
+    const api = station({ alarms: async () => [alarm(), alarm({ id: 'b' })] })
+    const old = createCrewStore(api, null), tab = createCrewStore(api, null)
+    await old.refresh()
+    await tab.refresh()
+    for (const [store, id] of [[tab, 'a'], [old, 'b']] as const) store.putAway(store.get().alarms.find((a) => a.id === id)!, true)
+    await vi.waitFor(async () => expect(await hidden()).toHaveLength(2))
+    const again = createCrewStore(api, null)
+    await again.refresh()
+    expect(again.get().alarms.map((a) => a.away)).toEqual([true, true])
+    await again.signOut()
+    expect(await hidden()).toEqual([])
   })
 
   it('leaves the new sign-in of another tab alone when a refusal of before comes late', async () => {

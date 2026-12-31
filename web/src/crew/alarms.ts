@@ -57,8 +57,10 @@ export const isOpen = (a: CrewAlarm, now: number) => !a.closed && now < a.openUn
 /** The alarm that must be on the screen: open and without an answer, the newest first. */
 export const asking = (alarms: readonly CrewAlarm[], now: number) => alarms.filter((a) => isOpen(a, now) && a.mine && !a.answer)
 
-/** What the member put away: by id, the `latest` that they saw. */
-export type PutAway = Readonly<Record<string, number>>
+/** How an alarm was when the member put it away. ⚠️ An answer from another phone changes `answer` and not `latest`. */
+export type Seen = Pick<CrewAlarm, 'latest' | 'answer'>
+/** What the member put away, by id. */
+export type PutAway = Readonly<Record<string, Seen>>
 
 /** So long after its push an alarm may still be on its way into the station's list. */
 const ON_ITS_WAY_MS = 10 * 60_000
@@ -97,6 +99,7 @@ export function mergeAlarms(station: StationWord, phone: readonly CrewPhoneAlarm
     const unknown = !s && !!p && !station.open.has(p.id) && station.at > Date.parse(p.received_at) + ON_ITS_WAY_MS
     // ⚠️ the station's own word: the phone may not have said yet that its answer still waits
     const canPutAway = !!answer && (s?.my_answer === answer || unknown)
+    const seen = putAway[text.id]
     return {
       id: text.id,
       rev: s?.rev ?? null,
@@ -111,7 +114,7 @@ export function mergeAlarms(station: StationWord, phone: readonly CrewPhoneAlarm
       answer,
       latest,
       canPutAway,
-      away: canPutAway && (putAway[text.id] ?? -1) >= latest,
+      away: canPutAway && seen?.answer === answer && seen.latest >= latest,
       unsent: !!kept,
       refused: no,
       received: p ? { rang: p.rang, at: p.received_at } : null,

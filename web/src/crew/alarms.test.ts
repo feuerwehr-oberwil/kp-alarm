@@ -49,11 +49,13 @@ describe('an alarm out of phone and station', () => {
   })
 
   it('stays away from the start page until something about it changes', () => {
-    const seen = mergeAlarms(says(server({ my_answer: 'coming' })), [], [], false)[0], away = { a: seen.latest }
+    const seen = mergeAlarms(says(server({ my_answer: 'coming' })), [], [], false)[0], away = { a: seen }
     const now = (more: Partial<ServerAlarm>, pushed: CrewPhoneAlarm[] = []) => mergeAlarms(says(server(more)), pushed, [], false, [], away)[0].away
     expect(now({ my_answer: 'coming' })).toBe(true)
     expect(now({ my_answer: 'coming' }, [phone({ rev: seen.latest + 1 })])).toBe(false)
     expect(now({ my_answer: 'coming', rev: seen.latest + 1 })).toBe(false)
+    // the station keeps the `rev` when another phone of this member answers
+    expect(now({ my_answer: 'not_coming' })).toBe(false)
     expect(now({ my_answer: null })).toBe(false)
   })
 
