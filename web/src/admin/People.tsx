@@ -1,5 +1,6 @@
 // Everybody on the roster: whose phone rings, who still needs an invitation, what to do with a lost phone.
 import { useDeferredValue, useRef, useState } from 'react'
+import { ActionButton } from '../components/ActionButton'
 import { Button } from '../components/Button'
 import { EmptyState } from '../components/EmptyState'
 import { ListGroup, ListRow } from '../components/ListRow'
@@ -81,8 +82,8 @@ export function People({ quiet, onQuiet }: { quiet: boolean; onQuiet: (quiet: bo
       <div className={s.head}>
         <h1>{C.title}</h1>
         {invites.length > 0 && <Button icon={<Icon id="qr" />} onClick={() => setLinks(true)}>{fillTemplate(C.openLinks, { n: invites.length })}</Button>}
-        {undecided > 0 && <Button icon={<Icon id="bell" />} onClick={() => void ringAll()}>{fillTemplate(C.ringAll, { n: undecided })}</Button>}
-        {without > 0 && <Button icon={<Icon id="mail" />} onClick={() => void inviteAll()}>{fillTemplate(C.inviteAll, { n: without })}</Button>}
+        {undecided > 0 && <ActionButton icon={<Icon id="bell" />} run={ringAll}>{fillTemplate(C.ringAll, { n: undecided })}</ActionButton>}
+        {without > 0 && <ActionButton icon={<Icon id="mail" />} run={inviteAll}>{fillTemplate(C.inviteAll, { n: without })}</ActionButton>}
       </div>
       <p className={s.summary}>{fillTemplate(C.summary, { ready: people.filter(isReached).length, total: people.length })}</p>
       <div className={s.tools}>
@@ -99,7 +100,7 @@ export function People({ quiet, onQuiet }: { quiet: boolean; onQuiet: (quiet: bo
                 <PhoneState member={m} now={at} />
                 <small className={s.wide}>{m.last_contact_at && fillTemplate(C.contact, { when: ago(m.last_contact_at, at) })}</small>
               </button>
-              <OnOff ariaLabel={fillTemplate(C.ringsFor, { name: m.name })} value={m.rings} onChange={(rings) => void setRings(m, rings)} />
+              <OnOff ariaLabel={fillTemplate(C.ringsFor, { name: m.name })} value={m.rings} onChange={(rings) => setRings(m, rings)} />
             </li>
           ))}
         </ul>
@@ -130,7 +131,7 @@ export function PersonSheet({ member: m, onClose }: { member: Member; onClose: (
   const invite = async (target: Target) => { setBusy(true); await onInvite(target); setBusy(false) }
   const day = (at: string) => formatDate(new Date(at), { day: '2-digit', month: '2-digit' })
   const known = (since: string | null | undefined, seen: string) => [since && fillTemplate(C.since, { when: day(since) }), fillTemplate(C.contact, { when: ago(seen, at) })].filter(Boolean).join(' · ')
-  const end = async (question: string, does: () => Promise<unknown>) => { if (await confirmDialog({ message: question, confirmLabel: C.end, danger: true })) await run(does) }
+  const end = async (question: string, does: () => Promise<unknown>) => { if (await confirmDialog({ message: question, confirmLabel: C.end, danger: true })) { setBusy(true); await run(does); setBusy(false) } }
   const setAdmin = async (admin: boolean) => {
     if (!admin || await confirmDialog({ message: fillTemplate(C.adminAsk, { name: m.name }), confirmLabel: C.grant })) await run(() => adminApi.change(m.person_id, { admin }))
   }
@@ -139,22 +140,22 @@ export function PersonSheet({ member: m, onClose }: { member: Member; onClose: (
       <div className={s.stack}>
         <PhoneState member={m} now={at} />
         <ListGroup label={C.phones}>
-          <ListRow lead={<Icon id="bell" />} title={C.rings} end={<OnOff ariaLabel={C.rings} value={m.rings} onChange={(rings) => void setRings(m, rings)} />} />
+          <ListRow lead={<Icon id="bell" />} title={C.rings} end={<OnOff ariaLabel={C.rings} value={m.rings} onChange={(rings) => setRings(m, rings)} />} />
           {m.devices.map((d) => {
             const phone = d.model || PLATFORM[d.platform]
-            return <ListRow endInTitle key={d.id} lead={<Icon id="device" />} title={phone} sub={known(d.created_at, d.last_seen_at)} end={<span className={s.bad}>{C.end}</span>} chevron={false}
+            return <ListRow endInTitle key={d.id} lead={<Icon id="device" />} title={phone} sub={known(d.created_at, d.last_seen_at)} end={<span className={s.bad}>{C.end}</span>} chevron={false} disabled={busy}
               aria-label={fillTemplate(C.endOne, { phone })} onClick={() => void end(fillTemplate(C.endOneAsk, { name: m.name, phone }), () => adminApi.endPhones(m.person_id, d.id))}><span className={cx(s.lamp, s[TONE[d.state ?? 'unknown']])}>{phoneSays(d, at)}</span></ListRow>
           })}
           {!m.devices.length && <ListRow title={C.noPhone} sub={m.has_email ? undefined : C.noEmail} />}
-          {browsers.map((b) => <ListRow endInTitle key={b.session_id} lead={<Icon id="link" />} title={PLATFORM.web} sub={known(b.signed_in_at, b.last_seen_at)} end={<span className={s.bad}>{C.end}</span>} chevron={false}
+          {browsers.map((b) => <ListRow endInTitle key={b.session_id} lead={<Icon id="link" />} title={PLATFORM.web} sub={known(b.signed_in_at, b.last_seen_at)} end={<span className={s.bad}>{C.end}</span>} chevron={false} disabled={busy}
             aria-label={fillTemplate(C.endOne, { phone: PLATFORM.web })} onClick={() => void end(fillTemplate(C.endBrowserAsk, { name: m.name }), () => adminApi.endBrowser(m.person_id, b.session_id))} />)}
         </ListGroup>
         {m.devices.some((d) => !d.muted && phoneLacks(d).length) && <p className="ip-hint">{fillTemplate(C.howToFix, { fix: crewText().phone.fix })}</p>}
         {mine.length > 0 ? <InviteList open invites={mine} onNew={(i) => void invite({ person_id: i.person_id, replaces: i.invite_id })} />
           : <Button size="lg" block icon={<Icon id="qr" />} disabled={busy} onClick={() => void invite({ person_id: m.person_id, again: !!m.invite_open_until })}>{m.invite_open_until ? C.inviteAgain : C.invite}</Button>}
-        {m.devices.length + browsers.length > 1 && <Button variant="danger" block onClick={() => void end(fillTemplate(C.endAllAsk, { name: m.name }), () => adminApi.endPhones(m.person_id, null))}>{C.endAll}</Button>}
+        {m.devices.length + browsers.length > 1 && <Button variant="danger" block disabled={busy} onClick={() => void end(fillTemplate(C.endAllAsk, { name: m.name }), () => adminApi.endPhones(m.person_id, null))}>{C.endAll}</Button>}
         {/* an admin cannot take their own mark: so there is always one */}
-        <ListGroup label={C.admin}><ListRow title={C.adminSub} end={m.person_id === me.person_id ? <Icon id="check" /> : <OnOff ariaLabel={C.adminSub} value={m.admin} onChange={(on) => void setAdmin(on)} />} /></ListGroup>
+        <ListGroup label={C.admin}><ListRow title={C.adminSub} end={m.person_id === me.person_id ? <Icon id="check" /> : <OnOff ariaLabel={C.adminSub} value={m.admin} onChange={setAdmin} />} /></ListGroup>
       </div>
     </Sheet>
   )

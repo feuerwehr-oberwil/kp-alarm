@@ -1,9 +1,9 @@
 import { words } from '../config/copy'
 import { Icon } from '../lib/icons'
-import { Button } from './Button'
+import { ActionButton } from './ActionButton'
 
 /** A whole page that says one thing that went wrong, and asks again. */
-export function NoticePage({ title, hint, onRetry }: { title: string; hint: string; onRetry: () => void }) {
+export function NoticePage({ title, hint, onRetry }: { title: string; hint: string; onRetry: () => unknown }) {
   return (
     <main className="cv-shell">
       <div className="cv-card cv-center">
@@ -12,7 +12,7 @@ export function NoticePage({ title, hint, onRetry }: { title: string; hint: stri
           <p>{title}</p>
           <p className="cv-hint">{hint}</p>
         </div>
-        <Button onClick={onRetry}>{words().retry}</Button>
+        <ActionButton run={onRetry}>{words().retry}</ActionButton>
       </div>
     </main>
   )

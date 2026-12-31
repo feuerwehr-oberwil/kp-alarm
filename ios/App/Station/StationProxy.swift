@@ -65,6 +65,8 @@ final class StationProxy: NSObject, @unchecked Sendable {
     private let kind: String
     private let plainHTTP: Bool
     private let protocols: [AnyClass]
+    /// So long a station may take to start, as on Android, and the pause between two questions.
+    private let wakes: (within: TimeInterval, pause: TimeInterval)
     private var calls: [Int: Call] = [:]
     private var visit = 0
     /// A member signed in or out on this phone. On the proxy's queue.
@@ -74,7 +76,8 @@ final class StationProxy: NSObject, @unchecked Sendable {
 
     /// `kind`: what a server says in `/api/config` · `app` when it is the right one. `plainHTTP` is for the tests on this
     /// machine, `protocols` for those on the simulator.
-    init(folder: URL, vault: Vault, notes: Vault, kind: String, plainHTTP: Bool = false, protocols: [AnyClass] = []) {
+    init(folder: URL, vault: Vault, notes: Vault, kind: String, plainHTTP: Bool = false, protocols: [AnyClass] = [], wakes: (within: TimeInterval, pause: TimeInterval) = (45, 3)) {
+        self.wakes = wakes
         file = folder.appendingPathComponent("station.json")
         (self.vault, self.notes, self.kind, self.plainHTTP, self.protocols) = (vault, notes, kind, plainHTTP, protocols)
     }
@@ -117,25 +120,31 @@ final class StationProxy: NSObject, @unchecked Sendable {
     func choose(_ text: String, take: Bool, _ done: @escaping (Found) -> Void) {
         queue.async {
             guard self.chosen == nil, let url = StationPath.origin(text, plainHTTP: self.plainHTTP), let config = URL(string: url + "/api/config") else { return done(.no(.address)) }
-            let asked = self.visit
-            let answer = Collector { status, body in
-                // somebody chose meanwhile
-                guard asked == self.visit, self.chosen == nil else { return done(.no(.address)) }
-                guard let status, status < 500 else { return done(.no(.unreachable)) }
-                guard status == 200, let said = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], said["app"] as? String == self.kind else { return done(.no(.other)) }
-                let found = Station(url: url, name: said["name"] as? String)
-                if take {
-                    self.visit += 1
-                    // the keychain outlives a deleted app
-                    self.vault.write(nil)
-                    self.chosen = found
-                }
-                done(.station(found))
-            }
-            let job = Job()
-            job.sink = answer
-            self.send(URLRequest(url: config, timeoutInterval: 20), Call(job: job, visit: self.visit, crew: false))
+            self.ask(url, config, take: take, visit: self.visit, until: Date() + self.wakes.within, done)
         }
+    }
+    /// A station that only just starts answers 5xx for a moment.
+    private func ask(_ url: String, _ config: URL, take: Bool, visit asked: Int, until: Date, _ done: @escaping (Found) -> Void) {
+        let answer = Collector { status, body in
+            // somebody chose meanwhile
+            guard asked == self.visit, self.chosen == nil else { return done(.no(.address)) }
+            if let status, status >= 500, Date() < until {
+                return self.queue.asyncAfter(deadline: .now() + self.wakes.pause) { self.ask(url, config, take: take, visit: asked, until: until, done) }
+            }
+            guard let status, status < 500 else { return done(.no(.unreachable)) }
+            guard status == 200, let said = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], said["app"] as? String == self.kind else { return done(.no(.other)) }
+            let found = Station(url: url, name: said["name"] as? String)
+            if take {
+                self.visit += 1
+                // the keychain outlives a deleted app
+                self.vault.write(nil)
+                self.chosen = found
+            }
+            done(.station(found))
+        }
+        let job = Job()
+        job.sink = answer
+        self.send(URLRequest(url: config, timeoutInterval: 20), Call(job: job, visit: self.visit, crew: false))
     }
 
     /// Leaves the station: its session and whatever is still on its way go. The page clears its own data.

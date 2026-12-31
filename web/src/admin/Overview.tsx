@@ -105,6 +105,8 @@ function Proof({ now }: { now: number }) {
   const old = failed && fillTemplate(adminText().shell.old, { when: formatTime(new Date(at)) })
   const sum = (of: (a: Wire<'AlarmProof'>) => number) => alarms.reduce((n, a) => n + of(a), 0)
   const got = (a: Wire<'AlarmProof'>) => a.people - a.nothing
+  // ⚠️ never asked with success: nobody may read that as «no alarm»
+  if (failed && !at) return <ListCard className={s.proof}><ListRow title={C.title} sub={adminText().shell.loadFailed} /></ListCard>
   return alarms.length > 0 && (
     <ListCard className={s.proof}>
       <ListRow title={C.title} sub={[fillTemplate(C.line, { got: sum(got), all: sum((a) => a.people), n: alarms.length }), old].filter(Boolean).join(' · ')} onClick={() => setOpen(true)} />

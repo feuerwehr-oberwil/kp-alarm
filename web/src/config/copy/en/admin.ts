@@ -92,6 +92,8 @@ export const admin: AdminTexts = {
     noEmail: 'no mail address',
     copyLink: 'Copy link',
     copied: 'Copied',
+    copyFailed: 'The browser does not allow copying. Use the QR code.',
+    qrFailed: 'The QR code could not be loaded. Copy the link.',
     grant: 'Allow',
     invites: 'Invitations',
     invitesCaption: 'The link signs in exactly this person, once. It stands here until you close the page.',

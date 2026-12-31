@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { words } from '../config/copy'
 
 /** One choice out of a few, all of them on screen. */
@@ -17,7 +17,14 @@ export function Segmented<T extends string | number | boolean>({ options, value,
   )
 }
 
-/** A switch as «Aus | An». */
-export const OnOff = ({ value, onChange, ariaLabel }: { value: boolean; onChange: (value: boolean) => void; ariaLabel: string }) => (
-  <Segmented ariaLabel={ariaLabel} value={value} onChange={onChange} options={[{ value: false, label: words().off }, { value: true, label: words().on }]} />
-)
+/** A switch as «Aus | An». Where `onChange` gives a promise, it takes no second tap until that is through. */
+export function OnOff({ value, onChange, ariaLabel }: { value: boolean; onChange: (value: boolean) => unknown; ariaLabel: string }) {
+  const [busy, setBusy] = useState(false)
+  const change = async (to: boolean) => {
+    const done = onChange(to)
+    if (!(done instanceof Promise)) return
+    setBusy(true)
+    try { await done } finally { setBusy(false) }
+  }
+  return <Segmented ariaLabel={ariaLabel} value={value} onChange={(to) => void change(to)} options={[{ value: false, label: words().off, disabled: busy }, { value: true, label: words().on, disabled: busy }]} />
+}

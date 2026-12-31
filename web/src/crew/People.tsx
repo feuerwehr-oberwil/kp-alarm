@@ -4,6 +4,7 @@ import { crewText } from '../config/copy'
 import { fillTemplate } from '../lib/format'
 import { useCrew } from './context'
 import { CrewPage } from './CrewPage'
+import { NotLoaded } from './NotLoaded'
 import { untilWord } from './words'
 import { useFetched } from './useFetched'
 import s from './Crew.module.css'
@@ -11,11 +12,11 @@ import s from './Crew.module.css'
 /** «Wer ist da»: numbers per alarm group, and the names. For officers only, also at the station's door. */
 export function PeopleScreen({ onBack }: { onBack: () => void }) {
   const { api, state } = useCrew()
-  const { data, failed } = useFetched(api.availability)
+  const { data, failed, reload } = useFetched(api.availability)
   const C = crewText().people
   return (
     <CrewPage title={C.title} onBack={onBack}>
-      {failed && !data && <p className="form-warn" role="alert">{crewText().offline}</p>}
+      {failed && <NotLoaded some={!!data} onAgain={reload} />}
       {!data && !failed && <ShellLoader />}
       {data && (
         <ListCard>

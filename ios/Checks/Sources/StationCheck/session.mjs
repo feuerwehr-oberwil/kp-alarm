@@ -61,7 +61,10 @@ try {
   assert.deepEqual(await lab('choose', { url: 'http://127.0.0.1:1', take: true }), { ok: false, reason: 'unreachable' })
   configStatus = 502
   assert.deepEqual(await lab('choose', { url, take: true }), { ok: false, reason: 'unreachable' })
-  configStatus = 200
+  // it only just starts
+  const waking = lab('choose', { url, take: false })
+  await pause(); configStatus = 200
+  assert.equal((await waking).ok, true)
   config = { app: 'wrong', name: 'Musterdorf' }
   assert.deepEqual(await lab('choose', { url, take: true }), { ok: false, reason: 'other' })
   config = { app: 'right', name: 'Musterdorf' }

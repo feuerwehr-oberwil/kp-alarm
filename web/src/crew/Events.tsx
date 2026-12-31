@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button } from '../components/Button'
+import { ActionButton } from '../components/ActionButton'
 import { EmptyState } from '../components/EmptyState'
 import { ListCard, ListRow } from '../components/ListRow'
 import { ShellLoader } from '../components/ShellLoader'
@@ -10,6 +10,7 @@ import { Icon } from '../lib/icons'
 import type { CrewEvent } from './types'
 import { attempt, useCrew } from './context'
 import { CrewPage } from './CrewPage'
+import { NotLoaded } from './NotLoaded'
 import { eventDay, eventLine } from './words'
 import { useFetched } from './useFetched'
 import s from './Crew.module.css'
@@ -32,7 +33,7 @@ export function EventRow({ event }: { event: CrewEvent }) {
         <div className={s.more}>
           {event.text && <p>{event.text}</p>}
           {event.attachments.map((name) => (
-            <Button key={name} icon={<Icon id="doc" />} onClick={() => void attempt(async () => { await handOver(await api.attachment(event.uid, name), name) })}>{name}</Button>
+            <ActionButton key={name} icon={<Icon id="doc" />} run={() => attempt(async () => { await handOver(await api.attachment(event.uid, name), name) })}>{name}</ActionButton>
           ))}
         </div>
       )}
@@ -48,7 +49,8 @@ export function EventsScreen({ onBack }: { onBack: () => void }) {
   const list = events.data ?? (events.failed ? state.me?.next_events : null)
   return (
     <CrewPage title={C.all} onBack={onBack}>
-      {!list ? <ShellLoader /> : list.length === 0 ? <EmptyState icon="clock" title={C.none} sub={C.noneSub} />
+      {events.failed && <NotLoaded some={!!list?.length} onAgain={events.reload} />}
+      {!list ? !events.failed && <ShellLoader /> : list.length === 0 ? !events.failed && <EmptyState icon="clock" title={C.none} sub={C.noneSub} />
         : <ListCard>{list.map((e) => <EventRow key={e.uid} event={e} />)}</ListCard>}
     </CrewPage>
   )

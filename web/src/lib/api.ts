@@ -3,6 +3,8 @@ import { words } from '../config/copy'
 import { noteServerTime } from './serverClock'
 
 const TIMEOUT_MS = 20_000
+/** A file of a few MB takes minutes on a weak network, and a second try starts from zero. */
+const FILE_MS = 180_000
 
 /** `status` 0 = no answer of the server: no network, out of time, or somebody else's page in between. */
 export class ApiError extends Error {
@@ -70,4 +72,4 @@ export const apiGet = <T>(path: string, opts?: AskOpts) => ask<T>(json, 'GET', p
 export const apiPost = <T = unknown>(path: string, body?: unknown, opts?: AskOpts) => ask<T>(json, 'POST', path, body, opts)
 export const apiPut = <T = unknown>(path: string, body?: unknown) => ask<T>(json, 'PUT', path, body)
 export const apiDelete = <T = unknown>(path: string) => ask<T>(json, 'DELETE', path)
-export const apiBlob = (path: string) => ask((res) => res.blob(), 'GET', path)
+export const apiBlob = (path: string) => ask((res) => res.blob(), 'GET', path, undefined, { timeoutMs: FILE_MS })

@@ -37,7 +37,11 @@ final class CrewNotices: NSObject, UNUserNotificationCenterDelegate {
         // ⚠️ on the disk at once, before anything that can wait: iOS slows an app that nobody sees down to almost nothing some
         // tenths of a second after it hands this over, and may end it at any moment
         let answer = response.actionIdentifier, r = push.r ?? 0, notice = response.notification.request.content
-        guard CrewPhone.keep(push.id, answer, r: r, at: Date(), member: notice.userInfo[CrewAlarm.member] as? String ?? "", heard: notice.categoryIdentifier == CrewAlarm.testCategory) else { return done() }
+        let heard = notice.categoryIdentifier == CrewAlarm.testCategory
+        guard CrewPhone.keep(push.id, answer, r: r, at: Date(), member: notice.userInfo[CrewAlarm.member] as? String ?? "", heard: heard) else {
+            if !heard { Self.sayLost(push.id) }
+            return done()
+        }
         Task {
             await CrewPhone.kept(push.id, answer, r: r)
             done()
@@ -61,6 +65,12 @@ final class CrewNotices: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private static func said(_ alarm: String) -> String { "crew.said.\(alarm)" }
+    /// The phone could not keep the answer (it is full, or somebody else is signed in): the member believes that they answered.
+    private static func sayLost(_ alarm: String) {
+        let notice = UNMutableNotificationContent()
+        (notice.title, notice.body, notice.threadIdentifier) = ("Antwort nicht gespeichert", "Öffne die App und antworte dort.", alarm)
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: said(alarm), content: notice, trigger: nil))
+    }
     /// The member's answer as a silent notice with the same buttons, in place of the alarm's own. The end of the alarm and a new ring take it
     /// away like those (Notify). Only files and one word to iOS, so it can follow the answer at once.
     static func say(_ alarm: String, _ r: Int, _ box: CrewBox) {

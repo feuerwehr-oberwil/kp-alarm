@@ -1,5 +1,5 @@
 // «Dieses Telefon», behind the word at the top of «Meine Seite»: the proof that it rings, what it allows, and the test.
-import { Button } from '../components/Button'
+import { ActionButton } from '../components/ActionButton'
 import { ListCard, ListGroup, ListRow } from '../components/ListRow'
 import { crewText } from '../config/copy'
 import { cx } from '../lib/cx'
@@ -29,7 +29,7 @@ export function PhoneSheet({ open, onClose }: { open: boolean; onClose: () => vo
   return (
     <Sheet open={open} onClose={onClose} title={C.settings.phone} fit
       // a phone that is switched off gets no test alarm either
-      footer={phone.muted ? <Button variant="primary" size="lg" block onClick={() => void silence(crew, null)}>{C.phone.unmute}</Button> : test.button}>
+      footer={phone.muted ? <ActionButton variant="primary" size="lg" block run={() => silence(crew, null)}>{C.phone.unmute}</ActionButton> : test.button}>
       <div className={s.stack}>
         <ListCard>
           {last
