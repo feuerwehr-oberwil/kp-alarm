@@ -29,10 +29,49 @@
     <style>
       html { background: #eef3f7 }
       html[data-theme=night] { background: #0d1118 }
+      /* The start screen: the one below, before any code is there, and components/Splash after it. The second value is for
+         the time before the style sheet. */
+      .splash { position: fixed; inset: 0; z-index: var(--z-login, 200); display: grid; place-content: center; padding: 24px;
+        color: var(--ink, #1b2330); font: 500 14px/1.45 var(--body, system-ui, sans-serif) }
+      html[data-theme=night] .splash { color: var(--ink, #e8edf4) }
+      .loading-card { display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center }
+      .loading-card > svg { width: 48px; height: 48px; overflow: visible }
+      .loading-trail { stroke-dasharray: 36 64; animation: trail 2.4s linear infinite }
+      .loading-name { font-size: 16px; font-weight: 700 }
+      /* beside the card, so that its words move nothing */
+      .loading-stuck { position: absolute; top: calc(50% + 72px); left: 24px; right: 24px; text-align: center }
+      .loading-stuck p { margin: 0 0 12px }
+      #start button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px; background: #1b2330; color: #fff; font: inherit }
+      html[data-theme=night] #start button { background: #e8edf4; color: #0d1118 }
+      /* late, so that a quick start shows none of it */
+      #start .loading-card { animation: appear .2s .3s backwards }
+      #start .loading-stuck { animation: appear .2s 9s backwards }
+      @keyframes appear { from { opacity: 0; visibility: hidden } }
+      @keyframes trail { to { stroke-dashoffset: -100 } }
+      @media (prefers-reduced-motion: reduce) { .loading-trail { animation: none } }
     </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="start" class="splash">
+        <div class="loading-card">
+          <svg viewBox="480 245 270 315" fill="none" stroke="currentColor" stroke-width="14" stroke-linecap="round" aria-hidden="true">
+            <defs><path id="shell" pathLength="100" d="M534 550 C477 519 454 441 487 360 C515 290 580 245 636 262 C691 271 724 311 721 362 C718 418 673 471 625 480 C579 490 539 471 527 431 C515 394 538 345 572 325 C608 302 639 318 650 341 C665 373 641 407 615 411 C591 415 570 390 595 371" /></defs>
+            <use href="#shell" opacity="0.12" /><use href="#shell" class="loading-trail" />
+          </svg>
+          <div class="loading-name">%NAME%</div>
+        </div>
+        <div class="loading-stuck">
+          <p><strong>Start dauert länger als gewöhnlich</strong><br />Prüfe das Netz und versuche es noch einmal.</p>
+          <button type="button">Neu starten</button>
+        </div>
+      </div>
+    </div>
+    <script>
+      document.querySelector('#start button').onclick = function () { location.reload() }
+      // the station's name as the last start kept it (lib/station)
+      try { document.querySelector('#start .loading-name').textContent = JSON.parse(localStorage.getItem('station')).config.name } catch (e) { /* the app's own */ }
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
