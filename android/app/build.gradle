@@ -20,7 +20,7 @@ android {
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         // Google Play takes every versionCode once: raise it with each upload.
-        versionCode 5
+        versionCode 6
         versionName '1.0.0'
         // the server's word for this kind of app (GET /api/config)
         buildConfigField 'String', 'SERVER', "\"${brand.repo}\""

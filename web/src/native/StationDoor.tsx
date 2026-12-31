@@ -7,6 +7,7 @@ import { stationCopy as C } from '../config/copy/de/station'
 import { fillTemplate } from '../lib/format'
 import { Icon, IconSprite, type IconId } from '../lib/icons'
 import { CREW_PATH, inviteIn } from '../crew/start'
+import { useTheme } from '../lib/theme'
 import { DoorPage } from '../crew/DoorPage'
 import crew from '../crew/Crew.module.css'
 import { StationScan } from './StationScan'
@@ -19,6 +20,8 @@ const host = (url: string) => new URL(url).host
 
 export function StationDoor() {
   const [step, setStep] = useState<Step>({ at: 'doors' })
+  // light or dark by the sun like the pages behind it, or the look changes at the sign-in
+  useTheme(null)
   const problem = (reason: Extract<StationAnswer, { ok: false }>['reason'], text: string) =>
     setStep({ at: 'type', text, problem: fillTemplate(C.problem[reason], { host: text }) })
 

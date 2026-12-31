@@ -274,7 +274,7 @@ class Book:
                 # The station rings nobody of this group: so this wakes nobody.
                 off_list |= members
             elif not directory.would_ring(listed):
-                said = f"Gruppe «{code}» ohne Handy, das klingelt"
+                said = f"Gruppe «{code}» ohne Telefon, das klingelt"
             if said:
                 # A test alarm wakes nobody else.
                 all_ = not (named and all(g.kind == "test" for g in named))
@@ -306,7 +306,7 @@ class Book:
             pushes += one.off_list(event["id"], sorted(off_list - set(one.ringing)), event["at"])
         for text in why:
             phones = sum(1 for p in pushes if p.device_id and p.kind not in rules.FOLLOWS)
-            _note(one, f"{text} ({phones} Handys)", now)
+            _note(one, f"{text} ({phones} Telefone)", now)
         if sent and rang:
             pushes = one.adopt(directory, event["id"], pushes, rang, sent.content, now)
         orders = self._order(one, pushes, rev, now, sent=sent.rev if sent and rang else 0)
