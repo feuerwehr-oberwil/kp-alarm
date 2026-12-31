@@ -1,7 +1,5 @@
-/* The app's first screen (StationDoor), in the login card's frame. */
-.head { display: flex; gap: var(--sp-4); align-items: flex-start; }
+/* What stands on the app's first screen (StationDoor), and the camera's screen. */
 .title { margin: 0; font-size: var(--fs-4); font-weight: var(--fw-bold); line-height: 1.25; color: var(--ink); text-wrap: balance; }
-.text { margin: var(--sp-2) 0 0; font-size: var(--fs-2); line-height: var(--lh-2); color: var(--ink-dim); }
 .doors, .form { display: flex; flex-direction: column; gap: var(--sp-3); }
 .door {
   display: grid; grid-template-columns: 24px 1fr 16px; gap: var(--sp-3); align-items: center; min-height: 64px;
@@ -19,7 +17,7 @@
 
 .licenses { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--fs-1)/1.5 var(--mono); color: var(--ink-dim); user-select: text; }
 
-.scan { position: fixed; inset: 0; display: flex; flex-direction: column; background: #000; }
+.scan { position: fixed; z-index: 1; inset: 0; display: flex; flex-direction: column; background: #000; }
 .scanHead {
   display: flex; align-items: center; gap: var(--sp-3); background: var(--surface);
   padding: calc(env(safe-area-inset-top) + var(--sp-3)) max(var(--sp-4), env(safe-area-inset-right)) var(--sp-3) max(var(--sp-4), env(safe-area-inset-left));

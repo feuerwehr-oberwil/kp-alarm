@@ -15,7 +15,7 @@ export function ListRow({ lead, title, sub, end, endInTitle, chevron, on, disabl
   end?: ReactNode
   /** Place the read-out beside the title so details and progress can use the full text width. */
   endInTitle?: boolean
-  /** the › at the end; default: shown when the row opens something */
+  /** the › at the end; default: shown when the row opens something. With `aria-expanded` it points down, beside the title */
   chevron?: boolean
   on?: boolean
   disabled?: boolean
@@ -25,18 +25,21 @@ export function ListRow({ lead, title, sub, end, endInTitle, chevron, on, disabl
 } & Omit<HTMLAttributes<HTMLElement>, 'title' | 'onClick' | 'className' | 'children'>) {
   const heading = <span className="list-row-title">{title}</span>
   const readout = end != null && end !== '' && <span className="list-row-end">{end}</span>
+  // it unfolds in its place
+  const folds = rest['aria-expanded'] !== undefined
+  const arrow = (chevron ?? !!onClick) && <Icon id="chevron" className="list-row-chev" />
   const body = (
     <>
       {lead != null && <span className="list-row-lead">{lead}</span>}
       <span className="list-row-main">
         <span className="list-row-text">
-          {endInTitle ? <span className="list-row-heading">{heading}{readout}</span> : heading}
+          {endInTitle || folds ? <span className={cx('list-row-heading', folds && 'list-row-fold')}>{heading}{endInTitle && readout}{folds && arrow}</span> : heading}
           {sub != null && sub !== '' && <span className="list-row-sub">{sub}</span>}
           {children}
         </span>
         {!endInTitle && readout}
       </span>
-      {(chevron ?? !!onClick) && <Icon id="chevron" className="list-row-chev" />}
+      {!folds && arrow}
     </>
   )
   const cls = cx('list-row', on && 'on', className)

@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type RefObject, useEffect, useRef, useState } from 'react'
 
 const isTypingTarget = (el: Element | null) => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
 /** The page's height with the keyboard away: iOS shrinks `innerHeight` while it is up, the root never. */
@@ -7,6 +7,14 @@ const fullViewHeight = () => Math.max(window.innerHeight, document.documentEleme
 /** Stands a sheet on the keyboard; undefined without one. */
 export function keyboardLift(inset: number): CSSProperties | undefined {
   return inset > 0 ? ({ marginBottom: `var(--keys, ${inset}px)`, '--kb-inset': `${inset}px` } as CSSProperties) : undefined
+}
+
+/** The keys take the lower half of `box`: the field somebody writes in stays in sight, with its label. */
+export function useFieldInSight(box: RefObject<HTMLElement | null>, inset: number) {
+  useEffect(() => {
+    const field = document.activeElement
+    if (inset > 0 && field && box.current?.contains(field)) (field.closest('label') ?? field).scrollIntoView({ block: 'nearest' })
+  }, [box, inset])
 }
 
 /** Height (px) the on-screen keyboard currently occupies, via the VisualViewport API. 0 when no keyboard is

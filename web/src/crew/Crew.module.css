@@ -19,7 +19,10 @@
 .bad { color: var(--red-strong); font-weight: var(--fw-bold); }
 
 /* ── the way in and the set-up ─────────────────────────────────────────────────────────────── */
-.door { gap: var(--sp-4); padding: calc(var(--safe-top) + var(--sp-7)) var(--sp-5) calc(var(--sp-5) + env(safe-area-inset-bottom)); }
+.door { gap: var(--sp-4); padding: calc(var(--safe-top) + var(--sp-6)) var(--sp-5) calc(var(--sp-5) + env(safe-area-inset-bottom)); }
+.door > * { flex: none; }
+.door > h1 { text-wrap: balance; }
+.logo { align-self: flex-start; object-fit: contain; }
 .steps { margin: 0; padding-left: var(--sp-5); font-size: var(--fs-3); line-height: 1.8; }
 /* the step in the middle of the free space, its words above the buttons at the thumb */
 .progress { display: flex; gap: var(--sp-1); margin-bottom: calc(-1 * var(--sp-2)); }
@@ -176,6 +179,11 @@ button.pill > :last-child { width: 14px; height: 14px; }
 .answer { width: 100%; min-height: 64px; border: 0; border-radius: var(--r-sm); font: var(--fw-heavy) var(--fs-4)/1.25 var(--body); touch-action: manipulation; }
 .answer small { display: block; font: var(--fw-medium) var(--fs-2)/1.3 var(--body); }
 .answer:active { background-image: linear-gradient(var(--press), var(--press)); }
+/* what only an officer may do stands apart from their own answer */
+.officers { flex: none; display: flex; flex-direction: column; gap: var(--sp-2); margin: var(--sp-3) 0 var(--sp-4); padding-top: var(--sp-4); border-top: 1px solid var(--border); }
+/* answer, time and place: the place is not cut */
+.lastAlarms :global(.list-row-sub) { -webkit-line-clamp: 3; }
+.past { margin: 0; font: var(--fw-bold) var(--fs-3)/var(--lh-3) var(--body); }
 /* a phone on its side: the two answers side by side */
 @media (max-height: 480px) {
   .alarmFoot { flex-flow: row wrap; gap: var(--sp-2); }

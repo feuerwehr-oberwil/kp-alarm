@@ -13,7 +13,7 @@ import { ApiError } from '../lib/api'
 import { confirmDialog, toast } from '../lib/ui'
 import { useLate } from '../lib/useLate'
 import { isOpen, type CrewAlarm } from './alarms'
-import { answerLook } from './answerLook'
+import { answerLook, pastAnswer } from './answerLook'
 import { AlarmGroups } from './AlarmGroups'
 import { attempt, useCrew } from './context'
 import { readArea, watched } from './myArea'
@@ -98,7 +98,12 @@ export function AlarmScreen({ alarm, other, onOther, onSeen, onBack, onAnswer }:
           </ListCard>
         )}
         {open && !ask && !alarm.test && alarm.alarmGroups && alarm.alarmGroups.length > 0 && <AlarmGroups groups={alarm.alarmGroups} next={alarm.nextGroup} />}
-        {state.me?.officer && open && !ask && !alarm.test && rev !== null && <Button variant="danger" onClick={() => void end(rev)}>{C.end}</Button>}
+        {state.me?.officer && open && !ask && !alarm.test && rev !== null && (
+          <section className={s.officers} aria-label={C.officers}>
+            <span className="eyebrow">{C.officers}</span>
+            <Button variant="danger" onClick={() => void end(rev)}>{C.end}</Button>
+          </section>
+        )}
       </div>
       <footer className={s.alarmFoot}>
         {alarm.refused ? <p className="form-warn" role="alert">{open ? C.refused : C.refusedOver}</p> : !alarm.test && comes && (
@@ -114,7 +119,7 @@ export function AlarmScreen({ alarm, other, onOther, onSeen, onBack, onAnswer }:
               <button type="button" className={cx(s.answer, s.notComing)} disabled={!settled} onClick={() => answer('not_coming')}>{C.notComing}{alarm.answer === 'not_coming' && <small>{C.current}</small>}</button>
             </>
           )
-        ) : alarm.answer && !alarm.test && (
+        ) : alarm.answer && !alarm.test && (!open && !alarm.unsent ? <p className={s.past}>{pastAnswer(alarm)}</p> : (
           <div className={cx(s.said, alarm.unsent ? s.saidUnsent : alarm.answer === 'coming' && s.saidComing)} role="status">
             <Icon id={answerLook(alarm).icon} />
             <span>
@@ -123,7 +128,7 @@ export function AlarmScreen({ alarm, other, onOther, onSeen, onBack, onAnswer }:
             </span>
             {open && <Button size="lg" onClick={() => setChanging(true)}>{C.change}</Button>}
           </div>
-        )}
+        ))}
       </footer>
     </main>
   )

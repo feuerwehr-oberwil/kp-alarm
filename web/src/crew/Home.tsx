@@ -12,7 +12,7 @@ import { station } from '../lib/station'
 import { onIphone } from '../lib/native/crewPhone'
 import { AwaySheet } from './AwaySheet'
 import { answered, isOpen, type CrewAlarm } from './alarms'
-import { answerLook } from './answerLook'
+import { answerLook, pastAnswer } from './answerLook'
 import { isAutomatic } from './availability'
 import type { Page } from './CrewApp'
 import { CrewPage } from './CrewPage'
@@ -99,11 +99,11 @@ export function Home({ onOpen, onAlarm, onPhone }: { onOpen: (page: Page) => voi
           {me.messages.length > 0 ? <ListRow title={C.messages.all} onClick={() => onOpen('messages')} />
             : me.officer && <ListRow title={C.messages.write} onClick={() => setWriting(true)} />}
         </ListGroup>
-        {(older.length > 0 || alarms.length === 0) && <ListGroup label={C.alarm.list}>
+        {(older.length > 0 || alarms.length === 0) && <ListGroup label={C.alarm.list} className={s.lastAlarms}>
           {alarms.length === 0 && <ListRow lead={<Icon id="bell" />} title={C.alarm.none} />}
           {older.slice(0, 5).map((a) => (
             <ListRow key={a.id} lead={<Icon id="bell" />} title={a.test ? C.alarm.test : a.title}
-              sub={[!a.test && (a.answer ? answerLook(a).text : C.alarm.noAnswer), when(a.at, now), !a.test && a.address].filter(Boolean).join(' · ')} onClick={() => onAlarm(a.id)} />
+              sub={[!a.test && (pastAnswer(a) ?? C.alarm.noAnswer), when(a.at, now), !a.test && a.address].filter(Boolean).join(' · ')} onClick={() => onAlarm(a.id)} />
           ))}
         </ListGroup>}
         <ListCard>

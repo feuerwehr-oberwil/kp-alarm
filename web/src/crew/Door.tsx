@@ -13,6 +13,7 @@ import { station } from '../lib/station'
 import { confirmDialog, toast } from '../lib/ui'
 import { AppRows } from '../native/AppRows'
 import { attempt, useCrew } from './context'
+import { DoorPage } from './DoorPage'
 import { byMail, LinkByMail } from './LinkByMail'
 import { inviteIn, personalLink } from './start'
 import s from './Crew.module.css'
@@ -37,12 +38,12 @@ export function Door({ invite, onInvite, onAlarm, onIn, onBack }: { invite: stri
   if (!invite) {
     if (state.out || state.unknown || onBack) {
       return (
-        <NoticePage role="status" warn={false} title={onBack ? C.door.againTitle : C.door.noLinkTitle} hint={[problem, phone ? C.door.noLinkApp : C.door.noLink]}>
+        <DoorPage title={onBack ? C.door.againTitle : C.door.noLinkTitle} text={phone ? C.door.noLinkApp : C.door.noLink} problem={problem}>
           {phone && <LinkField onInvite={onInvite} />}
-          {byMail() ? <><h2 className={s.mailTitle}>{C.door.mail}</h2><LinkByMail /></> : <p className="cv-hint">{C.door.askLink}</p>}
+          {byMail() ? <><h2 className={s.mailTitle}>{C.door.mail}</h2><LinkByMail /></> : <p className={s.lead}>{C.door.askLink}</p>}
           {onBack && <Button size="lg" block onClick={onBack}>{C.back}</Button>}
           <AppRows />
-        </NoticePage>
+        </DoorPage>
       )
     }
     if (state.reached) return <Splash />
@@ -72,22 +73,9 @@ export function Door({ invite, onInvite, onAlarm, onIn, onBack }: { invite: stri
     }
   }
   return (
-    <main className={s.door}>
-      <img src={station().logo_url ?? '/icons/icon-192.png'} alt="" width="64" height="64" />
-      <h1 className={s.pageTitle}>{phone ? C.door.title : C.door.appTitle}</h1>
-      <p className={s.lead}>{station().name}</p>
-      {problem && <p className="form-warn" role="alert">{problem}</p>}
-      {onAlarm ? (
-        <>
-          <p className={s.lead}>{C.door.alarmFirst}</p>
-          <Button variant="primary" size="lg" block onClick={onAlarm}>{C.door.alarmShow}</Button>
-        </>
-      ) : phone ? (
-        <>
-          <p className={s.lead}>{C.door.text}</p>
-          <Button variant="primary" size="lg" block disabled={busy} onClick={() => void signIn()}>{busy ? C.door.signingIn : C.door.signIn}</Button>
-        </>
-      ) : (
+    <DoorPage title={phone ? C.door.title : C.door.appTitle} text={[station().name, onAlarm ? C.door.alarmFirst : phone ? C.door.text : '']} problem={problem}>
+      {onAlarm ? <Button variant="primary" size="lg" block onClick={onAlarm}>{C.door.alarmShow}</Button>
+        : phone ? <Button variant="primary" size="lg" block disabled={busy} onClick={() => void signIn()}>{busy ? C.door.signingIn : C.door.signIn}</Button> : (
         <>
           <ol className={s.steps}>{C.door.appSteps.map((step) => <li key={step}>{fillTemplate(step, { app: brand.name })}</li>)}</ol>
           {stores.map(({ url, label }) => <a key={url} className="ip-btn lg block primary" href={url}>{label}</a>)}
@@ -97,7 +85,7 @@ export function Door({ invite, onInvite, onAlarm, onIn, onBack }: { invite: stri
         </>
       )}
       {onBack && <Button size="lg" block disabled={busy} onClick={onBack}>{C.back}</Button>}
-    </main>
+    </DoorPage>
   )
 }
 
