@@ -127,9 +127,9 @@ class ThisStation:
         listed = dict(rows.all())
         # One look at the phones: a phone and its owner's ``rings`` always agree.
         phones = [d for d in (await db.execute(people.live_phones())).scalars() if d.person_id in listed]
-        muted = people.muted_among(phones)
-        # read together with it: a silence can end while the rest loads
+        # Each phone is asked once whether it is off: a silence can end in between.
         able = sorted((d for d in phones if d.push_token and not d.off), key=lambda d: d.id)
+        muted = {d.person_id for d in phones if d.push_token} - {d.person_id for d in able}
         theirs: dict[uuid.UUID, list[Phone]] = defaultdict(list)
         for d in phones:
             theirs[d.person_id].append(d)

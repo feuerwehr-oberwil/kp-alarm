@@ -66,6 +66,7 @@ export function Door({ invite, onInvite, onAlarm, onIn, onBack }: { invite: stri
         await store.signIn(invite, true)
       }
       used()
+      setBusy(false)
       onIn()
     } catch (e) {
       setBusy(false)
