@@ -120,15 +120,16 @@ final class StationProxy: NSObject, @unchecked Sendable {
     func choose(_ text: String, take: Bool, _ done: @escaping (Found) -> Void) {
         queue.async {
             guard self.chosen == nil, let url = StationPath.origin(text, plainHTTP: self.plainHTTP), let config = URL(string: url + "/api/config") else { return done(.no(.address)) }
-            self.ask(url, config, take: take, visit: self.visit, until: Date() + self.wakes.within, done)
+            self.ask(url, config, take: take, visit: self.visit, until: .now() + self.wakes.within, done)
         }
     }
     /// A station that only just starts answers 5xx for a moment.
-    private func ask(_ url: String, _ config: URL, take: Bool, visit asked: Int, until: Date, _ done: @escaping (Found) -> Void) {
+    private func ask(_ url: String, _ config: URL, take: Bool, visit asked: Int, until: DispatchTime, _ done: @escaping (Found) -> Void) {
+        guard asked == visit, chosen == nil else { return done(.no(.address)) }
         let answer = Collector { status, body in
             // somebody chose meanwhile
             guard asked == self.visit, self.chosen == nil else { return done(.no(.address)) }
-            if let status, status >= 500, Date() < until {
+            if let status, status >= 500, .now() < until {
                 return self.queue.asyncAfter(deadline: .now() + self.wakes.pause) { self.ask(url, config, take: take, visit: asked, until: until, done) }
             }
             guard let status, status < 500 else { return done(.no(.unreachable)) }

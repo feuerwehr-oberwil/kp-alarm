@@ -133,8 +133,8 @@ function AreaSetting({ onEdit }: { onEdit: () => void }) {
   const area = useFetched(() => readArea(api, state.me?.home_area_version ?? null))
   const C = crewText().settings
   const on = !!state.phone?.area.on
-  // until the station's area is read, the switch has its place already
-  const known = area.data ? area.data.home || area.data.own : state.me?.home_area_version
+  // until the station's area is read, the switch has its place already, and it keeps it where the station does not answer
+  const known = area.data && !area.data.unread ? area.data.home || area.data.own : state.me?.home_area_version
   return (
     <ListGroup label={C.area}>
       {/* the switch stays as long as the phone watches, whatever the station has by now */}

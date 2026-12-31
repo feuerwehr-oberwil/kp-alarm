@@ -36,11 +36,13 @@ interface Props { onBack: () => void; onSaved: () => void; onDrawn: (yes: boolea
 
 export default function AreaEditor(props: Props) {
   const { api, state } = useCrew()
-  const { data, failed, reload } = useFetched(() => readArea(api, state.me?.home_area_version ?? null))
+  const { data, reload } = useFetched(() => readArea(api, state.me?.home_area_version ?? null))
+  // ⚠️ without the station's boundary a new area would start from nothing, as if there were none
+  const missing = data?.unread && !data.home && !data.own
   return (
     <main className={s.editor}>
       <BackRow label={crewText().settings.title} onClick={props.onBack} />
-      {data ? <Editor known={data} {...props} /> : <div className={s.body}>{failed ? <NotLoaded some={false} onAgain={reload} /> : <ShellLoader />}</div>}
+      {data && !missing ? <Editor known={data} {...props} /> : <div className={s.body}>{missing ? <NotLoaded some={false} onAgain={reload} /> : <ShellLoader />}</div>}
     </main>
   )
 }

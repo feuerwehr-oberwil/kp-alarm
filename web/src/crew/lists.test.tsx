@@ -6,6 +6,7 @@ import type { CrewApi } from './api'
 import { CrewContext, type Crew } from './context'
 import { EventsScreen } from './Events'
 import { MessagesScreen } from './Messages'
+import { readArea } from './myArea'
 
 afterEach(cleanup)
 
@@ -23,4 +24,10 @@ it.each([
   fireEvent.click(screen.getByRole('button', { name: 'Erneut versuchen' }))
   await screen.findByText(none)
   await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+})
+
+it('tells a boundary that the station did not say from none', async () => {
+  const says = (e: ApiError) => readArea({ homeArea: async () => { throw e } } as unknown as CrewApi, 'v2')
+  expect(await says(new ApiError(0, ''))).toMatchObject({ home: null, unread: true })
+  expect(await says(new ApiError(404, ''))).not.toHaveProperty('unread')
 })
