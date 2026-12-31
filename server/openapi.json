@@ -1287,9 +1287,19 @@
           "crew"
         ],
         "summary": "New Calendar",
-        "description": "A new address for this member's calendar. The one before stops working.",
+        "description": "A new address for this member's calendar. The one before stops working; with ``replace=false`` it stays, and\nthis is refused.",
         "operationId": "new_calendar_api_crew_calendar_token_post",
         "parameters": [
+          {
+            "name": "replace",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Replace"
+            }
+          },
           {
             "name": "crew_session",
             "in": "cookie",

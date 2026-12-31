@@ -66,6 +66,20 @@ it('says that nobody is available, before the order and after it, and leads to t
   expect(localStorage.getItem('admin.orders')).toBeNull()
 })
 
+it('keeps the place of the keyboard when a list closes', () => {
+  show()
+  const field = () => screen.getByRole('button', { name: /^Wen / })
+  const press = (button: HTMLElement) => { button.focus(); fireEvent.click(button) }
+  press(field())
+  press(screen.getByRole('button', { name: 'Nur Verfügbare' }))
+  expect(document.activeElement).toBe(field())
+  press(field())
+  screen.getByRole('button', { name: 'Ganze Gruppe' }).focus()
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  expect(field().getAttribute('aria-expanded')).toBe('false')
+  expect(document.activeElement).toBe(field())
+})
+
 it('names the other alarm system while phones ring here, and only the trial while they do not', () => {
   show('live', 'Pager')
   screen.getByText('Es klingeln nur Telefone mit KP Alarm. Pager alarmiert nicht mit.')

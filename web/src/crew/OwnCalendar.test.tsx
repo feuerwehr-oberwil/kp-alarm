@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { ApiError } from '../lib/api'
 import { handOver } from '../lib/download'
 import type { CrewPhonePlugin } from '../lib/native/crewPhone'
 import { confirmDialog } from '../lib/ui'
@@ -12,7 +13,7 @@ import type { CrewEvent } from './types'
 vi.mock('../lib/ui', async (original) => ({ ...await original<typeof import('../lib/ui')>(), confirmDialog: vi.fn(async () => false) }))
 vi.mock('../lib/download', () => ({ handOver: vi.fn(async () => undefined) }))
 
-const newCalendar = vi.fn(async () => ({ url: 'https://station.example/api/crew/calendar/geheim.ics' }))
+const newCalendar = vi.fn(async (_replace: boolean) => ({ url: 'https://station.example/api/crew/calendar/geheim.ics' }))
 const eventsFile = vi.fn(async () => new Blob())
 const api = { newCalendar, eventsFile } as unknown as CrewApi
 const copied = vi.fn(async () => undefined)
@@ -41,6 +42,23 @@ it('ends no address that is in use without a word', async () => {
   tap('Adresse kopieren')
   await waitFor(() => expect(confirmDialog).toHaveBeenCalled())
   expect(newCalendar).not.toHaveBeenCalled()
+  // made on another device since
+  cleanup()
+  newCalendar.mockRejectedValueOnce(new ApiError(409, '', 'calendar_exists'))
+  show(false)
+  tap('Adresse kopieren')
+  await waitFor(() => expect(confirmDialog).toHaveBeenCalledTimes(2))
+  expect(newCalendar.mock.calls).toEqual([[false]])
+})
+
+it('keeps the days of the station, in every time zone of the phone', async () => {
+  const addEvent = vi.fn<CrewPhonePlugin['addEvent']>(async () => undefined)
+  const days = (start: string, end: string) => addToCalendar({ api, phone: { addEvent } as unknown as CrewPhonePlugin }, { uid: 'e', title: '', place: '', note: null, text: '', start, end, all_day: true, cancelled: false, attachments: [] })
+  await days('2030-01-08T00:00:00+01:00', '2030-01-09T23:59:00+01:00')
+  await days('2030-01-08T00:00:00+01:00', '2030-01-09T00:00:00+01:00')
+  await days('2030-01-08T00:00:00+01:00', '2030-01-08T00:00:00+01:00')
+  const said = addEvent.mock.calls.map(([o]) => [o.start, o.end].map((at) => new Date(at).toISOString()))
+  expect(said).toEqual([['2030-01-08', '2030-01-09'], ['2030-01-08', '2030-01-08'], ['2030-01-08', '2030-01-08']].map((d) => d.map((x) => `${x}T00:00:00.000Z`)))
 })
 
 it('gives a Termin to the calendar of the phone, and as a file where none opens', async () => {

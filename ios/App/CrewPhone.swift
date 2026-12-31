@@ -113,6 +113,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
     private static var seen: String?
     static func arrived(_ id: String, _ rev: Int, keep: Bool = false) {
         seen = "\(id) \(rev)"
+        if box.alarm(id)?.kind != .ended { DispatchQueue.main.async { MainActor.assumeIsolated { Cover.alarm() } } }
         tell("alarm", ["id": id], keep: keep)
     }
     static func tapped(_ push: CrewPush, page: String?) {
@@ -443,19 +444,27 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
     /// The calendar's own form, filled in. It runs outside the app, so it needs no permission and shows the app nothing.
     @objc func addEvent(_ call: CAPPluginCall) {
         guard let title = call.getString("title"), let start = call.getDouble("start"), let end = call.getDouble("end") else { return call.reject("No event") }
+        let allDay = call.getBool("allDay") ?? false
+        /// Whole days come as midnight UTC, and the calendar wants the same day of this phone.
+        func at(_ ms: Double) -> Date {
+            let given = Date(timeIntervalSince1970: ms / 1000)
+            guard allDay else { return given }
+            var utc = Calendar(identifier: .gregorian)
+            utc.timeZone = TimeZone(identifier: "UTC")!
+            return Calendar(identifier: .gregorian).date(from: utc.dateComponents([.year, .month, .day], from: given)) ?? given
+        }
         DispatchQueue.main.async {
-            guard let host = self.bridge?.viewController, host.presentedViewController == nil else { return call.reject("Busy") }
             let store = EKEventStore(), event = EKEvent(eventStore: store), form = EKEventEditViewController()
             event.title = title
             event.location = call.getString("place")
             event.notes = call.getString("notes")
-            event.isAllDay = call.getBool("allDay") ?? false
-            event.startDate = Date(timeIntervalSince1970: start / 1000)
-            event.endDate = Date(timeIntervalSince1970: end / 1000)
+            event.isAllDay = allDay
+            event.startDate = at(start)
+            event.endDate = at(end)
             form.eventStore = store
             form.event = event
             form.editViewDelegate = self
-            host.present(form, animated: true) { call.resolve() }
+            if !Cover.show(form, over: self.bridge?.viewController, done: { call.resolve() }) { call.reject("Busy") }
         }
     }
 

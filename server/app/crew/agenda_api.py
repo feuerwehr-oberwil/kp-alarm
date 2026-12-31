@@ -72,10 +72,11 @@ async def my_attachment(uid: str, name: str, member: CurrentMember, db: Db) -> R
 
 
 @router.post("/calendar-token", response_model=CalendarOut)
-async def new_calendar(member: CurrentMember, db: Db) -> CalendarOut:
-    """A new address for this member's calendar. The one before stops working."""
+async def new_calendar(member: CurrentMember, db: Db, replace: bool = True) -> CalendarOut:
+    """A new address for this member's calendar. The one before stops working; with ``replace=false`` it stays, and
+    this is refused."""
     await hold(db, member)
-    secret = await calendar.new_secret(db, member.person.id)
+    secret = await calendar.new_secret(db, member.person.id, replace=replace)
     return CalendarOut(url=f"{settings.public_url}/api/crew/calendar/{secret}.ics")
 
 

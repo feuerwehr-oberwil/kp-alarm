@@ -39,7 +39,6 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 import org.json.JSONObject
-import java.util.TimeZone
 
 /** ⚠️ Each is only true when it holds now: a phone that would stay silent must say so. */
 object CrewChecks {
@@ -283,11 +282,10 @@ class CrewPhone : Plugin() {
         val allDay = call.getBoolean("allDay") == true
         val start = call.getLong("start") ?: return call.reject("No event")
         val end = call.getLong("end") ?: return call.reject("No event")
-        // whole days are UTC days there, and the end is the day after the last one
-        fun day(at: Long) = (at + TimeZone.getDefault().getOffset(at)) / DAY * DAY
         val form = Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI)
-            .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, if (allDay) day(start) else start)
-            .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, if (allDay) day(end) + DAY else end)
+            .putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
+            // whole days: there too midnight UTC, and the end is the day after the last one
+            .putExtra(CalendarContract.EXTRA_EVENT_END_TIME, if (allDay) end + DAY else end)
             .putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, allDay)
             .putExtra(CalendarContract.Events.TITLE, call.getString("title"))
             .putExtra(CalendarContract.Events.EVENT_LOCATION, call.getString("place"))

@@ -22,6 +22,7 @@ Code = Literal[
     "answer_closed",
     "attachment_unknown",
     "bad_invite",
+    "calendar_exists",
     "calendar_unknown",
     "crew_other_target",
     "crew_sender_mode",

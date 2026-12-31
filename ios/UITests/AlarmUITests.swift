@@ -111,6 +111,19 @@ final class AlarmUITests: XCTestCase {
         XCTAssert(title.waitForNonExistence(timeout: 5), "the pull did not go back")
         shot("6b-swiped-back")
 
+        // the calendar's own form for a Termin, and an alarm that comes meanwhile: it takes the form away
+        try open(["LAB_NOTICE": "lab-2", "LAB_NOTICE_IN": "60", "LAB_ASK": """
+        await Capacitor.Plugins.CrewPhone.addEvent({ title: 'Übung', place: 'Teststrasse 37', notes: '', start: Date.UTC(2030, 0, 8), end: Date.UTC(2030, 0, 9), allDay: true })
+        return 'shown'
+        """])
+        sleep(45)
+        shot("6c-calendar")
+        let coming = app.webViews.firstMatch.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Ich komme'")).firstMatch
+        XCTAssert(coming.waitForExistence(timeout: 60), "no alarm over the calendar")
+        XCTAssert(coming.isHittable, "the calendar lies over the alarm")
+        XCTAssertEqual(app.staticTexts["answer"].label, "shown")
+        shot("6d-alarm")
+
         // the officer's way to the Einsatz: no other app here, so the page in the browser
         let opened = try ask("void P.openEinsatz({ url: 'https://station.invalid/einsatz' }); return 'asked'")
         XCTAssertEqual(opened, "asked")

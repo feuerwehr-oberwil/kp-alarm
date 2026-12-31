@@ -241,6 +241,16 @@ async def test_the_calendar_has_the_own_termine_only(crew, db):
         assert (await program.get(new[new.index("/api/") :])).status_code == 404
 
 
+async def test_two_devices_do_not_end_each_others_calendar_address(crew, db):
+    phone, tablet = [await sign_in(db, crew["3"]) for _ in range(2)]
+    first = "/api/crew/calendar-token?replace=false"
+    answers = await asyncio.gather(phone.post(first), tablet.post(first))
+    assert sorted(r.status_code for r in answers) == [200, 409]
+    url = next(r.json()["url"] for r in answers if r.status_code == 200)
+    async with browser() as program:
+        assert (await program.get(url[url.index("/api/") :])).status_code == 200
+
+
 async def test_a_member_takes_their_termine_as_a_file(client, db, tmp_path, monkeypatch):
     anna, beat = [await sign_in(db, await person(db, f"Muster {n}", str(i))) for i, n in ((1, "Anna"), (2, "Beat"))]
     events = [

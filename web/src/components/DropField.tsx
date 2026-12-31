@@ -19,6 +19,17 @@ const escape = ({ open, onOpen }: Fold) => (e: KeyboardEvent) => {
   onOpen(false)
 }
 
+/** For the button that opens the list. A choice or Esc takes the list away with the focus in it: it goes back to the button. */
+function useFocusBack(open: boolean) {
+  const button = useRef<HTMLButtonElement>(null)
+  const was = useRef(open)
+  useEffect(() => {
+    if (was.current && !open && document.activeElement === document.body) button.current?.focus()
+    was.current = open
+  }, [open])
+  return button
+}
+
 function List({ id, label, children }: { id: string; label: string; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
   // a field at the foot of the form: what it opens comes into view
@@ -35,10 +46,11 @@ export function DropField({ value, hint, children, ...fold }: Fold & {
 }) {
   const id = useId()
   const { label, open, onOpen } = fold
+  const button = useFocusBack(open)
   return (
     <div className="ip-field" onKeyDown={escape(fold)}>
       <span id={`${id}l`}>{label}</span>
-      <button type="button" id={`${id}v`} className={cx(s.field, open && s.open)} aria-labelledby={`${id}l ${id}v`} aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => onOpen(!open)}>
+      <button ref={button} type="button" id={`${id}v`} className={cx(s.field, open && s.open)} aria-labelledby={`${id}l ${id}v`} aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => onOpen(!open)}>
         <span className={cx(!value && s.hint)}>{value || hint}</span><Icon id="chevron" />
       </button>
       {open && <List id={id} label={label}>{children}</List>}
@@ -58,12 +70,13 @@ export function WriteOrPick({ value, onChange, maxLength, hint, pick, options, .
 }) {
   const id = useId()
   const { label, open, onOpen } = fold
+  const button = useFocusBack(open)
   return (
     <div className="ip-field" onKeyDown={escape(fold)}>
       <label className={s.label} htmlFor={`${id}i`}>{label}</label>
       <div className={s.write}>
         <input id={`${id}i`} value={value} maxLength={maxLength} placeholder={hint} onChange={(e) => onChange(e.target.value)} />
-        <button type="button" className={cx(open && s.open)} aria-label={pick} aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => onOpen(!open)}><Icon id="chevron" /></button>
+        <button ref={button} type="button" className={cx(open && s.open)} aria-label={pick} aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => onOpen(!open)}><Icon id="chevron" /></button>
       </div>
       {open && <List id={id} label={pick}>{options.map((o) => <DropRow key={o} one on={o === value} onClick={() => { onChange(o); onOpen(false) }}>{o}</DropRow>)}</List>}
     </div>

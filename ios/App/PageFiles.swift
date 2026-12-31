@@ -25,6 +25,35 @@ class PageFiles: CAPPlugin, CAPBridgedPlugin {
     }
 }
 
+/// What the system shows over the page for the member: the calendar's form, the sheet of a file. ⚠️ An alarm that waits for
+/// an answer closes it, also while it still comes up: the page and its answer lie under it.
+@MainActor
+enum Cover {
+    private static weak var shown: UIViewController?
+    private static var closed: (() -> Void)?
+    private static var tooLate = false
+
+    /// `closed`: an alarm took it away. False when something else is up already.
+    static func show(_ cover: UIViewController, over host: UIViewController?, done: (() -> Void)? = nil, closed: (() -> Void)? = nil) -> Bool {
+        guard let host, host.presentedViewController == nil else { return false }
+        (shown, Self.closed, tooLate) = (cover, closed, false)
+        host.present(cover, animated: true) {
+            done?()
+            if tooLate { alarm() }
+        }
+        return true
+    }
+    static func alarm() {
+        guard let shown else { return }
+        // UIKit ignores it until the cover stands
+        if shown.isBeingPresented { return tooLate = true }
+        let closed = Self.closed
+        (Self.shown, Self.closed) = (nil, nil)
+        // through the page's own screen: the cover may have one over itself
+        (shown.presentingViewController ?? shown).dismiss(animated: false) { closed?() }
+    }
+}
+
 @objc(PageShare)
 class PageShare: CAPPlugin, CAPBridgedPlugin {
     let identifier = "PageShare"
@@ -35,10 +64,9 @@ class PageShare: CAPPlugin, CAPBridgedPlugin {
         let files = (call.getArray("files", String.self) ?? []).compactMap { URL(string: $0)?.lastPathComponent }.map(PageFiles.folder.appendingPathComponent)
         guard !files.isEmpty else { return call.reject("No file") }
         DispatchQueue.main.async {
-            guard let host = self.bridge?.viewController, host.presentedViewController == nil else { return call.reject("Busy") }
             let sheet = UIActivityViewController(activityItems: files, applicationActivities: nil)
             sheet.completionWithItemsHandler = { _, done, _, _ in done ? call.resolve() : call.reject("Closed") }
-            host.present(sheet, animated: true)
+            if !Cover.show(sheet, over: self.bridge?.viewController, closed: { call.reject("Closed") }) { call.reject("Busy") }
         }
     }
 }

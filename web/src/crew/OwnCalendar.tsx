@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { ActionButton } from '../components/ActionButton'
 import { ListCard, ListRow } from '../components/ListRow'
 import { crewText } from '../config/copy'
+import { ApiError } from '../lib/api'
 import { isAndroid } from '../lib/device'
 import { handOver } from '../lib/download'
 import { Icon } from '../lib/icons'
@@ -22,9 +23,17 @@ export function CalendarRow() {
   /** The one on screen, else a new one. '' = none: the member kept the old one, or the station gave none. */
   const address = async () => {
     if (url) return url
-    if (has && !await confirmDialog({ title: C.renewTitle, message: C.renewAsk, confirmLabel: C.renew })) return ''
     let made = ''
-    await attempt(async () => { made = (await api.newCalendar()).url; setUrl(made); await store.refresh() })
+    const make = async (replace: boolean) => { made = (await api.newCalendar(replace)).url; setUrl(made); await store.refresh() }
+    const renew = () => confirmDialog({ title: C.renewTitle, message: C.renewAsk, confirmLabel: C.renew })
+    await attempt(async () => {
+      if (has) return (await renew()) && make(true)
+      await make(false).catch(async (e: unknown) => {
+        // made on another device, and not known here yet
+        if (!(e instanceof ApiError) || e.code !== 'calendar_exists') throw e
+        if (await renew()) await make(true)
+      })
+    })
     return made
   }
   const subscribe = async () => {
@@ -58,12 +67,16 @@ export function CalendarRow() {
   )
 }
 
+const DAY_MS = 86_400_000
 /** One Termin: an app opens the form of the phone's calendar, a browser gets a file. */
 export async function addToCalendar({ api, phone }: Pick<Crew, 'api' | 'phone'>, event: CrewEvent): Promise<void> {
-  const { title, place, note, text, all_day: allDay } = event
+  const { title, place, note, text, start, end, all_day: allDay } = event
+  // the station's own days, wherever the phone is; an end at midnight belongs to the day before
+  const day = (at: string) => Date.parse(at.slice(0, 10))
+  const last = day(end) - (/T00:00/.test(end) ? DAY_MS : 0)
   if (phone) {
     try {
-      return await phone.addEvent({ title, place, notes: [note, text].filter(Boolean).join('\n\n'), start: Date.parse(event.start), end: Date.parse(event.end), allDay })
+      return await phone.addEvent({ title, place, notes: [note, text].filter(Boolean).join('\n\n'), ...(allDay ? { start: day(start), end: Math.max(day(start), last) } : { start: Date.parse(start), end: Date.parse(end) }), allDay })
     } catch { /* no calendar on this phone */ }
   }
   await handOver(await api.eventsFile(event.uid), `${title}.ics`)
