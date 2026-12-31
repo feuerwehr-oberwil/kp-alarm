@@ -151,6 +151,18 @@ it('asks before a new sign-in costs an answer that still waits, and uses no invi
   expect(api.signIn).not.toHaveBeenCalled()
 })
 
+it('a second link that comes during a sign-in stays, and can be used', async () => {
+  phone.waiting = 0
+  setInvite('einladung')
+  api.signIn.mockReset()
+  api.signIn.mockImplementation(async (invite: string) => { if (invite === 'einladung') act(() => setInvite('zweite')) })
+  render(<CrewApp />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Anmelden' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Anmelden' })).toHaveProperty('disabled', false))
+  fireEvent.click(screen.getByRole('button', { name: 'Anmelden' }))
+  await waitFor(() => expect(api.signIn).toHaveBeenLastCalledWith('zweite'))
+})
+
 it.each([
   ['a fresh one counts, with its tone', { rang: true }, /angekommen und hat geklingelt/],
   ['a fresh one counts, and the missing tone is said', { rang: false }, /angekommen, aber ohne Ton/],

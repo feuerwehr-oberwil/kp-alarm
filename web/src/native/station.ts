@@ -1,6 +1,6 @@
 // The station the app belongs to: which one, the way in and the way out. The app's own part `Station` keeps
 // the address; every `/api` of the page goes there.
-import { registerPlugin } from '@capacitor/core'
+import { registerPlugin, type PluginListenerHandle } from '@capacitor/core'
 
 export type StationAnswer = { ok: true; url: string; name: string | null } | { ok: false; reason: 'address' | 'unreachable' | 'other' }
 
@@ -12,8 +12,13 @@ export interface StationPlugin {
   choose(o: { url: string; take: boolean; path?: string }): Promise<StationAnswer>
   /** Every trace of the station on the phone goes: cookies, alarms, key. Then the page starts again. */
   leave(): Promise<void>
+  /** The link that opened the app (./openLink), once; null = none. */
+  takeLink(): Promise<{ link: string | null }>
+  /** A link came: `takeLink` has it. */
+  addListener(event: 'link', heard: () => void): Promise<PluginListenerHandle>
 }
 const plugin = registerPlugin<StationPlugin>('Station')
+export const linkFromBrowser = { take: () => plugin.takeLink(), listen: (heard: () => void) => plugin.addListener('link', heard) }
 
 let url = ''
 /** The host of the station; '' in a browser, which stands at its address anyway. */

@@ -108,7 +108,7 @@ async def test_device(device_id: DeviceId, body: ExpectedMode, member: CurrentMe
         raise Refusal(
             status.HTTP_409_CONFLICT, "phone_not_registered", "Dieses Telefon kann noch keine Alarme empfangen"
         )
-    if device.muted:
+    if device.off:
         raise Refusal(status.HTTP_409_CONFLICT, "phone_muted", "Die Alarme sind auf diesem Telefon ausgeschaltet")
     ringing.require_mode(body.expected_mode)
     test_limiter.check(str(member.person.id))

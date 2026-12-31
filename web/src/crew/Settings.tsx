@@ -16,7 +16,8 @@ import { attempt, useCrew } from './context'
 import { CrewPage } from './CrewPage'
 import { byMail, LinkByMail } from './LinkByMail'
 import { readArea } from './myArea'
-import { setMuted } from './mute'
+import { silence, withEnd } from './mute'
+import { MuteSheet } from './MuteSheet'
 import { TestAlarm } from './TestAlarm'
 import { useFetched } from './useFetched'
 import s from './Crew.module.css'
@@ -63,11 +64,13 @@ function Privacy() {
 
 function PhoneChecks({ phone }: { phone: CrewPhoneState }) {
   const crew = useCrew()
+  const [asks, setAsks] = useState(false)
   const C = crewText().settings
   return (
     <ListGroup label={C.phone}>
-      <ListRow lead={<Icon id={phone.muted ? 'bell-off' : 'bell'} />} title={C.ring} sub={phone.muted ? C.ringIsOff : undefined}
-        end={<OnOff ariaLabel={C.ring} value={!phone.muted} onChange={(on) => void setMuted(crew, !on)} />} />
+      <ListRow lead={<Icon id={phone.muted ? 'bell-off' : 'bell'} />} title={C.ring} sub={phone.muted ? withEnd(C.ringIsOff, phone, crew.state.now) : undefined}
+        end={<OnOff ariaLabel={C.ring} value={!phone.muted} onChange={(on) => { if (on) void silence(crew, null); else setAsks(true) }} />} />
+      {asks && <MuteSheet onClose={() => setAsks(false)} />}
       <CheckRows phone={phone} />
     </ListGroup>
   )

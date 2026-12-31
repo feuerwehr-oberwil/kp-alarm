@@ -15,7 +15,7 @@
     <string name="crew_unreadable">Alarm – App öffnen</string>
     <string name="crew_more">Weiterer Alarm: %1$s ›</string>
     <string name="crew_coming">Ich komme</string>
-    <string name="crew_coming_long">Ich komme\n<small>in unter 15 Minuten</small></string>
+    <string name="crew_coming_long">Ich komme\n<small><small>in unter 15 Minuten</small></small></string>
     <string name="crew_not_coming">Ich komme nicht</string>
     <!-- beside «Ton aus» in the banner Android cuts the longer ones to the same «Ich kom…» -->
     <string name="crew_coming_short">Komme</string>
@@ -30,6 +30,13 @@
     <string name="crew_out">%1$s klingelt hier nicht mehr</string>
     <string name="crew_out_text">Bitte neu anmelden</string>
     <string name="crew_open">Noch keine Antwort</string>
+    <string name="crew_nothing_to_do">Du musst nichts mehr tun.</string>
+    <string name="crew_change">Ändern</string>
+    <string name="crew_since_now">gerade eben</string>
+    <plurals name="crew_since">
+        <item quantity="one">seit %d Minute</item>
+        <item quantity="other">seit %d Minuten</item>
+    </plurals>
     <string name="crew_quiet">Ton aus</string>
     <string name="crew_app">App öffnen</string>
     <string name="crew_channel">Alarm</string>

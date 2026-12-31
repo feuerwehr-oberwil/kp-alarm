@@ -1,4 +1,5 @@
 // The member's sign-in as the page keeps it, and the personal link that starts one.
+import { brand } from '../config/brand'
 
 export const CREW_PATH = '/crew'
 /** One made-up id per sign-in, the same for every tab: what the page keeps belongs to it (./store). */
@@ -11,6 +12,12 @@ export const CHANGING = 'changing'
 /** The invite in a member's personal link, typed or scanned; null = no such link. */
 export const inviteIn = (text: string) => /\/crew#([\w-]{20,})\s*$/.exec(text)?.[1] ?? null
 export const personalLink = (invite: string) => `${location.origin}${CREW_PATH}#${invite}`
+/** Opens the app of this phone with a personal link; the app asks before it signs anybody in (../native/openLink). Android names the
+ *  app that may have it, and shows its page in the store where it is missing. */
+export function appLink(link: string, android: boolean) {
+  const at = `join?link=${encodeURIComponent(link)}`
+  return android ? `intent://${at}#Intent;scheme=${brand.appId};package=${brand.appId};end` : `${brand.appId}://${at}`
+}
 
 export const signInMark = () => localStorage.getItem(SIGN_IN)
 export function setSignInMark(mark: string | null) {

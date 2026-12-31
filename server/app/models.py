@@ -218,8 +218,10 @@ class Device(Base):
     proto: Mapped[int | None] = mapped_column(Integer, nullable=True)
     #: what the phone says about itself (crew/schemas.py · ``Checks``)
     checks: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
-    #: the member switched the alarms off on this phone
+    #: What the phone said last about its member's switch: the alarms are off, and until when (None = an app that
+    #: knows no end). ⚠️ Whoever asks whether it is off now asks ``off``.
     muted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    muted_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: since when this person is signed in on it
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     #: its last word of any kind
@@ -231,6 +233,12 @@ class Device(Base):
     asked_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: since when the server looks whether this person's phone goes silent
     watched_since: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    @property
+    def off(self) -> bool:
+        """The member switched the alarms off on this phone, and that time is not over. It ends by the server's clock: a
+        phone that nobody opens cannot say that it rings again."""
+        return self.muted and (self.muted_until is None or datetime.now(UTC) < self.muted_until)
 
 
 class Alarm(Base):

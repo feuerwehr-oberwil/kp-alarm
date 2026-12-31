@@ -14,6 +14,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Process
+import android.os.SystemClock
 import android.os.UserManager
 import android.provider.Settings
 import android.util.Base64
@@ -86,6 +87,7 @@ class CrewTest {
         shadowOf(context.getSystemService(UserManager::class.java)).setUserUnlocked(true)
         assertTrue(CrewSync.signIn(context))
         ShadowMediaPlayer.setMediaInfoProvider { ShadowMediaPlayer.MediaInfo(28_000, 0) }
+        ShadowMediaPlayer.setCreateListener { player, _ -> players += player }
     }
     @After fun out() { CrewPhone.clear(context) }
 
@@ -108,8 +110,8 @@ class CrewTest {
     /** The service of the ring of now, as Android would start it. */
     private fun play() = Robolectric.buildService(CrewRing::class.java, Intent().putExtra(CrewAlarms.TOKEN, CrewStore.ringing(context)!!.token)).create().startCommand(0, 1)
     private fun pass(ms: Long) = shadowOf(context.mainLooper).idleFor(Duration.ofMillis(ms))
-    /** The page moves on 6 s after the last news. The station's answer is news too, and comes from another thread. */
-    private fun turn(moved: () -> Boolean) = waitFor { pass(6_100); moved() }
+    /** The page moves on 10 s after the last news. The station's answer is news too, and comes from another thread. */
+    private fun turn(moved: () -> Boolean) = waitFor { pass(10_100); moved() }
     private fun receipts() = synchronized(asked) { asked.filter { it.second == "receipts" } }.flatMap { sent -> JSONArray(sent.third).let { all -> (0 until all.length()).map(all::getJSONObject) } }
     private fun press(note: Notification, title: String) = CrewReceiver().onReceive(context, shadowOf(note.actions.single { it.title == title }.actionIntent).savedIntent)
     /** Only the notice can make the sound, and it may not. */
@@ -194,7 +196,7 @@ class CrewTest {
         assertEquals("Beendet", line(page, R.id.crew_said))
         for (id in listOf(R.id.crew_coming, R.id.crew_not_coming)) assertEquals(View.GONE, page.findViewById<View>(id).visibility)
         assertTrue(CrewStore.open(context, now).isEmpty())
-        pass(6_100)
+        pass(10_100)
         assertTrue(page.isFinishing)
     }
 
@@ -370,13 +372,13 @@ class CrewTest {
         CrewReceiver().onReceive(context, Intent(CrewAlarms.QUIET).putExtra(CrewAlarms.TOKEN, CrewStore.ringing(context)!!.token))
         assertNull(ringing())
         service.destroy()
-        CrewStore.muted(context, true)
+        CrewStore.muteUntil(context, Long.MAX_VALUE)
         receive(alarm)
         assertFalse("switched off", rang())
         shadowOf(context.getSystemService(UserManager::class.java)).setUserUnlocked(true)
         assertTrue(CrewStore.alarms(context).isEmpty())
         val open = context.createDeviceProtectedStorageContext().getSharedPreferences("crew-open", Context.MODE_PRIVATE).all
-        assertEquals("no key, id or word of an alarm lies open", setOf("member", "muted", "volume"), open.filterValues { it != null }.keys - "ring")
+        assertEquals("no key, id or word of an alarm lies open", setOf("member", "mutedUntil", "volume"), open.filterValues { it != null }.keys - "ring")
     }
 
     @Test fun `without a member nothing rings, and Android shows no channel`() {
@@ -462,7 +464,7 @@ class CrewTest {
     @Test fun `a phone its member switched off stays silent, keeps what arrives, and tells the station`() {
         receive(push(id = "a"))
         assertTrue(rang())
-        CrewAlarms.mute(context, true)
+        CrewAlarms.mute(context, Long.MAX_VALUE)
         assertNull("the ring ends", ringing())
         assertNull(notice("a"))
         receive(push(id = "b", title = "Ölspur"))
@@ -476,12 +478,12 @@ class CrewTest {
         assertTrue(CrewSync.round(context))
         assertTrue(asked.last { it.second.startsWith("devices/") }.body().getBoolean("muted"))
         assertFalse(CrewSync.outdated(context))
-        CrewAlarms.mute(context, false)
+        CrewAlarms.mute(context, null)
         assertTrue("the station has to hear it", CrewSync.outdated(context))
         receive(push(id = "c"))
         assertTrue(rang())
         // whoever signs in next starts with a phone that rings
-        CrewAlarms.mute(context, true)
+        CrewAlarms.mute(context, Long.MAX_VALUE)
         CrewPhone.clear(context)
         CrewSync.signIn(context)
         assertFalse(CrewStore.muted(context))
@@ -527,7 +529,7 @@ class CrewTest {
         service.destroy()
         ShadowMediaPlayer.setCreateListener(null)
         val note = shadowOf(manager).getNotification(null, 81)
-        assertTrue("it ends by itself after the minute", note.timeoutAfter in 1..CrewAlarms.RING_MS)
+        assertTrue("it ends by itself", note.timeoutAfter in 1..CrewAlarms.RINGS_MS)
         CrewAlarms.quiet(context)
         waitFor { receipts().isNotEmpty() }
         assertTrue(receipts().all { it.getBoolean("rang") })
@@ -629,6 +631,311 @@ class CrewTest {
         pass(100)
         assertTrue("the app is open", page.isFinishing)
         assertEquals("b", ringing())
+    }
+
+    /** Whether the tone and the motor run. */
+    private fun sounds(): Boolean {
+        val buzzes = shadowOf(context.getSystemService(Context.VIBRATOR_SERVICE) as android.os.Vibrator).isVibrating
+        val plays = players.any { shadowOf(it).state == ShadowMediaPlayer.State.STARTED }
+        assertEquals("tone and motor go together", buzzes, plays)
+        return buzzes
+    }
+    private val players = mutableListOf<MediaPlayer>()
+
+    @Test fun `an alarm that nobody answers rings three times a minute, with a pause between`() {
+        receive(push())
+        val service = play()
+        pass(500)
+        for (round in 1..3) {
+            assertTrue("round $round", sounds())
+            pass(CrewAlarms.RING_MS - 1_000)
+            assertTrue("the whole minute of round $round", sounds())
+            assertEquals("a", ringing())
+            pass(1_000)
+            if (round == 3) break
+            assertFalse("the pause after round $round", sounds())
+            assertEquals("its answers stay on the screen", "a", ringing())
+            pass(CrewAlarms.PAUSE_MS)
+        }
+        assertNull("then it is over", ringing())
+        assertEquals("the notice stays, with both answers", listOf("Ich komme", "Ich komme nicht"), notice("a")!!.actions.map { it.title })
+        waitFor { receipts().any { it.getBoolean("rang") } }
+        assertEquals("one tone for the station", 1, receipts().count { it.getBoolean("rang") })
+        service.destroy()
+    }
+
+    @Test fun `an answer, «Ton aus» or the end of the alarm in a pause means no further round`() {
+        val ends = listOf<(String) -> Unit>({ CrewAlarms.answer(context, it, CrewStore.COMING) }, { CrewAlarms.quiet(context, CrewStore.ringing(context)!!.token) },
+            { CrewAlarms.looked(context, it) }, { receive(push("ended", id = it, rev = 101)) })
+        for ((n, end) in ends.withIndex()) {
+            receive(push(id = "p$n"))
+            val service = play()
+            pass(CrewAlarms.RING_MS + 5_000)
+            assertEquals("p$n", ringing())
+            end("p$n")
+            pass(CrewAlarms.RINGS_MS)
+            assertNull("$n", ringing())
+            assertFalse("$n", sounds())
+            service.destroy()
+        }
+    }
+
+    /** The timers Android holds for the ring, soonest first: two further rounds and the end. */
+    private fun timers() = shadowOf(context.getSystemService(AlarmManager::class.java)).scheduledAlarms.filter { shadowOf(it.operation).savedIntent.action == CrewAlarms.TIMER }.sortedBy { it.triggerAtMs }
+
+    @Test fun `Android ended the app in the first round, and the next round starts it again`() {
+        receive(push())
+        val round = CrewAlarms.RING_MS + CrewAlarms.PAUSE_MS
+        val timers = timers()
+        assertEquals(listOf(round, 2 * round, CrewAlarms.RINGS_MS + 2_000), timers.map { it.triggerAtMs - SystemClock.elapsedRealtime() })
+        val (second, third, _) = timers.map { shadowOf(it.operation).savedIntent }
+        rang()
+        play().run { pass(30_000); CrewReceiver().onReceive(context, second); destroy() }
+        assertFalse("the service runs already", rang())
+        pass(round - 30_000)
+        CrewReceiver().onReceive(context, second)
+        assertTrue("the second round", rang())
+        val service = play()
+        pass(500)
+        assertTrue(sounds())
+        pass(CrewAlarms.RING_MS)
+        assertFalse("its pause", sounds())
+        pass(CrewAlarms.PAUSE_MS)
+        assertTrue("the third", sounds())
+        pass(CrewAlarms.RING_MS)
+        assertNull("no round more", ringing())
+        assertTrue(timers().isEmpty())
+        CrewReceiver().onReceive(context, third)
+        assertFalse("a late timer starts nothing", rang())
+        service.destroy()
+    }
+
+    @Test fun `a ring that Android cut off goes on as soon as the app starts again`() {
+        CrewAlarms.resume(context)
+        assertFalse("nothing rang", rang())
+        receive(push())
+        rang()
+        play().run { pass(30_000); destroy() }
+        (context as App).onCreate()
+        assertTrue(rang())
+        val service = play()
+        pass(500)
+        assertTrue("still the first round", sounds())
+        pass(CrewAlarms.RING_MS - 30_000)
+        assertFalse("its pause, at the same time as before", sounds())
+        service.destroy()
+        rang()
+        CrewAlarms.resume(context)
+        assertFalse("silent in a pause", rang())
+        CrewAlarms.answer(context, "a", CrewStore.COMING)
+        CrewAlarms.resume(context)
+        assertFalse("answered", rang())
+        receive(push(id = "b"))
+        rang()
+        // the app ended between the switch and the end of the ring
+        CrewStore.muteUntil(context, Long.MAX_VALUE)
+        CrewAlarms.resume(context)
+        assertFalse("switched off", rang())
+        assertNull(ringing())
+    }
+
+    @Test fun `timers that a phone fires early end no ring and lose no round`() {
+        receive(push())
+        val early = timers().map { shadowOf(it.operation).savedIntent }
+        rang()
+        val service = play()
+        for (at in listOf(30_000L, CrewAlarms.RING_MS, CrewAlarms.RING_MS + 2_000)) {
+            pass(at)
+            early.forEach { CrewReceiver().onReceive(context, it) }
+            assertEquals("a", ringing())
+            assertFalse("the service runs already", rang())
+        }
+        assertEquals("the third round and the end are set again", 2, timers().count { it.triggerAtMs > SystemClock.elapsedRealtime() })
+        assertFalse("152 s: the second pause", sounds())
+        pass(10_000)
+        assertTrue("the third round", sounds())
+        service.destroy()
+        early.forEach { CrewReceiver().onReceive(context, it) }
+        assertTrue("Android ended the app in it", rang())
+        // nobody is left but the timer of the end
+        pass(CrewAlarms.RING_MS)
+        CrewReceiver().onReceive(context, early.last())
+        assertNull("late: over", ringing())
+        assertNotNull(notice("a"))
+        assertTrue(timers().isEmpty())
+    }
+
+    @Test fun `«Ton aus» ends the ring at once, and a restart leaves nothing for its timers`() {
+        receive(push())
+        val timer = shadowOf(timers().last().operation).savedIntent
+        press(CrewAlarms.ringNote(context, CrewStore.ringing(context)!!), "Ton aus")
+        assertNull(ringing())
+        receive(push(id = "b"))
+        CrewReceiver().onReceive(context, timer)
+        assertEquals("the timer of the ring before", "b", ringing())
+        CrewStore.ring(context, CrewStore.ring(context)!!.copy(boot = 99))
+        CrewReceiver().onReceive(context, shadowOf(timers().last().operation).savedIntent)
+        assertNull(CrewStore.ring(context))
+    }
+
+    @Test fun `Android ended the app between an answer and the end of the ring, and it stays quiet, but a new call rings on`() {
+        receive(push())
+        rang()
+        val first = shadowOf(timers().first().operation).savedIntent
+        CrewStore.say(context, "answer:a", CrewStore.press(context, CrewStore.COMING))
+        CrewReceiver().onReceive(context, first)
+        assertFalse(rang())
+        assertNull(ringing())
+        CrewAlarms.answer(context, "a", CrewStore.COMING)
+        pass(1_000)
+        receive(push(rev = 200, r = 11, at = System.currentTimeMillis()), System.currentTimeMillis())
+        assertTrue(rang())
+        CrewReceiver().onReceive(context, shadowOf(timers().first().operation).savedIntent)
+        assertTrue("the answer was for the call before", rang())
+    }
+
+    @Test fun `a ring that ends while its service starts makes no sound`() {
+        receive(push())
+        val service = play()
+        // the end did not find the service yet
+        CrewStore.ring(context, null)
+        pass(500)
+        assertTrue(shadowOf(service.get()).isStoppedBySelf)
+        service.destroy()
+        assertFalse(sounds())
+    }
+
+    @Test fun `a test takes no round of a real alarm, also one that the phone cannot open`() {
+        receive(push())
+        val service = play()
+        pass(CrewAlarms.RING_MS + 5_000)
+        receive(push("test", id = "t", key = ByteArray(32)))
+        assertEquals("a", ringing())
+        receive(push("test", id = "u"))
+        assertEquals("a", ringing())
+        assertFalse(alarm("u")!!.rang)
+        assertNotNull("it stands beside it", notice("u"))
+        pass(CrewAlarms.PAUSE_MS)
+        assertTrue("the second round", sounds())
+        service.destroy()
+    }
+
+    @Test fun `before the first unlock an alarm in the pause of another one sounds at once, and a test has one round`() {
+        val unlocked = shadowOf(context.getSystemService(UserManager::class.java))
+        val (first, second, test) = listOf(push(), push(id = "b"), push("test", id = "t"))
+        unlocked.setUserUnlocked(false)
+        receive(first)
+        val service = play()
+        pass(10_000)
+        val token = CrewStore.ringing(context)!!.token
+        receive(second)
+        assertEquals("it sounds already", token, CrewStore.ringing(context)!!.token)
+        pass(CrewAlarms.RING_MS)
+        assertFalse(sounds())
+        receive(second)
+        assertTrue("a ring of its own", CrewStore.ringing(context)!!.token != token)
+        service.destroy()
+        CrewAlarms.quiet(context)
+        receive(test)
+        play().run { pass(CrewAlarms.RING_MS + 500); destroy() }
+        assertNull(ringing())
+        unlocked.setUserUnlocked(true)
+    }
+
+    @Test fun `the alarm ends while the member changes the answer, and no button stays`() {
+        receive(push())
+        val page = Robolectric.buildActivity(CrewScreen::class.java).setup().get()
+        page.findViewById<View>(R.id.crew_coming).performClick()
+        page.findViewById<View>(R.id.crew_change).performClick()
+        receive(push("ended", rev = 101))
+        assertEquals(View.GONE, page.findViewById<View>(R.id.crew_coming).visibility)
+        assertEquals(View.GONE, page.findViewById<View>(R.id.crew_not_coming).visibility)
+        turn { page.isFinishing }
+    }
+
+    @Test fun `on a dark phone the alarm that rings takes the page, under a finger the older one stays`() {
+        val power = shadowOf(context.getSystemService(android.os.PowerManager::class.java))
+        receive(push(id = "a", title = "Brand"))
+        val page = Robolectric.buildActivity(CrewScreen::class.java).setup().get()
+        CrewAlarms.quiet(context)
+        power.turnScreenOn(true)
+        receive(push(id = "b", title = "Wasser"))
+        assertEquals("Brand", line(page, R.id.crew_title))
+        CrewAlarms.quiet(context)
+        power.turnScreenOn(false)
+        receive(push(id = "c", title = "Rauch"))
+        assertEquals("Rauch", line(page, R.id.crew_title))
+        page.findViewById<View>(R.id.crew_coming).performClick()
+        assertEquals("coming", alarm("c")!!.answer)
+        power.turnScreenOn(true)
+        receive(push(id = "d", title = "Öl"))
+        assertEquals("an answered page gives way at once", "Öl", line(page, R.id.crew_title))
+        page.findViewById<View>(R.id.crew_not_coming).performClick()
+        assertNull("the answer ends the ring", ringing())
+        assertNull(alarm("a")!!.answer)
+    }
+
+    @Test fun `somebody switched the screen off while it rang, and the next alarm takes the page`() {
+        val power = shadowOf(context.getSystemService(android.os.PowerManager::class.java))
+        power.turnScreenOn(true)
+        receive(push(id = "a", title = "Brand"))
+        val screen = Robolectric.buildActivity(CrewScreen::class.java).setup()
+        screen.stop()
+        // lit again before the page hears of the next one
+        receive(push(id = "b", title = "Wasser"))
+        assertEquals("Wasser", line(screen.get(), R.id.crew_title))
+        screen.restart().start().resume()
+        screen.get().onUserInteraction()
+        receive(push(id = "c", title = "Rauch"))
+        assertEquals("under a finger it stays", "Wasser", line(screen.get(), R.id.crew_title))
+    }
+
+    @Test fun `a test rings one round`() {
+        receive(push("test"))
+        val service = play()
+        pass(CrewAlarms.RING_MS + 500)
+        assertNull(ringing())
+        service.destroy()
+    }
+
+    @Test fun `switched off ends by itself, after two weeks at the latest, and in doubt it rings`() {
+        val hour = 3600_000L
+        CrewStore.muteUntil(context, now + 2 * hour, now)
+        assertEquals(now + 2 * hour, CrewStore.mutedUntil(context, now + hour))
+        assertNull("over", CrewStore.mutedUntil(context, now + 2 * hour))
+        assertNull("the clock went back by a month", CrewStore.mutedUntil(context, now - 30 * 24 * hour))
+        CrewStore.muteUntil(context, Long.MAX_VALUE, now)
+        assertEquals(now + CrewStore.MUTE_MS, CrewStore.mutedUntil(context, now))
+        CrewStore.muteUntil(context, now - 1)
+        receive(push())
+        assertTrue("the time is over", rang())
+        // an app that knew no end left only «off»
+        CrewStore.muteUntil(context, null)
+        val open = context.createDeviceProtectedStorageContext().getSharedPreferences("crew-open", Context.MODE_PRIVATE)
+        open.edit().putBoolean("muted", true).commit()
+        assertEquals(now + CrewStore.MUTE_MS, CrewStore.mutedUntil(context, now))
+        assertNull(CrewStore.mutedUntil(context, now + CrewStore.MUTE_MS))
+    }
+
+    @Test fun `the station gets the end of a silence by its own clock`() {
+        val hour = 3600_000L
+        CrewStore.serverTime(context, now - hour)
+        assertEquals("the phone is an hour ahead", now + hour, CrewStore.atStation(context, now + 2 * hour, now))
+    }
+
+    @Test fun `«Ändern» brings the answers back, and the page stays until the next one`() {
+        receive(push())
+        val page = Robolectric.buildActivity(CrewScreen::class.java).setup().get()
+        page.findViewById<View>(R.id.crew_not_coming).performClick()
+        assertEquals("Du musst nichts mehr tun.", line(page, R.id.crew_said_what))
+        page.findViewById<View>(R.id.crew_change).performClick()
+        assertEquals(View.VISIBLE, page.findViewById<View>(R.id.crew_coming).visibility)
+        pass(30_000)
+        assertFalse(page.isFinishing)
+        page.findViewById<View>(R.id.crew_coming).performClick()
+        assertEquals("coming", alarm()!!.answer)
+        assertTrue(line(page, R.id.crew_said).startsWith("Du kommst"))
+        turn { page.isFinishing }
     }
 
     @Test fun `the end of one ring leaves the next alone`() {
@@ -788,8 +1095,7 @@ class CrewTest {
         val loud = CrewAlarms.ringNote(context, ring.copy(loud = true))
         assertEquals("crew-alarm-pager", loud.channelId)
         assertTrue(loud.flags and Notification.FLAG_INSISTENT != 0)
-        val end = shadowOf(context.getSystemService(AlarmManager::class.java)).scheduledAlarms.single { it.operation != null && shadowOf(it.operation).savedIntent.action == CrewAlarms.QUIET }
-        CrewReceiver().onReceive(context, shadowOf(end.operation).savedIntent)
+        press(note, "Ton aus")
         assertNull(ringing())
         assertNotNull(notice("a"))
     }
@@ -814,8 +1120,8 @@ class CrewTest {
         audio.mode = AudioManager.MODE_NORMAL
         pass(500)
         assertTrue("after the call", made.last().isPlaying && made.size == 2)
-        pass(60_000)
-        assertNull("a minute", ringing())
+        pass(CrewAlarms.RINGS_MS)
+        assertNull("after the third round", ringing())
         assertTrue(shadowOf(service.get()).isStoppedBySelf)
         service.destroy()
         assertEquals(1, audio.getStreamVolume(AudioManager.STREAM_ALARM))
@@ -860,6 +1166,8 @@ class CrewTest {
         assertNull("it ends the ring", ringing())
         assertFalse(CrewSync.round(context))
         assertEquals(1, CrewStore.words(context).count { it.key == "answer:a" })
+        // the app sends one round after the other: the one that the push started is over
+        CountDownLatch(1).let { over -> CrewSync.run(context) { over.countDown() }; assertTrue(over.await(10, TimeUnit.SECONDS)) }
         // changed their mind meanwhile: only the last word counts
         CrewAlarms.answer(context, "a", CrewStore.NOT_COMING)
         reply = { fine() }
@@ -872,7 +1180,7 @@ class CrewTest {
     @Test fun `an answer the station refuses for good is refused, never sent, and not tried again`() {
         receive(push())
         val page = Robolectric.buildActivity(CrewScreen::class.java).setup().get()
-        fun said() = page.findViewById<TextView>(R.id.crew_said).text.toString()
+        fun said() = line(page, R.id.crew_said) + line(page, R.id.crew_refused)
         fun word() = CrewStore.words(context).none { it.key == "answer:a" }
         for (status in listOf(400, 403, 404, 409, 422)) {
             reply = { never(status) }
@@ -889,8 +1197,7 @@ class CrewTest {
         reply = { fine() }
         assertEquals(View.VISIBLE, page.findViewById<View>(R.id.crew_not_coming).visibility)
         page.findViewById<View>(R.id.crew_not_coming).performClick()
-        waitFor { said() == "Du kommst nicht" }
-        assertTrue(word())
+        waitFor { said() == "Du kommst nicht" && word() }
         assertEquals("not_coming", alarm()!!.given)
     }
 
@@ -917,17 +1224,19 @@ class CrewTest {
         reply = { CrewReply(0) }
         receive(push())
         val page = Robolectric.buildActivity(CrewScreen::class.java).setup().get()
-        fun page() = page.findViewById<TextView>(R.id.crew_said).run { "$text" to currentTextColor }
+        fun page() = line(page, R.id.crew_said) to (page.findViewById<View>(R.id.crew_page).background as android.graphics.drawable.ColorDrawable).color
         CrewAlarms.answer(context, "a", CrewStore.COMING)
         assertFalse(CrewSync.round(context))
         shadowOf(context.mainLooper).idle()
         assertEquals("Du kommst – noch nicht gesendet", notice())
+        assertEquals("no fright right after the tap", "Du kommst" to context.getColor(R.color.crew_go), page())
+        pass(3_100)
         assertEquals("Du kommst – noch nicht gesendet" to context.getColor(R.color.crew_waits), page())
         reply = { fine() }
         assertTrue(CrewSync.round(context))
         shadowOf(context.mainLooper).idle()
         assertEquals("Du kommst", notice())
-        assertEquals("Du kommst" to context.getColor(R.color.crew_text), page())
+        assertEquals("Du kommst" to context.getColor(R.color.crew_go), page())
     }
 
     @Test fun `an answer that nobody sends any more still looks unsent, until the next one`() {
@@ -1006,11 +1315,11 @@ class CrewTest {
         CrewSync.round(context)
         assertTrue(CrewSync.registered(context))
         // the mute may have arrived, its reply did not
-        CrewAlarms.mute(context, true)
+        CrewAlarms.mute(context, Long.MAX_VALUE)
         CrewStore.say(context, "device:", JSONObject())
         reply = { assertFalse(CrewSync.registered(context)); CrewReply(0) }
         assertFalse(CrewSync.round(context))
-        CrewAlarms.mute(context, false)
+        CrewAlarms.mute(context, null)
         assertFalse(CrewSync.registered(context))
         assertFalse(CrewSync.round(context))
         // a page of something before the station is no confirmation

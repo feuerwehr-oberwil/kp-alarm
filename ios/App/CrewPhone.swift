@@ -41,6 +41,8 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         // in a later turn: files, place and keychain would hold up the answer that may have started the app (CrewNotices · didReceive)
         Task {
             box.tidy()
+            // switched off by an app that knew no end: it gets one
+            if box.setup.muted == true, box.setup.mutedUntil == nil { box.setup.mute(.distantFuture) }
             if box.active { CrewFence.shared.start() }
             await CrewSender.shared.handEndings()
             await CrewSender.shared.cancelStrays()
@@ -173,9 +175,12 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         guard box.active, box.setup.deviceId == device else { return false }
         // Apple or Google give none for the moment: the last one still rings
         if let token { box.setup.token = token }
-        let now = await present(), plist = Bundle.main.infoDictionary ?? [:]
+        let now = await present()
+        // the end of a silence goes there by the station's clock, and any reply tells it
+        if now.mutedUntil != nil, box.clock?.now() == nil { _ = await CrewSender.shared.call(secret.pass, "GET", CrewCall.me, nil) }
+        let plist = Bundle.main.infoDictionary ?? [:]
         var body: [String: Any] = [
-            "platform": "ios", "push_token": now.token ?? NSNull(), "payload_key": secret.key.base64EncodedString(), "checks": now.checks, "muted": now.muted,
+            "platform": "ios", "push_token": now.token ?? NSNull(), "payload_key": secret.key.base64EncodedString(), "checks": now.checks, "muted": now.muted, "muted_until": now.mutedUntil.map { CrewTime.text(box.atStation($0)) as Any } ?? NSNull(),
             "app_version": "\(plist["CFBundleShortVersionString"] ?? "")+\(plist["CFBundleVersion"] ?? "")", "build": build, "proto": proto, "model": CrewModel.name,
         ]
         box.tells()
@@ -207,8 +212,8 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
 
     /// What the station should know of this phone now.
     private static func present() async -> CrewBox.Told {
-        let checks = await Self.checks(), setup = box.setup
-        return .init(build: build, token: setup.token, muted: setup.muted ?? false, checks: checks)
+        let checks = await Self.checks(), setup = box.setup, off = setup.off()
+        return .init(build: build, token: setup.token, muted: off, mutedUntil: off ? setup.mutedUntil : nil, checks: checks)
     }
 
     /// Only where the station does not know the present state yet. After what is under way.
@@ -302,7 +307,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         Task {
             let now = await Self.present(), setup = Self.box.setup, area = Self.box.area
             call.resolve([
-                "deviceId": setup.deviceId ?? "", "registered": Self.box.registered(now), "muted": now.muted, "build": Self.build, "checks": now.checks, "sound": setup.sound ?? CrewAlarm.sound,
+                "deviceId": setup.deviceId ?? "", "registered": Self.box.registered(now), "muted": now.muted, "mutedUntil": now.mutedUntil.map { $0.timeIntervalSince1970 * 1000 as Any } ?? NSNull(), "build": Self.build, "checks": now.checks, "sound": setup.sound ?? CrewAlarm.sound,
                 "area": ["on": area != nil, "inside": area?.inside.map { $0 as Any } ?? NSNull(), "version": area?.version.map { $0 as Any } ?? NSNull()], "waiting": Self.box.unsent().count,
             ])
         }
@@ -400,10 +405,11 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
     /// Counts on this phone at once. ⚠️ Switched on again, the phone gets no alarm until the station knows it: so long
     /// `registered` is false, and the app tells it as soon as there is a network.
     @objc func setMuted(_ call: CAPPluginCall) {
+        let until = call.getDouble("until").map { Date(timeIntervalSince1970: $0 / 1000) } ?? .distantFuture
         guard let muted = call.getBool("muted") else { return call.reject("No answer", "failed") }
         Task { @MainActor in
             guard Self.box.active else { return call.reject("Not signed in", "denied") }
-            Self.box.setup.muted = muted
+            Self.box.setup.mute(muted ? until : nil)
             // the app may be left right after the tap
             let time = UIApplication.shared.beginBackgroundTask(withName: "crew.mute")
             await Self.register()

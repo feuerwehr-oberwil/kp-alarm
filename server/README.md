@@ -93,7 +93,7 @@ tells, and sent within some seconds by one process, to four people at a time; th
 a phone. They share neither the sign-in at Google nor a connection with the alarms, and write nothing about a phone. A
 restart holds them. Nobody gets one twice: when nobody knows whether Google took a push (no answer, or a 5xx), it does
 not go again. Right before each push the database says whether it still holds: the person is active and rings, the phone
-is theirs and not muted, the time is not over. `push` in the answers to a message says per person what became of it:
+is theirs and not switched off by them now, the time is not over. `push` in the answers to a message says per person what became of it:
 `waiting`, `sending`, `sent`, `shadow` (a trial would have sent it), `unsure`, `no_phone`, `switched_off`, `left` (the
 roster), `failed`, `expired`; `null` for a quiet message. Whom the station does not ring gets none.
 

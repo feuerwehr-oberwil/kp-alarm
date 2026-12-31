@@ -26,6 +26,7 @@ def build(level: str = "", app: dict | None = PUSH, notify: dict | None = GROUP,
         **VERSION, **WORDS, "CFBundleIdentifier": check.APP, "CFBundleDisplayName": check.BRAND["name"], "StationKind": check.BRAND["repo"], "CFBundleExecutable": "App",
         "CriticalAlerts": level, "ITSAppUsesNonExemptEncryption": False, "FirebaseAppDelegateProxyEnabled": False, "FirebaseMessagingAutoInitEnabled": False,
         "UIBackgroundModes": ["fetch", "remote-notification"], "BGTaskSchedulerPermittedIdentifiers": [f"{check.APP}.daily"],
+        "CFBundleURLTypes": [{"CFBundleURLSchemes": [check.APP]}],
     }  # fmt: skip
     files = {
         "Info.plist": plistlib.dumps(said | (info or {})),
@@ -71,6 +72,8 @@ def test_an_unsigned_archive_can_be_checked(monkeypatch):
         (build("-critical"), "critical alerts"),
         (build(app=CRITICAL), "critical alerts"),
         (build(notify={}), "extension's signature"),
+        (build(info={"CFBundleURLTypes": [{"CFBundleURLSchemes": [check.APP]}, {"CFBundleURLSchemes": ["other"]}]}), "opens links of"),
+        (build(info={"CFBundleURLTypes": []}), "opens links of no kind"),
         (build(info={"NSMicrophoneUsageDescription": "why"}), "NSMicrophoneUsageDescription"),
         (build(info={"UIBackgroundModes": ["fetch", "location", "remote-notification"]}), "UIBackgroundModes"),
         (build(**{"PlugIns/Other.appex/Info.plist": b""}), "Other.appex"),

@@ -132,7 +132,7 @@ class CrewPhone : Plugin() {
         .put("deviceId", CrewStore.device(context)).put("registered", CrewSync.registered(context))
         // without a member no channel is made, so nothing is looked at
         .put("checks", if (CrewStore.active(context)) CrewChecks.all(context) else JSONObject().put("notifications", false).put("loud", false).put("battery", false).put("location", false))
-        .put("xiaomi", Xiaomi.here).put("sound", CrewStore.sound(context)).put("muted", CrewStore.muted(context)).put("build", BuildConfig.VERSION_CODE)
+        .put("xiaomi", Xiaomi.here).put("sound", CrewStore.sound(context)).put("muted", CrewStore.muted(context)).put("mutedUntil", CrewStore.mutedUntil(context) ?: JSONObject.NULL).put("build", BuildConfig.VERSION_CODE)
         .put("area", JSObject().put("on", CrewStore.areas(context) != null).put("inside", CrewStore.inside(context) ?: JSONObject.NULL).put("version", CrewStore.areaVersion(context) ?: JSONObject.NULL))
         .put("waiting", CrewStore.words(context).count { it.key.startsWith("answer:") }))
 
@@ -253,11 +253,12 @@ class CrewPhone : Plugin() {
     }
     @Synchronized private fun hush() { trial?.release(); trial = null }
 
-    /** The member's switch for the alarms and messages of this phone. A sign-out forgets it. */
+    /** The member's switch for the alarms and messages of this phone, off `until` then (CrewStore · mutedUntil). A sign-out forgets it. */
     @PluginMethod fun setMuted(call: PluginCall) {
         val muted = call.getBoolean("muted") ?: return call.reject("muted is missing")
         if (!CrewStore.active(context)) return call.reject("No member")
-        CrewAlarms.mute(context, muted)
+        val until = (call.data.opt("until") as? Number)?.toLong() ?: Long.MAX_VALUE
+        CrewAlarms.mute(context, until.takeIf { muted })
         CrewSync.register(context)
         answerState(call)
     }

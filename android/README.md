@@ -54,7 +54,7 @@ APK, and the check stops.
 | `POST_NOTIFICATIONS` | the alarm |
 | `USE_FULL_SCREEN_INTENT` | the alarm over the lock screen |
 | `SCHEDULE_EXACT_ALARM` | Android then lets a closed app start the ring at once |
-| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SYSTEM_EXEMPTED` | the ring, one minute at most |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SYSTEM_EXEMPTED` | the ring: up to three times a minute, with a pause between, until somebody answers |
 | `WAKE_LOCK`, `VIBRATE` | the ring |
 | `ACCESS_NOTIFICATION_POLICY` | the ring through «Do not disturb», when the member allows it |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | no delay on a phone that lies still at night |

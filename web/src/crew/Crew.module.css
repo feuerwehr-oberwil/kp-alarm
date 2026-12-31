@@ -23,6 +23,9 @@
 .door > * { flex: none; }
 .door > h1 { text-wrap: balance; }
 .logo { align-self: flex-start; object-fit: contain; }
+.doorStep { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); border-radius: var(--r-surface); background: var(--surface); }
+.doorStep h2 { margin: 0; font: var(--fw-bold) var(--fs-3)/var(--lh-3) var(--body); }
+.doorOther { display: flex; flex-direction: column; align-items: center; gap: var(--sp-1); margin-top: auto; }
 .steps { margin: 0; padding-left: var(--sp-5); font-size: var(--fs-3); line-height: 1.8; }
 /* the step in the middle of the free space, its words above the buttons at the thumb */
 .progress { display: flex; gap: var(--sp-1); margin-bottom: calc(-1 * var(--sp-2)); }

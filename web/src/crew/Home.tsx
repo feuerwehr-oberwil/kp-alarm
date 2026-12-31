@@ -21,7 +21,7 @@ import { CrewPage } from './CrewPage'
 import { attempt, useCrew, type Crew } from './context'
 import { EventRow } from './Events'
 import { MessageRow, WriteSheet } from './Messages'
-import { setMuted } from './mute'
+import { silence, withEnd } from './mute'
 import { readArea, watched } from './myArea'
 import { phoneReady, type PhoneReady } from './phoneReady'
 import { spanWords, statusLine, when } from './words'
@@ -93,7 +93,7 @@ export function Home({ onOpen, onAlarm, onPhone, onOrder }: { onOpen: (page: Pag
         {unsent.length > 0 && <div className={s.answered}>{unsent.map((a) => <AlarmCard key={a.id} alarm={a} onOpen={() => onAlarm(a.id)} />)}</div>}
         {state.unknown && <NoteCard tone="warn" icon="warn" title={C.door.againTitle} text={C.door.againText} action={<Button variant="primary" onClick={() => onOpen('door')}>{C.door.signIn}</Button>} />}
         {ready.is !== 'rings' && ready.is !== 'untested' && !(state.unknown && ready.is === 'unchecked')
-          && <PhoneCard ready={ready} onFix={() => onOpen('setup')} onUnmute={() => void setMuted(crew, false)} onAgain={() => void attempt(async () => { await phone?.register(); await store.refresh() })} />}
+          && <PhoneCard ready={ready} onFix={() => onOpen('setup')} onUnmute={() => void silence(crew, null)} onAgain={() => void attempt(async () => { await phone?.register(); await store.refresh() })} />}
         {old && <UpdateCard />}
         {sent.length > 0 && <div className={s.answered}>{sent.map((a) => <AlarmCard key={a.id} alarm={a} onOpen={() => onAlarm(a.id)} />)}</div>}
         {done.joined.length > 0 && <JoinedCard alarms={done.joined} more={waiting.length + done.single.length > 0} onOpen={() => onOpen('alarms')} />}
@@ -228,12 +228,13 @@ function UpdateCard() {
 
 function PhoneCard({ ready, onFix, onUnmute, onAgain }: { ready: Exclude<PhoneReady, { is: 'rings' | 'untested' }>; onFix: () => void; onUnmute: () => void; onAgain: () => void }) {
   const C = crewText().phone
+  const { now } = useCrew().state
   switch (ready.is) {
     case 'browser': return <NoteCard icon="bell-off" title={C.browserTitle} text={C.browserText} />
     case 'notListed': return <NoteCard icon="bell-off" title={C.notListedTitle} text={C.notListedText} />
     case 'withSound': return <NoteCard tone="warn" icon="bell" title={C.withSoundTitle} text={C.withSoundText} />
     case 'unchecked': return <NoteCard tone="warn" icon="bell-off" title={C.uncheckedTitle} text={C.uncheckedText} action={<Button onClick={onAgain}>{C.checkAgain}</Button>} />
-    case 'muted': return <NoteCard tone="bad" icon="bell-off" title={C.silentTitle} text={C.mutedText} action={<Button variant="primary" onClick={onUnmute}>{C.unmute}</Button>} />
+    case 'muted': return <NoteCard tone="bad" icon="bell-off" title={C.silentTitle} text={withEnd(C.mutedText, ready.phone, now)} action={<Button variant="primary" onClick={onUnmute}>{C.unmute}</Button>} />
     case 'silent': return (
       <NoteCard tone="bad" icon="bell-off" title={C.silentTitle} text={fillTemplate(C.silentText, { what: ready.checks.map((c) => C.checks[c]).join(', ') || C.registering })}
         action={<Button variant="primary" onClick={ready.checks.length ? onFix : onAgain}>{C.fix}</Button>} />

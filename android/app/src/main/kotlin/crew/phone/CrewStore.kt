@@ -69,7 +69,13 @@ data class CrewWord(val key: String, val body: JSONObject, val since: Long) {
  * "" = the general one, called with [rev] and [r] (null = not said). [since] by the clock, [until] and [boot]: a restart ends it. [loud]: the notice
  * makes the sound. [heard]: the sound was there.
  */
-data class CrewRinging(val token: String, val id: String, val rev: Long, val r: Long?, val since: Long, val until: Long, val boot: Int, val loud: Boolean = false, val heard: Boolean = false)
+data class CrewRinging(val token: String, val id: String, val rev: Long, val r: Long?, val since: Long, val until: Long, val boot: Int, val loud: Boolean = false, val heard: Boolean = false) {
+    /** The end of its last round. */
+    val over get() = until - CrewAlarms.SPARE_MS
+    /** In a round, not in the quiet between two or after the last. Counted back from the end: a service that starts again is in the same
+     *  round. A notice that makes the sound itself has no pause. */
+    fun sounds(time: Long) = time < over && (loud || (over - time - 1) % (CrewAlarms.RING_MS + CrewAlarms.PAUSE_MS) < CrewAlarms.RING_MS)
+}
 
 object CrewStore {
     const val COMING = "coming"
@@ -185,6 +191,9 @@ object CrewStore {
         words(context, words(context).filter { it.key != key } + CrewWord(key, body, now))
     /** The station does not have the answer to this alarm. */
     fun waits(context: Context, id: String) = words(context).any { it.key == "answer:$id" } || alarm(context, id)?.unsent == true
+    /** How long ago the member gave the answer that waits, null = none waits, or it is from before a restart. */
+    fun waitsSince(context: Context, id: String) = words(context).firstOrNull { it.key == "answer:$id" && it.body.optInt("boot", -1) == boot(context) }
+        ?.let { SystemClock.elapsedRealtime() - it.body.getLong("up") }
     /** [word] is done, unless a newer one took its place meanwhile. Whether it was still this one. */
     @Synchronized fun done(context: Context, word: CrewWord): Boolean {
         val before = words(context)
@@ -201,9 +210,23 @@ object CrewStore {
     fun sound(context: Context) = open(context).getString("sound", null)?.takeIf { it in CrewSounds.files } ?: CrewSounds.FIRST
     fun sound(context: Context, id: String) { open(context).edit().putString("sound", id).commit() }
 
-    /** The member switched the alarms of this phone off. */
-    fun muted(context: Context) = open(context).getBoolean("muted", false)
-    fun muted(context: Context, yes: Boolean) { open(context).edit().putBoolean("muted", yes).commit() }
+    /** The longest that the alarms of a phone can be off. The station has the same limit (server/app/crew/devices.py). */
+    const val MUTE_MS = 14 * 24 * 3600_000L
+    /**
+     * Until when the member switched the alarms of this phone off, by the phone's clock; null = they ring. ⚠️ A time further away than
+     * anybody can choose comes from a clock that changed: it rings.
+     */
+    fun mutedUntil(context: Context, now: Long = System.currentTimeMillis()): Long? {
+        // switched off by an app that knew no end: it gets one
+        if (open(context).getBoolean("muted", false)) open(context).edit().remove("muted").putLong("mutedUntil", now + MUTE_MS).commit()
+        return open(context).getLong("mutedUntil", 0).takeIf { it > now && it - now <= MUTE_MS }
+    }
+    fun muteUntil(context: Context, until: Long?, now: Long = System.currentTimeMillis()) {
+        open(context).edit().remove("muted").run { if (until == null) remove("mutedUntil") else putLong("mutedUntil", minOf(until, now + MUTE_MS)) }.commit()
+    }
+    fun muted(context: Context) = mutedUntil(context) != null
+    /** [until] by the station's clock, where the phone knows it: a phone whose clock is wrong would stay off there for longer. */
+    fun atStation(context: Context, until: Long, now: Long = System.currentTimeMillis()) = serverTime(context)?.let { it + until - now } ?: until
 
     /** The alarm volume before a ring raised it, null = not raised. On the disk: Android may end the app while it rings. */
     fun volume(context: Context) = open(context).getInt("volume", -1).takeIf { it >= 0 }

@@ -259,7 +259,7 @@ object CrewSync {
         PushToken.current(context) { token = it; answered.countDown() }
         // an answer may wait behind this; what Google gives later is there at the next try
         if (!answered.await(5, TimeUnit.SECONDS) || token == null) return CrewReply(0)
-        val muted = CrewStore.muted(context)
+        val muted = CrewStore.mutedUntil(context)
         // ⚠️ before the lock: the Keystore can take its time, and an answer must not wait for it
         val known = CrewStore.key(context)
         // not while the member signs out: this would make a key and channels again
@@ -271,17 +271,19 @@ object CrewSync {
         }
         fun say(checks: JSONObject) = ask("PUT", "devices/$phone", JSONObject().put("platform", "android").put("push_token", token!!.ifEmpty { JSONObject.NULL })
             .put("payload_key", key).put("app_version", BuildConfig.VERSION_NAME).put("build", BuildConfig.VERSION_CODE).put("proto", PROTO).put("model", model())
-            .put("checks", checks).put("muted", muted).toString())
+            .put("checks", checks).put("muted", muted != null).put("muted_until", muted?.let { CrewStore.iso(CrewStore.atStation(context, it)) } ?: JSONObject.NULL).toString())
+        // the end of a silence goes there by the station's clock, and any reply tells it
+        if (muted != null && CrewStore.serverTime(context) == null) ask("GET", "me", "")
         // a server from before a check refuses all of it because of that one
         val reply = say(checks).let { if (it.status == 422) say(JSONObject(checks, OLDEST)) else it }
         synchronized(CrewAlarms) { if (reply.status in 200..299 && CrewStore.device(context) == phone) CrewStore.confirmed(context, "${token!!.isNotEmpty()} ${said(checks, muted)}") }
         return reply
     }
     /** What the station knows of this phone, to see when that is old. */
-    private fun said(checks: JSONObject, muted: Boolean) = "$checks $muted ${BuildConfig.VERSION_CODE}"
+    private fun said(checks: JSONObject, muted: Long?) = "$checks $muted ${BuildConfig.VERSION_CODE}"
     fun registered(context: Context) = CrewStore.confirmed(context)?.startsWith("true ") == true && CrewStore.words(context).none { it.key == "device:" }
     /** Whether the checks, the member's switch or the app changed since the station heard of them. */
-    fun outdated(context: Context) = CrewStore.confirmed(context)?.substringAfter(' ') != said(CrewChecks.all(context), CrewStore.muted(context))
+    fun outdated(context: Context) = CrewStore.confirmed(context)?.substringAfter(' ') != said(CrewChecks.all(context), CrewStore.mutedUntil(context))
 
     private fun request(station: String, session: String, method: String, path: String, body: String): CrewReply {
         val connection = URL("$station/api/crew/$path").openConnection() as HttpURLConnection

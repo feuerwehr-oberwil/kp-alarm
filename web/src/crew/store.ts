@@ -196,7 +196,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     await phone?.register()
     // a tone this app no longer has must not hold up the rest
     await phone?.chooseSound({ id: before.sound }).catch(() => undefined)
-    if (before.muted) await phone?.setMuted({ muted: true })
+    if (before.muted) await phone?.setMuted({ muted: true, until: before.mutedUntil ?? undefined })
     if (before.area.on) await area?.restore()
     told = true; owed = null
     await idbDel(OWED)

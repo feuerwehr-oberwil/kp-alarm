@@ -1,7 +1,9 @@
 package crew.phone
 
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.webkit.WebView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -108,6 +110,20 @@ class StationTest {
         assertNull(StationStart.take())
         listOf(null, "", "crew", "/", "/karte", "/crew/../api/crew/me", "/crew?x=1#a", "/crewx", "/%2e%2e/api", "/crew#a/../b", ".evil.example/", "@evil.example/")
             .forEach { StationStart.at(it); assertNull(it, StationStart.take()) }
+    }
+
+    @Test fun `the link of the browser reaches the page once, and leaves the intent`() {
+        val app = RuntimeEnvironment.getApplication()
+        val link = "https://alarm.example.ch/crew#${"Ab3-_".repeat(8)}"
+        fun intent(scheme: String = app.packageName, host: String = "join") = Intent(Intent.ACTION_VIEW, Uri.parse("$scheme://$host?link=${Uri.encode(link)}"))
+        val given = intent()
+        assertTrue(OpenLink.keep(app, given))
+        assertNull(given.data)
+        assertEquals(link, OpenLink.take())
+        assertNull(OpenLink.take())
+        for (other in listOf(intent("https"), intent(host = "other"), Intent(Intent.ACTION_MAIN), CrewAlarms.openIntent(app, ""),
+            intent().addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY))) assertFalse("$other", OpenLink.keep(app, other))
+        assertNull(OpenLink.take())
     }
 
     @Test fun `the network answers the api of the station and nothing else of it`() {

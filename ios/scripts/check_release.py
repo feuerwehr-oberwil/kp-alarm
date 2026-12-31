@@ -25,7 +25,7 @@ LANGUAGES = ("de", "en", "fr", "it")
 # Every permission the app may ask for, besides notices. The words are in ios/App/InfoPlist.xcstrings.
 ASKED = {"NSCameraUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription", "NSLocationWhenInUseUsageDescription"}
 # What a library or a merge must not bring in: each needs an answer in App Store Connect first.
-FORBIDDEN = {"NSAppTransportSecurity", "CFBundleURLTypes", "UIFileSharingEnabled", "NSSupportsLiveActivities"}
+FORBIDDEN = {"NSAppTransportSecurity", "UIFileSharingEnabled", "NSSupportsLiveActivities"}
 # The station asks how the phone is, and once a day the phone says it by itself (App/AppDelegate.swift).
 BACKGROUND = {"fetch", "remote-notification"}
 # What Firebase needs to start and to give a push token.
@@ -66,6 +66,9 @@ def check_plists(files: Files) -> str:
     expect(re.fullmatch(r"\d+\.\d+\.\d+", version) and build.isdigit(), f"version {version} ({build}): three numbers and one build number")
     asked = {key for key in app if key.endswith("UsageDescription")}
     expect(asked == ASKED, f"permission texts: {', '.join(sorted(asked ^ ASKED))} is new or missing")
+    # the personal link from the browser (App/Station/StationPlugin.swift · OpenLink), and no other way in
+    schemes = [scheme for kind in app.get("CFBundleURLTypes", []) for scheme in kind.get("CFBundleURLSchemes", [])]
+    expect(schemes == [APP], f"the app opens links of {', '.join(schemes) or 'no kind'}, not only {APP}")
     expect(not FORBIDDEN & app.keys(), f"Info.plist has {', '.join(sorted(FORBIDDEN & app.keys()))}")
     expect(set(app.get("UIBackgroundModes", [])) == BACKGROUND, f"UIBackgroundModes is not {', '.join(sorted(BACKGROUND))}")
     expect(app.get("BGTaskSchedulerPermittedIdentifiers") == [f"{APP}.daily"], "the daily check has another name than the app's code gives it")

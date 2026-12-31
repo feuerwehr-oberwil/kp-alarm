@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the answers over the lock screen (layout/crew_alarm.xml): a low screen keeps place for the address -->
+<resources>
+    <dimen name="crew_go">92dp</dimen>
+    <dimen name="crew_no">68dp</dimen>
+    <dimen name="crew_sign">72dp</dimen>
+    <dimen name="crew_title">30sp</dimen>
+    <dimen name="crew_address">22sp</dimen>
+</resources>

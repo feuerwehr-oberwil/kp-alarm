@@ -63,7 +63,7 @@ async def _silent(db: AsyncSession, now: datetime, after: timedelta) -> list[Per
     stmt = people.live_phones().join(Person, Person.id == Device.person_id).add_columns(Person)
     stmt = stmt.where(Person.is_active.is_(True), Person.rings.is_(True)).execution_options(populate_existing=True)
     for phone, person in (await db.execute(stmt)).all():
-        if not phone.muted:
+        if not phone.off:
             phones[person].append(phone)
     return [
         person

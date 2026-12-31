@@ -25,6 +25,9 @@ MISSED_WITHIN = timedelta(days=90)
 #: an alarm goes to a phone for so long, then its receipt is missing
 ANSWERS_WITHIN = timedelta(minutes=15)
 
+#: nobody is gone for longer; the phones have the same limit (CrewStore.kt, CrewBox.swift)
+MUTED_AT_MOST = timedelta(days=14)
+
 #: without a code: the phone tries again
 _again = HTTPException(status.HTTP_409_CONFLICT, "Bitte nochmals versuchen")
 
@@ -42,7 +45,7 @@ def device_out(device: Device, missed: Collection[str]) -> DeviceOut:
         state=people.phone_state(device, missed=device.id in missed),
         rings=people.phone_rings(device),
         registered=device.push_token is not None,
-        muted=device.muted,
+        muted=device.off,
         created_at=device.created_at,
         last_seen_at=device.last_seen_at,
         last_rang_at=device.last_rang_at,
@@ -148,10 +151,12 @@ async def register(db: AsyncSession, member: Member, device_id: str, body: Devic
         db.add(device)
     elif device.person_id != member.person.id:
         # those were the other member's
-        device.muted, device.created_at, device.watched_since = False, now, now
+        device.muted, device.muted_until, device.created_at, device.watched_since = False, None, now, now
         device.model = device.last_rang_at = device.last_check_at = device.asked_since = None
     if body.muted is not None:
         device.muted = body.muted
+        ends = body.muted_until if body.muted else None
+        device.muted_until = ends and min(ends, now + MUTED_AT_MOST)
     device.person_id, device.session_id = member.person.id, member.session.id
     device.platform, device.app_version = body.platform, body.app_version
     device.model = body.model or device.model

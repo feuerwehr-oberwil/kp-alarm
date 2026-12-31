@@ -28,6 +28,8 @@ export interface CrewPhoneState {
   waiting: number
   /** the member switched the alarms off on this phone (`setMuted`) */
   muted: boolean
+  /** the end of it, in ms since 1970; null = not switched off */
+  mutedUntil?: number | null
   /** the number of this build, only growing: the page compares it with the server's `min_app`. Absent in an older app */
   build?: number
 }
@@ -77,8 +79,9 @@ export interface CrewPhonePlugin {
   chooseSound(o: { id: string }): Promise<void>
   /** The member's own switch for this phone: no alarm and no push for a message; a push that still
    *  arrives does not ring, `alarms()` has it all the same. The phone keeps it and tells the station
-   *  (`muted` in `PUT /api/crew/devices/{id}`). Being away never does this: such a phone rings. */
-  setMuted(o: { muted: boolean }): Promise<CrewPhoneState>
+   *  (`muted` in `PUT /api/crew/devices/{id}`). Being away never does this: such a phone rings.
+   *  `until`, in ms since 1970: from then on it rings again by itself. Without it, or later than in two weeks: in two weeks. */
+  setMuted(o: { muted: boolean; until?: number }): Promise<CrewPhoneState>
   /** GeoJSON, WGS84 `[lng, lat]`. null = the phone watches nothing. `version`: of the station's boundary
    *  (`home_area_version`), null or absent = the member drew the areas. */
   setAreas(o: { areas: MultiPolygon | null; version?: string | null }): Promise<void>

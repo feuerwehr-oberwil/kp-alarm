@@ -4792,6 +4792,18 @@
               }
             ],
             "title": "Muted"
+          },
+          "muted_until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Muted Until"
           }
         },
         "type": "object",

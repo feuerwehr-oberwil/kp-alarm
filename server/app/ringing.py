@@ -4,7 +4,7 @@ import asyncio
 import logging
 import uuid
 from collections import Counter, defaultdict
-from collections.abc import Coroutine, Sequence
+from collections.abc import Collection, Coroutine, Sequence
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
@@ -58,15 +58,17 @@ _CAN_RING = timedelta(seconds=INCIDENT_TTL_S + TTL_S)
 _EVERY_RING = 2**31
 
 
-def _hindered(rings: bool, phones: Sequence[Phone]) -> str:
-    """Why no phone of this person would ring for an alarm, by what is known now; "" when one would."""
+def _hindered(rings: bool, phones: Sequence[Phone], able: Collection[Phone]) -> str:
+    """Why no phone of this person would ring for an alarm, by what is known now; "" when one would. ``able``: the phones
+    that a push can go to, as the directory has them."""
     if not rings:
         return SWITCHED_OFF
     if not phones:
         return NO_PHONE
-    if any(people.phone_rings(d) for d in phones):
+    if any(d in able and people.phone_rings(d) for d in phones):
         return ""
-    return SWITCHED_OFF if people.all_muted(phones) else PHONE_DOES_NOT_RING
+    off = any(d.push_token for d in phones) and not any(d in able for d in phones)
+    return SWITCHED_OFF if off else PHONE_DOES_NOT_RING
 
 
 def as_device(phone: Phone) -> Device:
@@ -127,7 +129,9 @@ class ThisStation:
         listed = dict(rows.all())
         # One look at the phones: a phone and its owner's ``rings`` always agree.
         phones = [d for d in (await db.execute(people.live_phones())).scalars() if d.person_id in listed]
-        muted = people.muted_among(phones)
+        # Each phone is asked once whether it is off: a silence can end in between.
+        able = sorted((d for d in phones if d.push_token and not d.off), key=lambda d: d.id)
+        muted = {d.person_id for d in phones if d.push_token} - {d.person_id for d in able}
         theirs: dict[uuid.UUID, list[Phone]] = defaultdict(list)
         for d in phones:
             theirs[d.person_id].append(d)
@@ -144,8 +148,8 @@ class ThisStation:
                 for g in await people.groups(db)
             ),
             people={str(p): rings and p not in muted for p, rings in listed.items()},
-            devices=tuple(as_device(d) for d in sorted(phones, key=lambda d: d.id) if d.push_token and not d.muted),
-            hindered={str(p): why for p, rings in listed.items() if (why := _hindered(rings, theirs[p]))},
+            devices=tuple(map(as_device, able)),
+            hindered={str(p): why for p, rings in listed.items() if (why := _hindered(rings, theirs[p], able))},
             answered=await _answered(db),
         )
 
