@@ -85,6 +85,26 @@ test('from the first admin to an alarm that is answered', async ({ page: admin, 
   await expect(admin.getByRole('region', { name: 'Letzter Alarm' })).toContainText('Nachalarm')
   await expect(step(admin, 'intake')).toContainText('Von Hand')
 
+  // an officer orders from their own page: only who is available, then the whole group after all
+  const people = await (await admin.request.get('/api/admin/people')).json() as { person_id: string; name: string }[]
+  const invited = await admin.request.post('/api/admin/invites', { data: { operation_id: crypto.randomUUID(), person_id: people.find((p) => p.name === 'Muster Anna')?.person_id } })
+  const [{ url: officerLink }] = await invited.json() as { url: string }[]
+  const officer = await (await browser.newContext({ viewport: { width: 393, height: 852 } })).newPage()
+  await officer.goto(officerLink)
+  await officer.getByRole('button', { name: 'Nur im Browser anmelden' }).click()
+  await expect(member.getByRole('button', { name: 'Alarm auslösen' })).toHaveCount(0)
+  await member.request.put('/api/crew/status', { data: { available: false, until: null, source: 'manual', at: new Date().toISOString() } })
+  await officer.getByRole('button', { name: 'Alarm auslösen' }).click()
+  await officer.getByRole('button', { name: 'Nur Verfügbare' }).click()
+  await officer.getByRole('button', { name: 'Gruppe Nord · 7 von 8' }).click()
+  await officer.getByRole('button', { name: 'Ablösung' }).click()
+  await expect(officer.getByRole('button', { name: '0 Telefone alarmieren' })).toBeDisabled()
+  await officer.getByRole('button', { name: 'Ganze Gruppe' }).last().click()
+  await officer.getByRole('button', { name: '1 Telefon alarmieren' }).click()
+  await officer.getByRole('button', { name: 'Alarmieren', exact: true }).click()
+  await officer.getByRole('button', { name: 'Wer kommt' }).click()
+  await expect(officer.getByRole('heading', { name: 'Ablösung' })).toBeVisible()
+
   // a lost phone
   await admin.getByRole('button', { name: 'Leute' }).click()
   await admin.getByRole('button', { name: /^Muster Eva/ }).click()

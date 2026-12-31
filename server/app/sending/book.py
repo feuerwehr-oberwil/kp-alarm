@@ -99,7 +99,7 @@ class Tell:
 @dataclass(frozen=True)
 class Reply:
     """The answer to whoever sent the event: its `result`, or why an alarm by hand was `refused` (`mode`,
-    `person`, `target`, `other_target`; `alarm`: there is none to end; `reopened`: not the one that they saw). A refused one rings nobody, also later.
+    `person`, `target`, `other_target`; `away`: of its groups nobody with a phone is available; `alarm`: there is none to end; `reopened`: not the one that they saw). A refused one rings nobody, also later.
     `store`: the database did not take the event. `unknown`: it did not answer, so an order by hand can ring all the same."""
 
     result: dict[str, Any] = field(default_factory=dict)
@@ -110,9 +110,12 @@ class Reply:
 Done = list[Order | Check | Tell | Reply]
 
 
-def whom(group_keys: Iterable[str], named: Iterable[str], device_ids: Iterable[str] = ()) -> list[list[str]]:
+def whom(
+    group_keys: Iterable[str], named: Iterable[str], device_ids: Iterable[str] = (), *, available_only: bool = False
+) -> list[list[str]]:
     """What an alarm by hand names, to compare a repeat with the first one."""
-    return [sorted(set(each)) for each in (group_keys, named, device_ids)]
+    target = [sorted(set(each)) for each in (group_keys, named, device_ids)]
+    return [*target, ["available_only"]] if available_only else target
 
 
 def again(first: Incident, kind: str, target: list[list[str]]) -> Reply:
@@ -329,7 +332,7 @@ class Book:
         if many > BURST and not any(now - o.burst_at < BURST_QUIET_S for o in theirs):
             one.burst_at = now
             kind, _, name = caller.rpartition(":")
-            who = "einem Admin" if kind == "person" else f"«{name}»"
+            who = "einer Person" if kind == "person" else f"«{name}»"
             _note(one, f"{many} neue Alarme in {BURST_S // 60} Minuten von {who}", now)
 
     def _content(self, one: Incident, event: Event) -> dict[str, Any]:
@@ -378,11 +381,21 @@ class Book:
 
     def _on_dispatch(self, event: Event, directory: Directory, now: float) -> Done:
         """An alarm, a test or a message by hand. Only the database decides one."""
-        target = whom(event["group_keys"], event["named"], event["device_ids"])
+        away = event.get("away")  # None = the whole groups
+        target = whom(event["group_keys"], event["named"], event["device_ids"], available_only=away is not None)
         if first := self.open.get(event["alarm_id"]):
             return [again(first, event["kind"], target)]
         if refused := self._refuse(event, directory):
             return [refused]
+        groups = [g for g in directory.groups if g.key in event["group_keys"]]
+        named = frozenset(event["person_ids"])
+        members = frozenset[str]().union(*(g.members for g in groups))
+        left_out = members.intersection(away or ()) - named
+        people = (members | named) - left_out
+        listed = {p for p in people if directory.rings(p)}
+        owners = {d.person_id for d in directory.devices}
+        if left_out and not listed & owners:
+            return [Reply(refused="away")]
         alarm_id = event["alarm_id"]
         one = Incident(alarm_id, alarm_id, self.mode, event["kind"], event["at"], now, event["at"])
         self.open[one.alarm_id] = one
@@ -390,28 +403,27 @@ class Book:
         one.ordered_by, one.rings = event.get("by", ""), self.rings
         rev = one.rev
         self._count(one, now)
-        groups = [g for g in directory.groups if g.key in event["group_keys"]]
         pushes = one.call(
             directory,
             event["id"],
             [BY_HAND],
             groups,
-            frozenset(event["person_ids"]),
+            named,
             event["content"],
             event["at"],
             now,
             device_ids=frozenset(event["device_ids"]),
+            away=left_out,
         )
-        people = set(event["person_ids"]).union(*(g.members for g in groups))
-        listed = {p for p in people if directory.rings(p)}
         unknown = frozenset[str]().union(*(g.unknown for g in groups))
         one.result = {
             "alarm_id": one.alarm_id,
             "rev": one.rev,
             "mode": self.mode,
             "phones": sum(1 for p in pushes if p.device_id),
-            "without_phone": len(listed - {d.person_id for d in directory.devices}),
+            "without_phone": len(listed - owners),
             "not_on_list": len(people - listed) + len(unknown),
+            "away": sum(1 for p in left_out if directory.rings(p)),
             "unknown": event["unknown"],
         }
         orders = self._order(one, pushes, rev, now)

@@ -8,7 +8,7 @@ import { untilWord } from './words'
 import { useFetched } from './useFetched'
 import s from './Crew.module.css'
 
-/** «Wer ist da»: numbers per alarm group for everybody. The station sends the names to officers only. */
+/** «Wer ist da»: numbers per alarm group, and the names. For officers only, also at the station's door. */
 export function PeopleScreen({ onBack }: { onBack: () => void }) {
   const { api, state } = useCrew()
   const { data, failed } = useFetched(api.availability)
@@ -24,7 +24,7 @@ export function PeopleScreen({ onBack }: { onBack: () => void }) {
           ))}
         </ListCard>
       )}
-      {data?.people && (
+      {data && (
         <ListGroup label={C.names} count={data.people.length}>
           {data.people.map((p) => (
             <ListRow key={p.person_id} title={p.name}

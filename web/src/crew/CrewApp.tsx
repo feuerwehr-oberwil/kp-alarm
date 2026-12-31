@@ -17,7 +17,7 @@ import { crewApi } from './api'
 import { CrewContext, useCrew, type Crew } from './context'
 import { Door } from './Door'
 import { EventsScreen } from './Events'
-import { AlarmsScreen, Home } from './Home'
+import { AlarmsScreen, Home, PastScreen } from './Home'
 import { MessagesScreen } from './Messages'
 import { PeopleScreen } from './People'
 import { PhoneSheet } from './PhoneSheet'
@@ -27,8 +27,9 @@ import { incomingInvite, onInvite, setInvite } from './start'
 import { createCrewStore } from './store'
 
 const AreaEditor = lazy(() => import('./AreaEditor'))
+const OrderAlarm = lazy(() => import('./OrderAlarm'))
 
-export type Page = 'home' | 'setup' | 'settings' | 'area' | 'events' | 'messages' | 'people' | 'alarms' | 'door'
+export type Page = 'home' | 'setup' | 'settings' | 'area' | 'events' | 'messages' | 'people' | 'alarms' | 'past' | 'door'
 
 function create(): Crew {
   const phone = crewPhone()
@@ -63,6 +64,8 @@ function Screens() {
   const [heard, setHeard] = useState(0)
   /** the sheet of this phone: it waits under an alarm, and shows the test alarm that it started */
   const [phoneOpen, setPhoneOpen] = useState(false)
+  /** the form for an alarm by hand, then how it went */
+  const [ordering, setOrdering] = useState(false)
   const { alarms, now, called } = state
 
   const waiting = asking(alarms, now)
@@ -74,6 +77,11 @@ function Screens() {
     if (called.page) setPage(called.page)
     if (!looked || !waiting.includes(looked)) setLooking(called.id)
   }
+  // who is no officer any more sees nothing of others, also where it stands open
+  const officer = !!state.me?.officer
+  if (!officer && page === 'people') setPage('home')
+  if (!officer && ordering) setOrdering(false)
+  useLayoutEffect(() => { if (!officer) clearOverlays() }, [officer])
   const urgent = waiting.filter((a) => !aside.includes(a.id))
   const alarm = looked ?? urgent.at(0)
   if (alarm && !looked && (called?.n ?? 0) === heard) setLooking(alarm.id)
@@ -101,7 +109,7 @@ function Screens() {
 
   if (!state.ready) return <Splash />
   if (alarm ? invite && !waiting.includes(alarm) : atDoor) return <Door invite={invite} onAlarm={waiting.length ? () => look(waiting[0].id) : undefined} onInvite={setInvite} onIn={() => setPage(phone ? 'setup' : 'home')} onBack={state.me ? () => { setInvite(''); setPage('home') } : undefined} />
-  const Screen = page === 'home' || page === 'settings' || page === 'area' || page === 'setup' || page === 'alarms' || page === 'door' || !state.me ? null
+  const Screen = page === 'home' || page === 'settings' || page === 'area' || page === 'setup' || page === 'alarms' || page === 'past' || page === 'door' || !state.me ? null
     : { events: EventsScreen, messages: MessagesScreen, people: PeopleScreen }[page]
   return (
     <>
@@ -113,12 +121,14 @@ function Screens() {
       {/* what somebody was doing waits under the alarm – the test alarm of the set-up comes this way */}
       <Covered value={!!alarm}><div hidden={!!alarm}>
         {page === 'setup' && <Setup onDone={() => setPage('home')} />}
+        {ordering && page === 'home' && <Suspense><OrderAlarm onSee={(id) => { setOrdering(false); look(id) }} onClose={() => setOrdering(false)} /></Suspense>}
         {page === 'area' && state.me && <Suspense fallback={<Splash />}><AreaEditor onBack={() => void leave()} onSaved={closeArea} onDrawn={setDrawn} /></Suspense>}
         {page === 'settings' && state.me && <SettingsScreen onBack={() => setPage('home')} onArea={() => setPage('area')} />}
         {page === 'alarms' && <AlarmsScreen onBack={() => setPage('home')} onAlarm={look} />}
+        {page === 'past' && <PastScreen onBack={() => setPage('home')} onAlarm={look} />}
         {Screen && <Screen onBack={() => setPage('home')} />}
       </div></Covered>
-      {page === 'home' && !alarm && <Home onOpen={setPage} onAlarm={look} onPhone={() => setPhoneOpen(true)} />}
+      {page === 'home' && !alarm && <Home onOpen={setPage} onAlarm={look} onPhone={() => setPhoneOpen(true)} onOrder={() => setOrdering(true)} />}
       {phoneOpen && <PhoneSheet open={page === 'home' && !alarm} onClose={() => setPhoneOpen(false)} />}
     </>
   )

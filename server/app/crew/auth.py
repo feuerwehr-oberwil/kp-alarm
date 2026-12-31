@@ -129,9 +129,13 @@ async def hold(db: AsyncSession, member: Member, *others: uuid.UUID) -> None:
         raise await _over(db, member.session.token_hash)
 
 
+async def is_officer(db: AsyncSession, member: Member) -> bool:
+    return any(g.officers and member.person.id in g.members for g in await people.groups(db))
+
+
 async def get_officer(member: Annotated[Member, Depends(get_member)], db: Db) -> Member:
-    if not any(g.officers and member.person.id in g.members for g in await people.groups(db)):
-        raise Refusal(status.HTTP_403_FORBIDDEN, "officers_only", "Nur Offiziere schreiben Mitteilungen")
+    if not await is_officer(db, member):
+        raise Refusal(status.HTTP_403_FORBIDDEN, "officers_only", "Das ist nur für Offiziere")
     return member
 
 

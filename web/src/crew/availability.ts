@@ -22,6 +22,10 @@ export const iso = (ms: number) => new Date(ms).toISOString()
 export const goAway = (api: CrewApi, until: string | null) =>
   api.status({ available: false, until, source: 'manual', at: iso(serverNow()) })
 
+/** «Verfügbar» by one touch. Outside of the area it is the member's own word, until the phone next crosses the line. */
+export const comeBack = (api: CrewApi, status: CrewStatus, area: CrewPhoneState['area'] | undefined): Promise<CrewStatus> =>
+  (area?.on && area.inside ? backToAutomatic(api, status, area) : api.status({ available: true, until: null, source: 'manual', at: iso(serverNow()) }))
+
 /** Back to what the phone knows. ⚠️ Between a word by hand without an end and the area the newer one
  *  holds, so the area's word goes last. Without an area the member is simply available again. */
 export async function backToAutomatic(api: CrewApi, status: CrewStatus, area: CrewPhoneState['area'] | undefined): Promise<CrewStatus> {

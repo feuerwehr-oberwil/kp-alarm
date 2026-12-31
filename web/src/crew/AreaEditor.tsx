@@ -51,7 +51,7 @@ function Editor({ known, onSaved, onDrawn }: Props & { known: AreaState }) {
   const map = useRef<MapRef>(null)
   const before = useRef(area)
   const night = useNightTheme()
-  const style = useMemo(() => quietStyle(night, true), [night])
+  const style = useMemo(() => quietStyle(night), [night])
   const [view] = useState(() => {
     const box = bounds(area)
     const [longitude, latitude] = thisStation().center ?? [8.23, 46.8]

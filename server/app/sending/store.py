@@ -23,7 +23,7 @@ from sqlalchemy.exc import TimeoutError as NoConnection
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from .book import INCIDENT_TTL_S, Book, Copy, Done, Event, Order, due_at, from_state
-from .rules import FOLLOWS, MESSAGE, Directory, Incident, Push, PushKey
+from .rules import FOLLOWS, MESSAGE, PENDING, Directory, Incident, Push, PushKey
 from .tables import SendAlarm, SendPush
 
 CONNECTIONS = 2
@@ -248,6 +248,15 @@ async def phones_sent(db: AsyncSession, alarm_ids: Sequence[str]) -> dict[str, i
         .group_by(SendPush.alarm_id)
     )
     return dict(rows.all())
+
+
+async def reachable(db: AsyncSession, alarm_ids: Sequence[str]) -> set[str]:
+    """Those of these alarms that a phone has, can have, or can still get."""
+    push = or_(SendPush.outcome.in_((PENDING, "sent", "would_ring")), SendPush.unsure)
+    rows = select(SendPush.alarm_id).where(
+        SendPush.alarm_id.in_(alarm_ids), SendPush.device_id.is_not(None), SendPush.kind.not_in(FOLLOWS), push
+    )
+    return set(await db.scalars(rows.distinct()))
 
 
 async def prune(db: AsyncSession) -> None:

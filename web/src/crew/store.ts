@@ -15,6 +15,7 @@ import type { CrewApi } from './api'
 import type { CrewStatus, Me, ServerAlarm } from './types'
 import { createAreaWatch } from './areaWatch'
 import { forgetArea } from './myArea'
+import { forgetOrders } from '../ring/ring'
 import { CHANGING, ENDING, isMemberPhone, setSignInMark, SIGN_IN, signInMark } from './start'
 
 const KEPT = 'crew.kept'
@@ -89,6 +90,9 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
   let session = 0
   /** the phone told the station about itself since this start */
   let told = false
+  /** ⚠️ The status that the station confirmed for a tap holds against every read that began before it. `asked` and
+   *  `kept` number the taps, `confirmed` counts the answers to them. */
+  const taps = { asked: 0, kept: 0, confirmed: 0 }
   /** an invite is on its way to the station */
   let signing = false
   /** The phone let go for a sign-in that failed. It gets this back once the station confirms the member before. */
@@ -150,7 +154,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     told = false; owed = null
     set({ ...EMPTY, ready: true, ...then })
   }
-  const wipe = () => Promise.all([idbDel(KEPT), idbDel(OWED), area ? area.forget() : forgetArea()])
+  const wipe = () => Promise.all([forgetOrders(), idbDel(KEPT), idbDel(OWED), area ? area.forget() : forgetArea()])
 
   /** The member is out, on this device at once. `known`: the station said so itself; then a browser keeps the
    *  answers that wait, for a new sign-in of the same member. */
@@ -245,7 +249,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     const mine = session
     try {
       if (phone && !state.phone?.waiting) pending = []
-      const list = api.alarms()
+      const list = api.alarms(), before = taps.confirmed
       list.catch(() => undefined)
       // `/me` alone says whether the member is still signed in, so its word comes first
       const me = await api.me().catch(async (e: unknown) => {
@@ -272,7 +276,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
       if (mine !== session || !ours()) return
       if (!isMemberPhone()) sign(newId())
       server = alarms
-      set({ me, at: serverNow(), reached: true, unknown: false, looks: state.looks + 1 })
+      set({ me: state.me && taps.confirmed !== before ? { ...me, status: state.me.status } : me, at: serverNow(), reached: true, unknown: false, looks: state.looks + 1 })
       looked()
       await keep()
       if (owed?.person === me.person.id) await takeUp(owed.phone).catch(() => undefined)
@@ -409,8 +413,14 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
       }
       await refresh()
     },
-    setStatus(status: CrewStatus) {
-      if (state.me) set({ me: { ...state.me, status } })
+    /** Runs a change of the status and shows what the station made of it; the newest tap counts. */
+    async changeStatus(change: () => Promise<CrewStatus>) {
+      const mine = session, tap = ++taps.asked
+      const status = await change()
+      if (mine !== session || tap < taps.kept || !state.me) return
+      taps.kept = tap
+      taps.confirmed++
+      set({ me: { ...state.me, status } })
       void keep()
     },
     setPhone: (now: CrewPhoneState) => set({ phone: now, phoneRead: true }),

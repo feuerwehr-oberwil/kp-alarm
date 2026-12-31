@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AdminData, Member } from './state'
-import { phoneSays, problemText, wayOf, type StepId } from './way'
+import { phoneSays, phoneWord, problemText, wayOf, type StepId } from './way'
 
 const NOW = Date.parse('2030-01-02T12:00:00Z')
 const at = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString()
@@ -65,4 +65,10 @@ describe('why a phone does not ring', () => {
     [{ state: 'unknown', checks: { ...checks, battery: null } }, 'nicht geprüft'],
     [{ state: 'unknown', last_seen_at: at(60 * 1440) }, 'nichts gehört seit: 03.11.'],
   ])('%o', (more, said) => expect(phoneSays({ ...phone, ...more } as never, NOW)).toBe(said))
+})
+
+it('names a person whose phones are all switched off by themselves, and one with a phone left as ready', () => {
+  expect(phoneWord(member('a', { muted: true }))).toBe('muted')
+  expect(phoneWord(member('a'))).toBe('ready')
+  expect(phoneWord(member('a', { rings: false, muted: true }))).toBe('off')
 })

@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Coroutine, Sequence
 from contextlib import suppress
 from datetime import UTC, datetime, timedelta
@@ -16,8 +16,16 @@ from sqlalchemy import func, select, tuple_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .crew import alarms, devices, messages, people
-from .crew.schemas import DispatchIn, DispatchOut, ExternalId, TargetGroup
+from .crew import alarms, availability, devices, messages, people
+from .crew.schemas import (
+    DispatchFormOut,
+    DispatchIn,
+    DispatchOut,
+    ExternalId,
+    StationDispatchIn,
+    TargetGroup,
+    TargetPerson,
+)
 from .db import sessions
 from .models import Alarm, AlarmPerson, Identity, Person, Receipt
 from .models import Device as Phone
@@ -42,7 +50,7 @@ logger = logging.getLogger(__name__)
 NOTICE_LIMIT_S = 10
 #: Time to put the phone into the pocket and lock it.
 TEST_DELAY_S = 10
-#: How long an alarm by hand looks for the people it names.
+#: How long an alarm by hand looks for the people it names, and who of its groups is available.
 LOOK_UP_S = 3
 #: A group that joins an alarm late has its own ten minutes: an alarm as old as a number holds can still ring.
 _CAN_RING = timedelta(seconds=INCIDENT_TTL_S + TTL_S)
@@ -219,6 +227,12 @@ def _refused(reply: Reply) -> Refusal:
         return Refusal(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown_target", "Eine der Gruppen oder Personen gibt es nicht"
         )
+    if reply.refused == "away":
+        return Refusal(
+            status.HTTP_409_CONFLICT,
+            "nobody_available",
+            "In diesen Gruppen ist niemand mit Telefon verfügbar. Es wurde nichts gesendet.",
+        )
     if reply.refused == "unknown":
         return Refusal(
             status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -264,6 +278,35 @@ async def targets(db: AsyncSession) -> list[TargetGroup]:
     return out
 
 
+async def form(db: AsyncSession) -> DispatchFormOut:
+    """What an officer needs to order an alarm. ⚠️ Of others only the name, their groups, how many phones would ring
+    and whether they are away: what the form counts with."""
+    directory = await ThisStation().directory(db)
+    phones = Counter(d.person_id for d in directory.devices)
+    roster = await db.execute(
+        select(Person.id, Person.display_name).where(Person.is_active.is_(True)).order_by(Person.display_name)
+    )
+    names = dict(roster.all())
+    _status, word = await availability.words(db, list(names))
+    groups = await people.groups(db)
+    return DispatchFormOut(
+        mode=settings.push_mode,
+        other_alarm_system=settings.other_alarm_system,
+        groups=await targets(db),
+        people=[
+            TargetPerson(
+                person_id=p,
+                name=name,
+                groups=[g.key for g in groups if p in g.members],
+                rings=directory.rings(str(p)),
+                phones=phones[str(p)],
+                available=word[p] is not False,
+            )
+            for p, name in names.items()
+        ],
+    )
+
+
 async def _who(identities: Sequence[ExternalId]) -> tuple[set[uuid.UUID], list[ExternalId]]:
     """The people on the roster with these ids, and the ids that nobody has."""
     if not identities:
@@ -279,18 +322,41 @@ async def _who(identities: Sequence[ExternalId]) -> tuple[set[uuid.UUID], list[E
     return set(found.values()), [i for i in identities if (i.provider, i.external_id) not in found]
 
 
-async def _taken(order: DispatchIn) -> DispatchOut | None:
+async def _taken(order: StationDispatchIn) -> DispatchOut | None:
     """The answer to an order whose reference was taken before. ⚠️ Asked before every answer that says «nothing was
     sent»: the reply to the first one can have been lost. When the database does not say, neither do we."""
     try:
         async with asyncio.timeout(LOOK_UP_S):
-            reply = await sender().earlier(order.external_ref, order.kind, order.group_keys, _named(order))
+            reply = await sender().earlier(
+                order.external_ref,
+                order.kind,
+                order.group_keys,
+                _named(order),
+                available_only=_available_only(order),
+            )
     except (SQLAlchemyError, OSError, TimeoutError) as e:
         raise _refused(Reply(refused="unknown")) from e
     return _answer(reply) if reply else None
 
 
-def _named(order: DispatchIn) -> list[str]:
+def _available_only(order: StationDispatchIn) -> bool:
+    """The choice is about groups: whom an order names rings in any case."""
+    return isinstance(order, DispatchIn) and order.available_only and bool(order.group_keys)
+
+
+async def _away(order: StationDispatchIn) -> list[str] | None:
+    """Who of the groups is away at this moment, None when the order is for the whole groups. ⚠️ Read for such an order
+    only, and only here: a word about availability must never hold up or shrink any other alarm. Who never said
+    anything is not away."""
+    if not _available_only(order):
+        return None
+    async with sessions() as db:
+        members = {p for g in await people.groups(db) if g.key in order.group_keys for p in g.members}
+        _status, word = await availability.words(db, list(members))
+    return [str(p) for p, available in word.items() if available is False]
+
+
+def _named(order: StationDispatchIn) -> list[str]:
     return [*map(str, order.person_ids), *(f"{i.provider}:{i.external_id}" for i in order.identities)]
 
 
@@ -300,7 +366,7 @@ def _answer(reply: Reply) -> DispatchOut:
     return DispatchOut(**reply.result)
 
 
-async def by_hand(order: DispatchIn, by: str) -> DispatchOut:
+async def by_hand(order: StationDispatchIn, by: str) -> DispatchOut:
     """An alarm by hand. Safe to repeat with the same ``external_ref``, also while sending is off. ``by``: who
     orders it (``of_person``, ``of_key``)."""
     sending = sender()
@@ -312,6 +378,7 @@ async def by_hand(order: DispatchIn, by: str) -> DispatchOut:
     try:
         async with asyncio.timeout(LOOK_UP_S):
             who, unknown = await _who(order.identities)
+            away = await _away(order)
     except (SQLAlchemyError, OSError, TimeoutError) as e:
         if first := await _taken(order):
             return first
@@ -331,6 +398,7 @@ async def by_hand(order: DispatchIn, by: str) -> DispatchOut:
         named=_named(order),
         unknown=[i.model_dump() for i in unknown],
         by=by,
+        away=away,
     )
     return _answer(reply)
 

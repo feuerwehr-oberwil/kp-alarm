@@ -29,6 +29,8 @@ class AdminOut(BaseModel):
     mode: PushMode
     #: ``TRIAL``: who is new does not ring until an admin switches them on
     trial: bool = True
+    #: ``OTHER_ALARM_SYSTEM``, empty = there is none
+    other_alarm_system: str = ""
 
 
 class ReadProblem(BaseModel):

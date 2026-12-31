@@ -10,13 +10,13 @@ from pydantic import BaseModel
 from .. import ringing
 from ..crew import alarms, messages
 from ..crew.schemas import (
-    DispatchIn,
     DispatchOut,
     MessageAnswersOut,
     MessageIn,
     MessageSentOut,
     StationAlarm,
     StationAnswersOut,
+    StationDispatchIn,
     TargetGroup,
 )
 from ..db import Db
@@ -99,9 +99,9 @@ async def alarm_answers(number: Annotated[str, Path(max_length=120)], reader: Re
 
 
 @router.post("/dispatch", response_model=DispatchOut)
-async def dispatch(body: DispatchIn, ringer: Ringer) -> DispatchOut:
+async def dispatch(body: StationDispatchIn, ringer: Ringer) -> DispatchOut:
     """Ring groups or people by hand. Safe to repeat with the same ``external_ref``; other groups or people
-    need a new one."""
+    need a new one. ⚠️ Always the whole groups: only a person may leave out who is away."""
     return await ringing.by_hand(body, ringing.of_key(ringer.name))
 
 

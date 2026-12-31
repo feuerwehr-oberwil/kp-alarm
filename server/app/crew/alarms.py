@@ -1,7 +1,8 @@
 """Alarms, answers and receipts.
 
 ⚠️ A member's query always joins their own ``alarm_people`` row and ``mode = live``: an alarm of others, a
-shadow alarm and an alarm that does not exist all answer 404.
+shadow alarm and an alarm that does not exist all answer 404. The one exception: an officer reads and ends the alarm
+that they ordered themselves, also when it did not go to them (``_seen``).
 """
 
 import uuid
@@ -10,18 +11,18 @@ from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import Select, delete, func, literal, or_, select, update
+from sqlalchemy import Select, delete, exists, func, literal, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import execute_dml
 from ..models import Alarm, AlarmPerson, Identity, Person, Receipt
-from ..sending.book import Copy
-from ..sending.store import phones_sent
+from ..sending.book import BY_HAND, Copy
+from ..sending.store import phones_sent, reachable
 from ..settings import settings
 from ..station.next_group import next_group
 from . import availability, devices, people, press
-from .auth import Member
+from .auth import Member, is_officer
 from .schemas import (
     AlarmCounts,
     AlarmGroupOut,
@@ -29,6 +30,7 @@ from .schemas import (
     AnsweredPerson,
     AnswerIn,
     AnswersOut,
+    DeliveryOut,
     ExternalId,
     ReceiptIn,
     ReceiptsOut,
@@ -103,6 +105,13 @@ def _own(member: Member) -> Select[Alarm]:
     )
 
 
+async def _seen(db: AsyncSession, member: Member) -> Select[Alarm]:
+    """What this member may read: their own, and as an officer what they ordered."""
+    got = exists().where(AlarmPerson.alarm_id == Alarm.id, AlarmPerson.person_id == member.person.id)
+    ordered = Alarm.ordered_by == f"person:{member.person.id}"
+    return select(Alarm).where(Alarm.mode == "live", or_(got, ordered) if await is_officer(db, member) else got)
+
+
 async def _people(db: AsyncSession, alarm_ids: Iterable[str]) -> dict[str, list[tuple[AlarmPerson, str]]]:
     rows = await db.execute(
         select(AlarmPerson, Person.display_name)
@@ -139,6 +148,35 @@ async def _tally(db: AsyncSession, alarm_ids: Sequence[str]) -> dict[str, tuple[
     return {
         alarm_id: (AlarmCounts(coming=coming, not_coming=not_coming, open=everybody - coming - not_coming), first)
         for alarm_id, everybody, coming, not_coming, first in rows
+    }
+
+
+async def _heard(db: AsyncSession, alarm_ids: Sequence[str]) -> dict[str, tuple[int, int]]:
+    """Per alarm the number of people with a phone that confirmed it, and with one that rang."""
+    person = func.count(func.distinct(Receipt.person_id))
+    rows = await db.execute(
+        select(Receipt.alarm_id, person, person.filter(Receipt.rang.is_(True)))
+        .where(Receipt.alarm_id.in_(alarm_ids))
+        .group_by(Receipt.alarm_id)
+    )
+    return {alarm_id: (received, rang) for alarm_id, received, rang in rows}
+
+
+async def _delivery(
+    db: AsyncSession, alarms: Iterable[Alarm], counts: dict[str, AlarmCounts]
+) -> dict[str, DeliveryOut]:
+    """⚠️ For an officer only: how far each alarm by hand came."""
+    ids = [a.id for a in alarms if a.origin == BY_HAND]
+    if not ids:
+        return {}
+    heard, reached = await _heard(db, ids), await reachable(db, ids)
+    return {
+        i: DeliveryOut(
+            people=sum(counts[i].model_dump().values()) if i in counts else 0,
+            heard=heard.get(i, (0, 0))[0],
+            unreached=i not in reached and i not in heard,
+        )
+        for i in ids
     }
 
 
@@ -209,6 +247,7 @@ async def _out(db: AsyncSession, member: Member, alarms: Sequence[Alarm]) -> lis
     officer = any(g.officers and member.person.id in g.members for g in groups)
     call_out = await _call_out(db, alarms) if officer else {}
     coming = await _coming(db, ids) if officer else {}
+    delivery = await _delivery(db, alarms, {i: c for i, (c, _first) in counts.items()}) if officer else {}
     nothing: tuple[None, None] = (None, None)
     now = datetime.now(UTC)
     return [
@@ -225,18 +264,22 @@ async def _out(db: AsyncSession, member: Member, alarms: Sequence[Alarm]) -> lis
             dispatched_at=a.dispatched_at,
             closed_at=a.closed_at,
             open=_running(a, now),
-            my_answer=mine[a.id],
-            counts=counts[a.id][0],
+            my_answer=mine.get(a.id),
+            counts=counts[a.id][0] if a.id in counts else AlarmCounts(coming=0, not_coming=0, open=0),
             coming=coming.get(a.id, []) if officer else None,
             alarm_groups=call_out.get(a.id, nothing)[0],
             next_group=call_out.get(a.id, nothing)[1],
+            mine=a.id in mine,
+            delivery=delivery.get(a.id),
         )
         for a in alarms
     ]
 
 
-async def of_member(db: AsyncSession, member: Member) -> list[AlarmOut]:
-    stmt = _own(member).order_by(Alarm.opened_at.desc()).limit(LIST_LIMIT)
+async def of_member(db: AsyncSession, member: Member, *, ordered: bool = False) -> list[AlarmOut]:
+    """``ordered``: with those that the member only ordered (``_seen``)."""
+    seen = await _seen(db, member) if ordered else _own(member)
+    stmt = seen.order_by(Alarm.opened_at.desc()).limit(LIST_LIMIT)
     return await _out(db, member, (await db.execute(stmt)).scalars().all())
 
 
@@ -254,14 +297,14 @@ async def open_of_member(db: AsyncSession, member: Member) -> list[AlarmOut]:
     return await _out(db, member, (await db.execute(stmt)).scalars().all())
 
 
-async def require_own(db: AsyncSession, member: Member, alarm_id: str) -> None:
-    """404 when this member did not get this alarm."""
-    if await db.scalar(_own(member).with_only_columns(Alarm.id).where(Alarm.id == alarm_id)) is None:
+async def require_seen(db: AsyncSession, member: Member, alarm_id: str) -> None:
+    """404 when this member neither got nor ordered this alarm."""
+    if await db.scalar((await _seen(db, member)).with_only_columns(Alarm.id).where(Alarm.id == alarm_id)) is None:
         raise not_found
 
 
 async def one_of_member(db: AsyncSession, member: Member, alarm_id: str) -> AlarmOut:
-    alarm = (await db.execute(_own(member).where(Alarm.id == alarm_id))).scalar_one_or_none()
+    alarm = (await db.execute((await _seen(db, member)).where(Alarm.id == alarm_id))).scalar_one_or_none()
     if alarm is None:
         raise not_found
     return (await _out(db, member, [alarm]))[0]
@@ -396,20 +439,7 @@ async def of_station(db: AsyncSession, *, days: int = 400, running: bool = False
     rows = (await db.scalars(stmt.order_by(Alarm.opened_at.desc()).limit(STATION_LIMIT))).all()
     ids = [a.id for a in rows]
     said = await _tally(db, ids)
-    heard = {
-        alarm_id: (received, rang)
-        for alarm_id, received, rang in (
-            await db.execute(
-                select(
-                    Receipt.alarm_id,
-                    func.count(func.distinct(Receipt.person_id)),
-                    func.count(func.distinct(Receipt.person_id)).filter(Receipt.rang.is_(True)),
-                )
-                .where(Receipt.alarm_id.in_(ids))
-                .group_by(Receipt.alarm_id)
-            )
-        )
-    }
+    heard = await _heard(db, ids)
     sent = await phones_sent(db, ids)
     nobody = (AlarmCounts(coming=0, not_coming=0, open=0), None)
     return [

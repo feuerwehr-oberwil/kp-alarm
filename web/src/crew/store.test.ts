@@ -61,6 +61,21 @@ describe('what the member\'s part knows', () => {
     await vi.waitFor(() => expect(store.get()).toMatchObject({ ready: true, me: null, alarms: [{ id: 'a', counts: null }] }))
   })
 
+  it('never puts the status back with a read that began before the station confirmed a tap', async () => {
+    const status = (available: boolean) => ({ available }) as Me['status']
+    let list = async () => [alarm()]
+    const store = createCrewStore(station({ me: async () => ({ ...me, status: status(false) }), alarms: () => list() }), null)
+    await store.refresh()
+    let answer = (_: ServerAlarm[]) => undefined as void
+    list = () => new Promise((done) => { answer = done })
+    const read = store.refresh()
+    await new Promise((done) => setTimeout(done, 20))
+    await store.changeStatus(async () => status(true))
+    answer([alarm()])
+    await read
+    expect(store.get().me?.status.available).toBe(true)
+  })
+
   it('opens from what it kept, and says that the station was not reached', async () => {
     await createCrewStore(station(), null).refresh()
     const later = createCrewStore(station({ me: unreached }), null)

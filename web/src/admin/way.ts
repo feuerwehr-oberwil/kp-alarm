@@ -2,7 +2,6 @@
 import { crewText } from '../config/copy'
 import { fillTemplate, formatDate, formatTime } from '../lib/format'
 import type { Wire } from '../lib/wire'
-import { phoneWord } from './ring'
 import type { AdminData, Member } from './state'
 import { adminText } from './text'
 
@@ -48,6 +47,12 @@ export function problemText({ code, numbers, group, reason }: Wire<'ReadProblem'
   // a server that is newer than this page
   const sentence: string | undefined = C[code === 'unreadable' && numbers?.status ? 'unreadableStatus' : code]
   return sentence ? fillTemplate(sentence, { ...numbers, group: group ?? '', reason: reason ?? '' }) : reason ?? code
+}
+
+/** What the list says about a person's phones; the best one counts. */
+export function phoneWord(m: Member) {
+  if (!m.phone_state) return m.invite_open_until ? 'invited' : 'noPhone'
+  return !m.rings ? 'off' : m.muted ? 'muted' : m.phone_state
 }
 
 /** An alarm would be heard, on an iPhone perhaps only with the sound on. */

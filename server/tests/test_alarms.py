@@ -404,7 +404,7 @@ async def test_no_history_of_in_and_out_stays_of_a_clock_ahead(crew, client, db)
     assert row.early == [] and row.location is False
 
 
-async def test_who_is_there_names_for_officers_and_numbers_for_everybody(crew, client, db):
+async def test_only_officers_see_who_is_there(crew, client, db):
     await _groups(db)
     officer, crewman = await sign_in(db, crew["anna"]), await sign_in(db, crew["beat"])
     await officer.put("/api/crew/devices/phone-0001", json=device())
@@ -413,14 +413,13 @@ async def test_who_is_there_names_for_officers_and_numbers_for_everybody(crew, c
     await crewman.put("/api/crew/status", json=say)
 
     r = await crewman.get("/api/crew/availability")
-    assert r.json()["people"] is None and "Muster" not in r.text
+    assert (r.status_code, r.json()["detail"]["code"]) == (403, "officers_only")
+    got = (await officer.get("/api/crew/availability")).json()
     # Cleo has no phone and never said a word: not «available»
-    assert [(g["key"], g["available"], g["away"], g["unknown"]) for g in r.json()["groups"]] == [
+    assert [(g["key"], g["available"], g["away"], g["unknown"]) for g in got["groups"]] == [
         ("ag1", 1, 1, 0),
         ("ag2", 0, 0, 1),
     ]
-    got = (await officer.get("/api/crew/availability")).json()
-    assert got["groups"] == r.json()["groups"]
     people = {p["name"]: p for p in got["people"]}
     assert {n: p["available"] for n, p in people.items()} == {
         "Muster Anna": True,
