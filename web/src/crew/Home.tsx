@@ -1,6 +1,6 @@
 // «Meine Seite»: the town with the member's status on top, then what needs them (an alarm without an answer, a
-// phone that does not ring), the answered alarms, the next Termine, the Mitteilungen, the way to the past alarms and what
-// only officers do. All of it stands from the kept state at once; the line at the foot says how old it is.
+// phone that does not ring), the answered alarms, the next Termine, the Mitteilungen, the way to the past alarms, what
+// only officers do, and the settings. All of it stands from the kept state at once; the line at the foot says how old it is.
 import { useRef, useState, type ReactNode } from 'react'
 import { ActionButton } from '../components/ActionButton'
 import { Button, IconButton } from '../components/Button'
@@ -79,7 +79,6 @@ export function Home({ onOpen, onAlarm, onPhone, onOrder }: { onOpen: (page: Pag
         {phone
           ? <button type="button" className={cx(s.pill, PILL[ready.is])} onClick={onPhone}>{word}</button>
           : <span className={cx(s.pill, PILL[ready.is])}>{word}</span>}
-        <IconButton label={C.settings.title} variant="secondary" onClick={() => onOpen('settings')}><Icon id="gear" /></IconButton>
       </header>
       <section className={cx(s.town, bare && s.townBare, !status.available && s.townAway)} aria-label={C.status[status.available ? 'available' : 'away']}>
         {shape && <Safely failed={null}><TownMap area={shape} available={status.available} free={free} /></Safely>}
@@ -121,6 +120,7 @@ export function Home({ onOpen, onAlarm, onPhone, onOrder }: { onOpen: (page: Pag
             {einsatz && <ListRow lead={<Icon id="map" />} title={C.einsatz} onClick={() => openEinsatz(phone, einsatz)} />}
           </ListGroup>
         )}
+        <ListCard><ListRow lead={<Icon id="gear" />} title={C.settings.title} onClick={() => onOpen('settings')} /></ListCard>
         <p className={s.age} role="status">
           {!state.reached && !state.unknown && <Icon id="cloud-off" />}
           {fillTemplate(state.reached || state.unknown ? C.age.now : C.age.offline, { when: when(new Date(state.at).toISOString(), now) })}
