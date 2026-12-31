@@ -652,6 +652,15 @@ it('an answered alarm goes from the start page with the ✕, also for the next s
   await screen.findByRole('button', { name: /Du kommst nicht.*Alarm A/ })
 })
 
+it('two alarms put away one after the other have an undo each', async () => {
+  coming('A', 'B')
+  render(<CrewApp />)
+  for (const name of ['A', 'B']) fireEvent.click(await screen.findByRole('button', { name: `«Alarm ${name}» ausblenden` }))
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Rückgängig' })).at(-2)!)
+  await screen.findByRole('button', { name: /Du kommst.*Alarm A/ })
+  expect(screen.queryByRole('button', { name: /Du kommst.*Alarm B/ })).toBeNull()
+})
+
 it('the open list of running alarms keeps the two that are left of three', async () => {
   coming('A', 'B', 'C')
   render(<CrewApp />)

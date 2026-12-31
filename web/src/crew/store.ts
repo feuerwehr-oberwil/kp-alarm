@@ -117,13 +117,20 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     // one that no list has any more needs no word
     const gone = Object.keys(putAway).filter((other) => other !== id && !state.alarms.some((a) => a.id === other))
     const others = Object.entries(putAway).filter(([other]) => other !== id && !gone.includes(other))
-    putAway = Object.fromEntries(seen ? [...others, [id, seen]] : others)
+    putAway = Object.fromEntries([...others, [id, seen]])
     set({})
     if (!mark || !ours()) return
     for (const other of gone) void idbDel(PUT_AWAY + other)
     void (seen ? idbSet(PUT_AWAY + id, { signIn: mark, id, latest: seen.latest, answer: seen.answer } satisfies KeptAway) : idbDel(PUT_AWAY + id))
   }
-  const readAway = async () => (await Promise.all((await idbKeys(PUT_AWAY) ?? []).map((key) => idbGet<KeptAway>(key)))).filter((a) => a !== null)
+  /** ⚠️ Nothing waits for it: an alarm must show at once, also when the device is slow. */
+  async function readAway() {
+    const mine = session, as = mark
+    const kept = await Promise.all((await idbKeys(PUT_AWAY) ?? []).map((key) => idbGet<KeptAway>(key)))
+    // what was tapped meanwhile is newer
+    if (mine === session) putAway = { ...Object.fromEntries(kept.flatMap((a) => (a && a.signIn === as ? [[a.id, a] as const] : []))), ...putAway }
+    if (mine === session && state.ready) set({})
+  }
   const dropAway = async () => { await Promise.all((await idbKeys(PUT_AWAY) ?? []).map(idbDel)) }
 
   /** The queue as the device has it, also what another tab put there. The last word per alarm counts. */
@@ -335,10 +342,10 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     mark = signInMark()
     if (mark === ENDING) return set({ ready: true, out: true, ending: true })
     const mine = session
-    const [kept, left, hidden] = await Promise.all([idbGet<Kept>(KEPT), phone && idbGet<Owed>(OWED), readAway()])
+    void readAway()
+    const [kept, left] = await Promise.all([idbGet<Kept>(KEPT), phone && idbGet<Owed>(OWED)])
     if (mine !== session) return
     owed = left
-    putAway = Object.fromEntries(hidden.filter((a) => a.signIn === mark).map((a) => [a.id, a]))
     if (mark && kept?.signIn === mark) {
       server = kept.alarms
       if (!phone) await readQueue(kept.me.person.id)
@@ -445,9 +452,8 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
       pending = [...pending.filter((p) => p.alarmId !== alarmId), given]
       refusedAnswers = refusedAnswers.filter((id) => id !== alarmId)
       if (!phone) unkept.add(given)
-      // who answers anew has it before them again
-      if (alarmId in putAway) setAway(alarmId, null)
-      else set({})
+      // who answers anew has it before them again, also when another tab put it away
+      setAway(alarmId, null)
       if (!phone) {
         const person = state.me?.person.id ?? ''
         if (await idbSet(entry(person, given), given)) unkept.delete(given)

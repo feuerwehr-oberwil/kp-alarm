@@ -336,8 +336,19 @@ describe('what the member\'s part knows', () => {
     const again = createCrewStore(api, null)
     await again.refresh()
     expect(again.get().alarms.map((a) => a.away)).toEqual([true, true])
+    // this tab was open before, and does not know that the other one put «a» away
+    await old.answer('a', 'coming').catch(() => undefined)
+    await vi.waitFor(async () => expect(await hidden()).toEqual(['crew.putAway.b']))
     await again.signOut()
     expect(await hidden()).toEqual([])
+  })
+
+  it('shows an alarm at once although the device does not say what was put away', async () => {
+    const all = vi.spyOn(IDBObjectStore.prototype, 'getAllKeys').mockImplementation(() => ({}) as IDBRequest<IDBValidKey[]>)
+    const store = createCrewStore(station({ me: hangs }), phonePart().part)
+    store.subscribe(() => undefined)
+    await vi.waitFor(() => expect(store.get()).toMatchObject({ ready: true, alarms: [{ id: 'a' }] }))
+    all.mockRestore()
   })
 
   it('leaves the new sign-in of another tab alone when a refusal of before comes late', async () => {
