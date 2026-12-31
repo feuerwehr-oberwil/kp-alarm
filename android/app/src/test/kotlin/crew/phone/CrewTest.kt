@@ -14,6 +14,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Process
+import android.os.SystemClock
 import android.os.UserManager
 import android.provider.Settings
 import android.util.Base64
@@ -678,20 +679,42 @@ class CrewTest {
         }
     }
 
-    @Test fun `Android ended the app in a pause, and the ring goes on where it was`() {
+    /** Android fires the timers of the further rounds that are due. */
+    private fun nextRound() = CrewReceiver().onReceive(context, Intent(CrewAlarms.ROUND).putExtra(CrewAlarms.TOKEN, CrewStore.ring(context)?.token))
+
+    @Test fun `Android ended the app in the first round, and the next round starts it again`() {
         receive(push())
-        val token = CrewStore.ringing(context)!!.token
-        play().run { pass(CrewAlarms.RING_MS + 5_000); destroy() }
-        assertEquals(token, ringing()?.let { CrewStore.ringing(context)!!.token })
+        val round = CrewAlarms.RING_MS + CrewAlarms.PAUSE_MS
+        val due = shadowOf(context.getSystemService(AlarmManager::class.java)).scheduledAlarms.map { it.triggerAtMs - SystemClock.elapsedRealtime() }
+        assertTrue("$due", round in due && 2 * round in due)
+        rang()
+        play().run { pass(30_000); nextRound(); destroy() }
+        assertFalse("the service runs already", rang())
+        pass(round - 30_000)
+        nextRound()
+        assertTrue("the second round", rang())
         val service = play()
         pass(500)
-        assertFalse("still the pause", sounds())
+        assertTrue(sounds())
+        pass(CrewAlarms.RING_MS)
+        assertFalse("its pause", sounds())
         pass(CrewAlarms.PAUSE_MS)
-        assertTrue("the second round", sounds())
-        pass(CrewAlarms.RING_MS + CrewAlarms.PAUSE_MS)
         assertTrue("the third", sounds())
         pass(CrewAlarms.RING_MS)
         assertNull("no round more", ringing())
+        nextRound()
+        assertFalse(rang())
+        service.destroy()
+    }
+
+    @Test fun `a test the phone cannot open takes no round of a real alarm`() {
+        receive(push())
+        val service = play()
+        pass(CrewAlarms.RING_MS + 5_000)
+        receive(push("test", id = "t", key = ByteArray(32)))
+        assertEquals("a", ringing())
+        pass(CrewAlarms.PAUSE_MS)
+        assertTrue("the second round", sounds())
         service.destroy()
     }
 

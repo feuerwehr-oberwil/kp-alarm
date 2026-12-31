@@ -70,9 +70,11 @@ data class CrewWord(val key: String, val body: JSONObject, val since: Long) {
  * makes the sound. [heard]: the sound was there.
  */
 data class CrewRinging(val token: String, val id: String, val rev: Long, val r: Long?, val since: Long, val until: Long, val boot: Int, val loud: Boolean = false, val heard: Boolean = false) {
-    /** The quiet between two rounds, counted back from [until]: a service that Android started again goes on in the same round. A notice
-     *  that makes the sound itself has none. */
-    fun rests(time: Long) = !loud && (until - CrewAlarms.SPARE_MS - time - 1) % (CrewAlarms.RING_MS + CrewAlarms.PAUSE_MS) >= CrewAlarms.RING_MS
+    /** The end of its last round. */
+    val over get() = until - CrewAlarms.SPARE_MS
+    /** In a round, not in the quiet between two or after the last. Counted back from the end: a service that starts again is in the same
+     *  round. A notice that makes the sound itself has no pause. */
+    fun sounds(time: Long) = time < over && (loud || (over - time - 1) % (CrewAlarms.RING_MS + CrewAlarms.PAUSE_MS) < CrewAlarms.RING_MS)
 }
 
 object CrewStore {
