@@ -80,8 +80,10 @@ final class AlarmUITests: XCTestCase {
         app.terminate()
 
         // the notice, opened by the phone's key, and the answer with the app closed
-        let notice = system.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Musterdorf, Teststrasse 37'")).firstMatch
+        // only an opened text has these words; what and where it is stays off the locked screen
+        let notice = system.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Neuer Alarm' AND label CONTAINS 'Tippen zum Antworten'")).firstMatch
         XCTAssert(notice.waitForExistence(timeout: 40), "the text was not opened")
+        XCTAssertFalse(notice.label.contains("Teststrasse"), notice.label)
         shot("4-notice")
         notice.press(forDuration: 1.5)
         XCTAssert(system.buttons["Ich komme"].waitForExistence(timeout: 10))

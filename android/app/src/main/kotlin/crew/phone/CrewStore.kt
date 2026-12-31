@@ -225,6 +225,8 @@ object CrewStore {
         open(context).edit().remove("muted").run { if (until == null) remove("mutedUntil") else putLong("mutedUntil", minOf(until, now + MUTE_MS)) }.commit()
     }
     fun muted(context: Context) = mutedUntil(context) != null
+    /** [until] by the station's clock, where the phone knows it: a phone whose clock is wrong would stay off there for longer. */
+    fun atStation(context: Context, until: Long, now: Long = System.currentTimeMillis()) = serverTime(context)?.let { it + until - now } ?: until
 
     /** The alarm volume before a ring raised it, null = not raised. On the disk: Android may end the app while it rings. */
     fun volume(context: Context) = open(context).getInt("volume", -1).takeIf { it >= 0 }

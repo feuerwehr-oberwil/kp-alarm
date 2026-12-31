@@ -347,6 +347,10 @@ final class CrewBoxTests: XCTestCase {
         XCTAssertFalse(box.registered(.init(build: 2, token: "t", muted: true, checks: [:])), "the app was updated")
         box.told(.init(token: nil, muted: false, checks: [:]))
         XCTAssertFalse(box.registered(.init(token: nil, muted: false, checks: [:])), "no token, no push")
+        let end = Date().addingTimeInterval(3600)
+        box.told(.init(token: "t", muted: true, mutedUntil: end, checks: [:]))
+        XCTAssertFalse(box.registered(loud), "on again before its end: the station has to hear it")
+        XCTAssertTrue(box.registered(loud, at: end), "over by itself, and the station knew the end")
     }
 
     /// Work that began under one sign-in ends there, also when the same person signs in again.

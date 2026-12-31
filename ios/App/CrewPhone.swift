@@ -177,7 +177,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         if let token { box.setup.token = token }
         let now = await present(), plist = Bundle.main.infoDictionary ?? [:]
         var body: [String: Any] = [
-            "platform": "ios", "push_token": now.token ?? NSNull(), "payload_key": secret.key.base64EncodedString(), "checks": now.checks, "muted": now.muted, "muted_until": now.mutedUntil.map { CrewTime.text($0) as Any } ?? NSNull(),
+            "platform": "ios", "push_token": now.token ?? NSNull(), "payload_key": secret.key.base64EncodedString(), "checks": now.checks, "muted": now.muted, "muted_until": now.mutedUntil.map { CrewTime.text(box.atStation($0)) as Any } ?? NSNull(),
             "app_version": "\(plist["CFBundleShortVersionString"] ?? "")+\(plist["CFBundleVersion"] ?? "")", "build": build, "proto": proto, "model": CrewModel.name,
         ]
         box.tells()
@@ -209,8 +209,8 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
 
     /// What the station should know of this phone now.
     private static func present() async -> CrewBox.Told {
-        let checks = await Self.checks(), setup = box.setup
-        return .init(build: build, token: setup.token, muted: setup.off(), mutedUntil: setup.off() ? setup.mutedUntil : nil, checks: checks)
+        let checks = await Self.checks(), setup = box.setup, off = setup.off()
+        return .init(build: build, token: setup.token, muted: off, mutedUntil: off ? setup.mutedUntil : nil, checks: checks)
     }
 
     /// Only where the station does not know the present state yet. After what is under way.

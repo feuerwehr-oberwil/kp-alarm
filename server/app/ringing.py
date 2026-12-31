@@ -128,6 +128,8 @@ class ThisStation:
         # One look at the phones: a phone and its owner's ``rings`` always agree.
         phones = [d for d in (await db.execute(people.live_phones())).scalars() if d.person_id in listed]
         muted = people.muted_among(phones)
+        # read together with it: a silence can end while the rest loads
+        able = sorted((d for d in phones if d.push_token and not d.off), key=lambda d: d.id)
         theirs: dict[uuid.UUID, list[Phone]] = defaultdict(list)
         for d in phones:
             theirs[d.person_id].append(d)
@@ -144,7 +146,7 @@ class ThisStation:
                 for g in await people.groups(db)
             ),
             people={str(p): rings and p not in muted for p, rings in listed.items()},
-            devices=tuple(as_device(d) for d in sorted(phones, key=lambda d: d.id) if d.push_token and not d.off),
+            devices=tuple(map(as_device, able)),
             hindered={str(p): why for p, rings in listed.items() if (why := _hindered(rings, theirs[p]))},
             answered=await _answered(db),
         )

@@ -222,7 +222,14 @@ struct CrewBox {
     /// The station confirmed it.
     func told(_ what: Told) { var now = setup; now.told = what; setup = now }
     /// Whether the station knows the phone as it is now, and can ring it.
-    func registered(_ now: Told) -> Bool { now.token != nil && setup.told == now }
+    func registered(_ now: Told, at time: Date = Date()) -> Bool {
+        var told = setup.told
+        // that silence is over by now, and the station knew its end
+        if let end = told?.mutedUntil, end <= time { told?.muted = false; told?.mutedUntil = nil }
+        return now.token != nil && told == now
+    }
+    /// The end of a silence by the station's clock, where the phone knows it: a phone whose clock is wrong would stay off there for longer.
+    func atStation(_ until: Date, now: Date = Date()) -> Date { clock?.now().map { $0.addingTimeInterval(until.timeIntervalSince(now)) } ?? until }
 
     /// A new sign-in, also of the same person: nothing of the one before stays.
     func begin(_ device: String, sound: String?, session: String? = nil) {

@@ -187,7 +187,7 @@ object CrewAlarms {
         if (ring.boot != CrewStore.boot(context) || time >= ring.over) return quiet(context, token)
         // The app ended between the answer and the end of its ring. ⚠️ An answer from before this ring does not count: a new call rings all its rounds
         val alarm = stored(context, ring)
-        if (alarm != null && (alarm.ended || CrewStore.words(context).any { it.key == "answer:${ring.id}" && it.since >= ring.since })) return quiet(context, token)
+        if (alarm != null && (alarm.ended || CrewStore.waitsSince(context, ring.id)?.let { time - it >= ring.over - RINGS_MS } == true)) return quiet(context, token)
         // the one that fired early is gone
         timers(context, ring)
         // Android ended the app meanwhile

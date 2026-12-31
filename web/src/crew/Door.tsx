@@ -15,7 +15,7 @@ import { AppRows } from '../native/AppRows'
 import { attempt, useCrew } from './context'
 import { DoorPage } from './DoorPage'
 import { byMail, LinkByMail } from './LinkByMail'
-import { appLink, inviteIn, personalLink } from './start'
+import { appLink, incomingInvite, inviteIn, personalLink } from './start'
 import s from './Crew.module.css'
 
 const StationScan = lazy(() => import('../native/StationScan').then((m) => ({ default: m.StationScan })))
@@ -54,6 +54,8 @@ export function Door({ invite, onInvite, onAlarm, onIn, onBack }: { invite: stri
     return <NoticePage title={L.title} hint={L.hint} onRetry={() => void store.refresh()} />
   }
 
+  // another link can have come in meanwhile: that one stays
+  const used = () => { if (incomingInvite() === invite) onInvite('') }
   const signIn = async () => {
     setBusy(true)
     setProblem('')
@@ -63,14 +65,14 @@ export function Door({ invite, onInvite, onAlarm, onIn, onBack }: { invite: stri
         if (!await confirmDialog({ title: C.door.waitingTitle, message: fillTemplate(C.door.waitingAsk, { n: left }), confirmLabel: C.door.waitingGo, danger: true })) return setBusy(false)
         await store.signIn(invite, true)
       }
-      onInvite('')
+      used()
       onIn()
     } catch (e) {
       setBusy(false)
       if (!(e instanceof ApiError)) return setProblem(C.failed)
       if (!isRefusedStatus(e.status)) return setProblem(phone && store.get().me ? C.door.unchanged : C.offline)
       setProblem(C.door.used)
-      onInvite('')
+      used()
       // whoever was signed in before still is, and sees their page again
       if (store.get().me) toast(C.door.used, { tone: 'fail' })
     }

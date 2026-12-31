@@ -271,7 +271,7 @@ object CrewSync {
         }
         fun say(checks: JSONObject) = ask("PUT", "devices/$phone", JSONObject().put("platform", "android").put("push_token", token!!.ifEmpty { JSONObject.NULL })
             .put("payload_key", key).put("app_version", BuildConfig.VERSION_NAME).put("build", BuildConfig.VERSION_CODE).put("proto", PROTO).put("model", model())
-            .put("checks", checks).put("muted", muted != null).put("muted_until", muted?.let(CrewStore::iso) ?: JSONObject.NULL).toString())
+            .put("checks", checks).put("muted", muted != null).put("muted_until", muted?.let { CrewStore.iso(CrewStore.atStation(context, it)) } ?: JSONObject.NULL).toString())
         // a server from before a check refuses all of it because of that one
         val reply = say(checks).let { if (it.status == 422) say(JSONObject(checks, OLDEST)) else it }
         synchronized(CrewAlarms) { if (reply.status in 200..299 && CrewStore.device(context) == phone) CrewStore.confirmed(context, "${token!!.isNotEmpty()} ${said(checks, muted)}") }

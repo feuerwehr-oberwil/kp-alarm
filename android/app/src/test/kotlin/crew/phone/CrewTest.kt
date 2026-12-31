@@ -883,6 +883,12 @@ class CrewTest {
         assertNull(CrewStore.mutedUntil(context, now + CrewStore.MUTE_MS))
     }
 
+    @Test fun `the station gets the end of a silence by its own clock`() {
+        val hour = 3600_000L
+        CrewStore.serverTime(context, now - hour)
+        assertEquals("the phone is an hour ahead", now + hour, CrewStore.atStation(context, now + 2 * hour, now))
+    }
+
     @Test fun `«Ändern» brings the answers back, and the page stays until the next one`() {
         receive(push())
         val page = Robolectric.buildActivity(CrewScreen::class.java).setup().get()

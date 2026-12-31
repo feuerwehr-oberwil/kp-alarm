@@ -33,6 +33,9 @@ export const silence = ({ phone, store }: Crew, until: number | null) => attempt
   await store.refresh()
 })
 
+/** The choice of `silences` with this index, counted from now: the list can be older. */
+export const choose = (crew: Crew, choice: number) => silence(crew, silences(Date.now())[choice].until)
+
 /** `template` with the end of the silence as `{when}`. */
 export const withEnd = (template: string, phone: CrewPhoneState, now: number) =>
   fillTemplate(template, { when: when(new Date(phone.mutedUntil ?? now).toISOString(), now) })
