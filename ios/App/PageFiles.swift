@@ -49,6 +49,11 @@ enum Cover {
         guard let shown else { return }
         // UIKit ignores it until the cover stands
         if shown.isBeingPresented { return tooLate = true }
+        // a swipe takes it away already: only if the member lets go early it is still there
+        if shown.isBeingDismissed, let swipe = shown.transitionCoordinator {
+            swipe.animate(alongsideTransition: nil, completion: { if $0.isCancelled { alarm() } })
+            return
+        }
         let closed = Self.closed
         (Self.shown, Self.closed) = (nil, nil)
         // through the page's own screen: the cover may have one over itself

@@ -1,5 +1,5 @@
 // The Termine in the member's own calendar: a subscription that stays up to date, or a file for once.
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ActionButton } from '../components/ActionButton'
 import { ListCard, ListRow } from '../components/ListRow'
 import { crewText } from '../config/copy'
@@ -22,8 +22,7 @@ export function CalendarRow() {
   const C = crewText().calendar
   const has = !!state.me?.has_calendar
   /** The one on screen, else a new one. '' = none: the member kept the old one, or the station gave none. */
-  const address = async () => {
-    if (url) return url
+  const newAddress = async () => {
     let made = ''
     const make = async (replace: boolean) => { made = (await api.newCalendar(replace)).url; setUrl(made); await store.refresh() }
     const renew = async () => !alarmAsks() && confirmDialog({ title: C.renewTitle, message: C.renewAsk, confirmLabel: C.renew })
@@ -38,6 +37,9 @@ export function CalendarRow() {
     // the refresh can find out that the sign-in is over
     return store.get().me ? made : ''
   }
+  // one for both buttons: a second request would end the address of the first
+  const making = useRef<Promise<string>>(null)
+  const address = async () => url || await (making.current ??= newAddress().finally(() => { making.current = null }))
   const subscribe = async () => {
     const at = await address()
     if (at && !alarmAsks()) location.assign(at.replace(/^https?:/, 'webcal:'))
@@ -70,6 +72,8 @@ export function CalendarRow() {
 }
 
 const DAY_MS = 86_400_000
+/** A whole day can come with the same midnight as start and end. */
+export const endOf = ({ start, end, all_day }: CrewEvent) => Math.max(Date.parse(end), all_day ? Date.parse(start) + DAY_MS : 0)
 /** One Termin: an app opens the form of the phone's calendar, a browser gets a file. */
 export async function addToCalendar({ api, phone }: Pick<Crew, 'api' | 'phone'>, event: CrewEvent): Promise<void> {
   const { title, place, note, text, start, end, all_day: allDay } = event

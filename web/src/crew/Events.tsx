@@ -11,7 +11,7 @@ import type { CrewEvent } from './types'
 import { attempt, useCrew } from './context'
 import { CrewPage } from './CrewPage'
 import { NotLoaded } from './NotLoaded'
-import { addToCalendar, CalendarRow } from './OwnCalendar'
+import { addToCalendar, CalendarRow, endOf } from './OwnCalendar'
 import { eventDay, eventLine } from './words'
 import { useFetched } from './useFetched'
 import s from './Crew.module.css'
@@ -23,7 +23,7 @@ export function EventRow({ event }: { event: CrewEvent }) {
   const [open, setOpen] = useState(false)
   const C = crewText().events
   const day = eventDay(event.start, state.now)
-  const comes = !event.cancelled && Date.parse(event.end) > state.now
+  const comes = !event.cancelled && endOf(event) > state.now
   const more = !!event.text || event.attachments.length > 0 || comes
   return (
     <>

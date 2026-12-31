@@ -107,7 +107,8 @@ function Screens() {
     if (onIphone()) void phone?.alarmAsks({ asks: !!asks }).catch(() => undefined)
     if (asks) { clearOverlays(); endSlide() }
   }, [asks, phone])
-  const go = (next: Page) => slide(next === 'home' || page === 'area' ? 'back' : 'on', () => setPage(next))
+  // a notice that was tapped meanwhile has opened another page: that one stays
+  const go = (next: Page) => slide(next === 'home' || page === 'area' ? 'back' : 'on', () => setPage((now) => (now === page ? next : now)))
   const closeArea = () => { setDrawn(false); go('settings') }
   // ⚠️ only a touch proves that somebody sees the alarm: its ring ends with it, and no repeat rings any more. An alarm
   // that comes to an open page lies there perhaps without anybody
@@ -122,7 +123,7 @@ function Screens() {
   }
   const leave = async () => {
     if (alarm) {
-      const show = () => { setAside((old) => [...old, alarm.id]); setLooking(null) }
+      const show = () => { setAside((old) => [...old, alarm.id]); setLooking((now) => (now === alarm.id ? null : now)) }
       return waiting.includes(alarm) ? show() : slide('back', show)
     }
     if (page !== 'area') return go('home')

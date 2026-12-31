@@ -31,6 +31,7 @@ afterEach(cleanup)
 it('makes one address and copies the same one again', async () => {
   show(false)
   tap('Adresse kopieren')
+  tap('Kalender abonnieren')
   await screen.findByText(/geheim\.ics/)
   await waitFor(() => expect(copied).toHaveBeenCalledOnce())
   tap('Adresse kopieren')

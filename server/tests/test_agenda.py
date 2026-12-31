@@ -253,10 +253,13 @@ async def test_two_devices_do_not_end_each_others_calendar_address(crew, db):
 
 async def test_a_member_takes_their_termine_as_a_file(client, db, tmp_path, monkeypatch):
     anna, beat = [await sign_in(db, await person(db, f"Muster {n}", str(i))) for i, n in ((1, "Anna"), (2, "Beat"))]
+    today = datetime.now(ZURICH).replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
     events = [
         _event("da", "1", notes=[{"external_id": "1", "text": "Fahrerin"}]),
         _event("ab", "1", cancelled=True),
         _event("vorbei", "1", days=-3),
+        _event("eben", "1", days=-0.09),
+        _event("heute", "1", start=today, end=today, all_day=True),
         _event("fremd", "2"),
     ]
     configure(monkeypatch, station_index_url=publish(tmp_path, agenda=events))
@@ -264,7 +267,7 @@ async def test_a_member_takes_their_termine_as_a_file(client, db, tmp_path, monk
 
     r = await anna.get("/api/crew/events.ics")
     assert r.headers["content-type"].startswith("text/calendar")
-    assert re.findall("UID:(.*)\r", r.text) == ["da"] and "Fahrerin" in r.text
+    assert re.findall("UID:(.*)\r", r.text) == ["heute", "da"] and "Fahrerin" in r.text
     one = await anna.get("/api/crew/events.ics", params={"uid": "da"})
     assert re.findall("UID:(.*)\r", one.text) == ["da"]
     # not of another member, and not without a sign-in

@@ -47,7 +47,11 @@ async def my_events_file(member: CurrentMember, db: Db, uid: str | None = None) 
     events = [
         e
         for e in await agenda.of_person(db, member.person.id)
-        if (not e.cancelled and not files.day_over(e.start, e.end, now) if uid is None else e.uid == uid)
+        if (
+            not e.cancelled and not (files.day_over(e.start, e.end, now) if e.all_day else e.end <= now)
+            if uid is None
+            else e.uid == uid
+        )
     ]
     if uid is not None and not events:
         raise Refusal(status.HTTP_404_NOT_FOUND, "event_unknown", "Termin nicht gefunden")

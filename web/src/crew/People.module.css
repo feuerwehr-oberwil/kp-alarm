@@ -5,7 +5,7 @@
 
 .quiet { font-size: var(--fs-2); color: var(--ink-dim); font-variant-numeric: tabular-nums; }
 
-.top { flex-direction: row; align-items: center; gap: var(--sp-4); padding: var(--sp-4); }
+.top:global(.list-card) { flex-direction: row; align-items: center; gap: var(--sp-4); padding: var(--sp-4); }
 .top > div { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .top strong { font: var(--fw-bold) var(--fs-4)/1.25 var(--body); overflow-wrap: anywhere; }
 .top .quiet { display: flex; align-items: center; gap: 8px; }
