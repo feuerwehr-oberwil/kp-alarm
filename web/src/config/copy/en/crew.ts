@@ -134,7 +134,6 @@ export const crewCopy: Localizable<CrewCopy> = {
       manual: 'Set by you',
       manualUntil: 'Until {when}',
       absence: 'Planned, until {when}',
-      default: 'As long as you say nothing else',
       ahead: 'Away from {from} to {to}',
       aheadDay: 'Away on {from}',
       choice: 'Your status',
@@ -163,6 +162,7 @@ export const crewCopy: Localizable<CrewCopy> = {
       order: 'The end must be after the beginning.',
       saved: 'Absence planned',
       note: 'Real alarms always ring, also while you are away.',
+      still: 'Real alarms still ring.',
     },
     alarm: {
       alarmGroups: 'Alarm groups · available / total',
@@ -196,6 +196,7 @@ export const crewCopy: Localizable<CrewCopy> = {
       endTitle: 'End the alarm for everybody?',
       endAsk: 'No phone rings for it after that.',
       reopened: 'Not ended: the alarm has changed. Please look at it again.',
+      notSent: 'Not sent yet.',
       unsent: 'The phone keeps trying.',
       unsentBrowser: 'Leave this page open.',
       refused: 'The fire brigade did not accept your answer. Please answer again.',

@@ -64,6 +64,8 @@ export function Home({ onOpen, onAlarm, onPhone, onOrder }: { onOpen: (page: Pag
     await attempt(() => store.changeStatus(() => comeBack(api, status, state.phone?.checks.location ? state.phone.area : undefined)))
     setSaying(false)
   }
+  // while away it says what still rings. ⚠️ only where this phone does ring
+  const line = [statusLine(status, !!area.data?.own, now), !status.available && RINGING.includes(ready.is) && C.away.still].filter(Boolean).join('. ')
   const word = <><Icon id={RINGING.includes(ready.is) ? 'bell' : 'bell-off'} />{pillWord(ready)}</>
 
   return (
@@ -74,7 +76,7 @@ export function Home({ onOpen, onAlarm, onPhone, onOrder }: { onOpen: (page: Pag
           <h1 className={s.name}>{me.person.name}</h1>
           <div className={s.townTools}>
             {phone
-              ? <button type="button" className={cx(s.pill, PILL[ready.is])} onClick={onPhone}>{word}<Icon id="chevron" /></button>
+              ? <button type="button" className={cx(s.pill, PILL[ready.is])} onClick={onPhone}>{word}</button>
               : <span className={cx(s.pill, PILL[ready.is])}>{word}</span>}
             <IconButton label={C.settings.title} variant="secondary" onClick={() => onOpen('settings')}><Icon id="gear" /></IconButton>
           </div>
@@ -84,8 +86,7 @@ export function Home({ onOpen, onAlarm, onPhone, onOrder }: { onOpen: (page: Pag
           <Segmented ariaLabel={C.status.choice} value={status.available} onChange={(available) => void say(available)} options={[true, false].map((is) => ({
             value: is, disabled: saying, label: <>{is === status.available && <Icon id="check" />}{is ? C.status.available : C.status.away}</>,
           }))} />
-          {/* ⚠️ «klingeln immer» only where this phone does ring */}
-          <p>{[statusLine(status, !!area.data?.own, now), RINGING.includes(ready.is) && C.away.note].filter(Boolean).join('. ')}</p>
+          {line && <p>{line}</p>}
           {soon && <Ahead absence={soon} now={now} onOpen={() => setAway(true)} />}
         </div>
       </section>

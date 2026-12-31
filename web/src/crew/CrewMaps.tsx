@@ -74,7 +74,7 @@ export function TownMap({ area, available, free }: { area: MultiPolygon; availab
     const fit = () => {
       map.resize()
       const top = part.offsetTop, bottom = map.getContainer().clientHeight - top - part.offsetHeight
-      map.fitBounds(box, { padding: { top, bottom, left: 20, right: 20 }, duration: 0 })
+      map.fitBounds(box, { padding: { top, bottom, left: 40, right: 40 }, duration: 0 })
     }
     const sizes = new ResizeObserver(fit)
     // ⚠️ words that grow move the free part without a change of its own size
