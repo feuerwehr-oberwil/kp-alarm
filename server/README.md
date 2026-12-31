@@ -202,7 +202,8 @@ it, it is a new one. So each alarm also has an `alarm_id`, which phones, answers
 for the answers by the number and get those of its last alarm. An alarm keeps the mode it began with: one of a trial
 never rings after the switch to `live`.
 
-A phone that the push service did not take is tried again until the alarm is 10 minutes old.
+A phone that the push service did not take is tried again until the alarm is 10 minutes old. So is one whose address is
+gone, when it registers a new one in this time.
 
 ## Refusals
 

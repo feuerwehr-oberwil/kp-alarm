@@ -22,6 +22,7 @@ from app.admin import auth as admin_auth
 from app.models import Alarm, Device, Receipt
 from app.sending import book
 from app.sending import sender as sending
+from app.sending.rules import TTL_S
 from app.sending.store import Store, away
 from app.sending.tables import SendAlarm, SendPush
 from tests.google import GONE
@@ -275,6 +276,44 @@ async def test_a_dead_token_goes_and_a_new_one_rings_at_once(client, google, db,
     assert google.took() == [("new", "alarm")]
     tokens = await db.execute(select(Device.id, Device.push_token).order_by(Device.id))
     assert dict(tokens.all()[:2]) == {"phone-anna": None, "phone-beat": "token-new"}
+
+
+async def test_a_phone_that_registers_after_its_push_failed_rings_then(client, google, db, monkeypatch):
+    """Its new token comes some seconds later, and the source says nothing more."""
+    google.answers = {"anna": [GONE]}
+    await put(client)
+    await google.settled()
+    assert google.took() == [("beat", "alarm")]
+    later(monkeypatch, book.LEASE_S + 1)
+    await ringing.sender().take()
+    await google.settled()
+    assert google.took() == []
+    await db.execute(update(Device).where(Device.id == "phone-anna").values(push_token="token-new"))
+    await db.commit()
+    later(monkeypatch, 60)
+    await ringing.sender().take()
+    await google.settled()
+    assert google.rings() == [("new", 1)]
+    assert await outcomes(db) == {"anna": "sent", "beat": "sent"}
+
+
+@pytest.mark.parametrize("over", ["too old", "ended"])
+async def test_a_phone_that_registers_too_late_stays_silent(client, google, db, monkeypatch, over):
+    google.answers = {"anna": [GONE]}
+    alarm = (await put(client)).json()
+    await google.settled()
+    if over == "ended":
+        await ringing.sender().end(alarm["alarm_id"], "person:x", alarm["rev"])
+        await google.settled()
+    await db.execute(update(Device).where(Device.id == "phone-anna").values(push_token="token-new"))
+    await db.commit()
+    google.messages.clear()
+    later(monkeypatch, 60 if over == "ended" else TTL_S + 1)
+    for _ in range(2):
+        await ringing.sender().take()
+        await google.settled()
+    assert google.took() == []
+    assert not await ringing.sender().store.is_due("live")  # and nothing waits any more
 
 
 async def test_a_phone_that_changes_hands_gets_nothing_for_its_old_owner(client, google, village, db, monkeypatch):

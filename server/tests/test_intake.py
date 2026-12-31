@@ -246,6 +246,24 @@ async def test_an_alarm_for_test_groups_only_is_a_test_until_a_real_code_comes(s
     assert len(google.took()) == 4
 
 
+async def test_a_tester_whose_push_was_refused_hears_the_real_one(send, google):
+    google.answers = {"dora": [(400, {})]}
+    await send(fire("RIC-T"))
+    assert google.took() == []
+    await send(fire("RIC-T", "RIC-1"))
+    assert google.rings() == [("anna", 1), ("beat", 1), ("dora", 11)]
+
+
+async def test_a_tester_whose_real_call_was_refused_is_tried_again(send, google):
+    """The test that came before does not count as the alarm."""
+    await send(fire("RIC-T"))
+    google.answers = {"dora": [(400, {})]}
+    await send(fire("RIC-T", "RIC-1"))
+    google.messages.clear()
+    await send(fire("RIC-T", "RIC-1"))
+    assert google.rings() == [("dora", 11)]
+
+
 async def test_an_empty_test_group_is_still_a_test(send, google, db):
     await set_groups(db, [group("t1", codes=["RIC-T"], kind="test"), group("g1", codes=["RIC-1"])])
     got = await send(fire("RIC-T"))

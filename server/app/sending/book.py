@@ -569,6 +569,7 @@ def due_at(one: Incident) -> float | None:
     """When `take` has something to do for this alarm."""
     times = [one.check_at] if one.check_at else []
     times += [p.until for p in one.pushes.values() if p.outcome == rules.PENDING]
+    times += [p.until for p in one.waiting_for_phones()]
     times += [at for at, _push in one.next_rings()]
     return min(times, default=None)
 
