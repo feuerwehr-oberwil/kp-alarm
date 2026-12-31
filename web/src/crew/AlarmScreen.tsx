@@ -44,7 +44,7 @@ export function AlarmScreen({ alarm, other, onOther, onSeen, onBack, onAnswer }:
   const C = crewText().alarm
   const { now } = state
   const open = isOpen(alarm, now)
-  const ask = open && (!alarm.answer || changing)
+  const ask = open && alarm.mine && (!alarm.answer || changing)
   const settled = useLate(ask, SETTLE_MS)
   const names = !ask && !alarm.test ? alarm.coming : null
 
@@ -86,7 +86,7 @@ export function AlarmScreen({ alarm, other, onOther, onSeen, onBack, onAnswer }:
           {alarm.text && alarm.text !== C.testText && <p className={s.lead}>{alarm.text}</p>}
           {alarm.test && open && <p className={s.lead}>{C.testText}</p>}
         </div>
-        {!open && <p className={s.note} role="status">{alarm.closed ? C.closedText : C.overText}</p>}
+        {!open && <p className={s.note} role="status">{alarm.closed ? C.closedText : alarm.mine ? C.overText : C.orderedOver}</p>}
         {alarm.place ? (
           <div className={cx(s.place, names && s.placeSmall)}>
             <Suspense><PlaceMap at={alarm.place} /></Suspense>
@@ -112,6 +112,7 @@ export function AlarmScreen({ alarm, other, onOther, onSeen, onBack, onAnswer }:
             {!state.reached && <p className={s.age}><Icon id="cloud-off" />{fillTemplate(state.unknown ? crewText().age.now : crewText().age.offline, { when: when(new Date(state.at).toISOString(), now) })}</p>}
           </div>
         )}
+        {!alarm.mine && <p className={s.note}>{C.orderedText}</p>}
         {ask ? (
           alarm.test ? <button type="button" className={cx(s.answer, s.coming)} disabled={!settled} onClick={() => answer('coming')}>{C.testAnswer}</button> : (
             <>

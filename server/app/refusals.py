@@ -31,6 +31,7 @@ Code = Literal[
     "no_home_area",
     "no_mail",
     "nobody",
+    "nobody_available",
     "not_a_choice",
     "not_sent",
     "officers_only",

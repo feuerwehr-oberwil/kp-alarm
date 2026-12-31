@@ -13,7 +13,10 @@ export const crewApi = {
   mailLink: (email: string) => apiPost(`${CREW}/invites/mail`, { email }),
   signOut: () => apiDelete(`${CREW}/session`),
   me: () => apiGet<Me>(`${CREW}/me`),
-  alarms: () => apiGet<ServerAlarm[]>(`${CREW}/alarms`),
+  /** With those that this officer ordered and did not get (`mine` false). */
+  alarms: () => apiGet<ServerAlarm[]>(`${CREW}/alarms?ordered=true`),
+  orderForm: () => apiGet<Wire<'DispatchFormOut'>>(`${CREW}/dispatch`),
+  order: (body: Wire<'DispatchIn'>) => apiPost<Wire<'DispatchOut'>>(`${CREW}/dispatch`, body),
   endAlarm: (alarm: string, rev: number) => apiPost<ServerAlarm>(`${CREW}/alarms/${id(alarm)}/end`, { rev }),
   answer: (alarm: string, body: AnswerIn) => apiPut<ServerAlarm>(`${CREW}/alarms/${id(alarm)}/answer`, body),
   /** ⚠️ Only a sender that is live rings; in another mode it refuses, and nothing goes out. */

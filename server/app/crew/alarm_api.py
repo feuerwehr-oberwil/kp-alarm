@@ -3,8 +3,9 @@
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, Path, Response, status
+from fastapi import APIRouter, Cookie, Depends, Header, Path, Response, status
 from pydantic import Field
+from sqlalchemy.exc import SQLAlchemyError
 
 from .. import ringing
 from ..db import Db
@@ -12,13 +13,16 @@ from ..limits import Limiter
 from ..refusals import Refusal
 from ..settings import settings
 from . import alarms, availability, devices
-from .auth import CurrentMember, Member, get_officer
+from .auth import CurrentMember, Member, Officer, get_member, get_officer
 from .schemas import (
     AbsenceIn,
     AlarmOut,
     AnswerIn,
     AvailabilityOut,
     DeviceId,
+    DispatchFormOut,
+    DispatchIn,
+    DispatchOut,
     EndIn,
     ExpectedMode,
     HomeAreaOut,
@@ -38,8 +42,10 @@ test_limiter = Limiter(3, 1 / 20)
 
 
 @router.get("/alarms", response_model=list[AlarmOut])
-async def my_alarms(member: CurrentMember, db: Db) -> list[AlarmOut]:
-    return await alarms.of_member(db, member)
+async def my_alarms(member: CurrentMember, db: Db, ordered: bool = False) -> list[AlarmOut]:
+    """``ordered``: also those that this officer ordered and did not get (``mine`` false). ⚠️ Only when it is asked for:
+    an older page asks for an answer to every alarm of this list."""
+    return await alarms.of_member(db, member, ordered=ordered)
 
 
 @router.get("/alarms/{alarm_id}", response_model=AlarmOut)
@@ -56,14 +62,32 @@ async def put_answer(alarm_id: AlarmId, body: AnswerIn, member: CurrentMember, d
 
 
 @router.post("/alarms/{alarm_id}/end", response_model=AlarmOut)
-async def end_alarm(
-    alarm_id: AlarmId, body: EndIn, officer: Annotated[Member, Depends(get_officer)], db: Db
-) -> AlarmOut:
-    """An officer ends an alarm that they got: phones say so without a tone, and nobody rings for it any more. A
+async def end_alarm(alarm_id: AlarmId, body: EndIn, officer: Officer, db: Db) -> AlarmOut:
+    """An officer ends an alarm that they got or ordered: phones say so without a tone, and nobody rings for it any more. A
     further group opens it again: then a repeat of this call answers 409 ``alarm_reopened``. An answer that comes later still counts."""
-    await alarms.require_own(db, officer, alarm_id)
+    await alarms.require_seen(db, officer, alarm_id)
     await ringing.end(alarm_id, officer.person.id, body.rev)
     return await alarms.one_of_member(db, officer, alarm_id)
+
+
+async def _who_orders(db: Db, response: Response, crew_session: Annotated[str | None, Cookie()] = None) -> Member:
+    try:
+        return await get_officer(await get_member(db, response, crew_session), db)
+    except (SQLAlchemyError, OSError, TimeoutError) as e:
+        raise ringing.unknown() from e
+
+
+@router.get("/dispatch", response_model=DispatchFormOut)
+async def dispatch_form(_officer: Officer, db: Db) -> DispatchFormOut:
+    """Whom an officer can alarm, with the phones and the availability of now."""
+    return await ringing.form(db)
+
+
+@router.post("/dispatch", response_model=DispatchOut)
+async def dispatch(body: DispatchIn, officer: Annotated[Member, Depends(_who_orders)]) -> DispatchOut:
+    """An officer rings groups or people. The same order as that of an admin: safe to repeat with the same
+    ``external_ref``."""
+    return await ringing.by_hand(body, ringing.of_person(officer.person.id))
 
 
 @router.post("/receipts", response_model=ReceiptsOut)
@@ -93,9 +117,9 @@ async def test_device(device_id: DeviceId, body: ExpectedMode, member: CurrentMe
 
 
 @router.get("/availability", response_model=AvailabilityOut)
-async def who_is_there(member: CurrentMember, db: Db) -> AvailabilityOut:
-    """Numbers per alarm group. An officer also gets the names."""
-    return await availability.overview(db, member)
+async def who_is_there(_officer: Officer, db: Db) -> AvailabilityOut:
+    """Numbers per alarm group, and the names. For officers only: the crew sees nobody's availability but its own."""
+    return await availability.overview(db)
 
 
 @router.get("/home-area", response_model=HomeAreaOut, responses={304: {"description": "Not modified"}})

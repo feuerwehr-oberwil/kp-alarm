@@ -131,6 +131,9 @@ class Settings(BaseSettings):
     accent: str = Field(default="", pattern=r"^(#[0-9a-fA-F]{6})?$")
     #: ``[longitude, latitude]``, where a map opens
     center: Center | None = None
+    #: Name of another alarm system that the station still has: whoever orders an alarm here reads that it does not
+    #: alarm with this one. Unset = no such line
+    other_alarm_system: str = Field(default="", max_length=60)
     #: where «Einsatz öffnen» leads without the app
     einsatz_url: str = ""
     #: GeoJSON; None = no automatic status until the member draws an area

@@ -4,7 +4,8 @@ phone's fence, that beats the default (available).
 What they set by hand without an end and the fence are the same strength: the newer one holds. So a
 tap counts at once, and the fence takes over when the phone next crosses it.
 
-⚠️ This never decides who rings. An alarm rings everybody the station put on the list.
+⚠️ This silences no phone: an alarm rings everybody the station put on the list. The one exception is a person who
+orders an alarm by hand for the available ones only (ringing.py · ``_away``).
 """
 
 import hashlib
@@ -107,8 +108,8 @@ async def words(
     return status_of, {p: s.available if s.source != "default" or p in phones else None for p, s in status_of.items()}
 
 
-async def overview(db: AsyncSession, member: Member) -> AvailabilityOut:
-    """Who is there. ⚠️ The names go to an officer only."""
+async def overview(db: AsyncSession) -> AvailabilityOut:
+    """Who is there. ⚠️ For an officer only."""
     roster = dict(
         (
             await db.execute(
@@ -118,7 +119,6 @@ async def overview(db: AsyncSession, member: Member) -> AvailabilityOut:
     )
     status_of, word = await words(db, list(roster))
     groups = await people.groups(db)
-    officer = any(g.officers and member.person.id in g.members for g in groups)
     counts = []
     for g in groups:
         if g.kind == "alarm":
@@ -139,7 +139,7 @@ async def overview(db: AsyncSession, member: Member) -> AvailabilityOut:
         )
         for p, name in roster.items()
     ]
-    return AvailabilityOut(groups=counts, people=named if officer else None)
+    return AvailabilityOut(groups=counts, people=named)
 
 
 def home_area_version(area: HomeArea | None) -> str | None:

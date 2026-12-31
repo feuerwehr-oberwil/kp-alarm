@@ -16,10 +16,9 @@ import { confirmDialog, toast } from '../lib/ui'
 import type { Wire } from '../lib/wire'
 import { adminApi } from './api'
 import { InviteList } from './Invites'
-import { phoneWord } from './ring'
 import { useAdmin, type Member } from './state'
 import { adminText } from './text'
-import { ago, isReached, phoneLacks, phoneSays } from './way'
+import { ago, isReached, phoneLacks, phoneSays, phoneWord } from './way'
 import s from './Admin.module.css'
 
 const TONE = { off: 'faint', muted: 'faint', ready: 'ok', shown_only: 'warn', unknown: 'warn', silent: 'err', invited: 'warn', noPhone: 'faint' } as const

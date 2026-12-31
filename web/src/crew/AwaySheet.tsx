@@ -1,5 +1,5 @@
-// «Abwesend …»: until the member is back, for a while, or planned ahead by days (./PlanAbsence).
-// ⚠️ It never stops an alarm: the sheet says so.
+// «Abwesend»: until the member is back, for a while, or planned ahead by days (./PlanAbsence).
+// ⚠️ It stops no alarm of the centre: the sheet says so.
 import { useState } from 'react'
 import { Button, IconButton } from '../components/Button'
 import { ListCard, ListRow } from '../components/ListRow'

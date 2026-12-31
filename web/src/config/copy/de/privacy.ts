@@ -21,8 +21,9 @@ export const privacy = {
       'Ein eigenes Gebiet, das du zeichnest, bleibt auf dem Telefon.',
     ] },
     { title: 'Wer es sieht', lines: [
-      'Alle Mitglieder sehen, wie viele Personen verfügbar sind und wie viele kommen.',
-      'Offiziere sehen auch die Namen, und seit wann jemand verfügbar oder abwesend ist. Die Verwaltung sieht, wer kommt und wessen Telefon klingelt.',
+      'Alle Mitglieder sehen bei einem Alarm, den sie bekommen, wie viele Personen kommen.',
+      'Offiziere sehen auch die Namen, wer verfügbar oder abwesend ist und seit wann, und wen sie alarmieren können. Die Verwaltung sieht, wer kommt, wer abwesend ist und wessen Telefon klingelt.',
+      'Wer einen Alarm von Hand auslöst, kann ihn auf die Verfügbaren beschränken. Dann klingelt dein Telefon nicht, wenn du abwesend bist.',
       'Wer eine Frage stellt, sieht, wer was geantwortet hat.',
       'Programme der Feuerwehr, zum Beispiel ein Bildschirm im Magazin, sehen es nur, wenn die Feuerwehr es ihnen erlaubt.',
       'Erstellst du eine Kalenderadresse, sieht jeder deine Termine, der sie hat, auch ohne Anmeldung. Sie gilt auch nach dem Abmelden, bis du sie abschaltest, eine neue erstellst oder die Feuerwehr dein Telefon abmeldet.',

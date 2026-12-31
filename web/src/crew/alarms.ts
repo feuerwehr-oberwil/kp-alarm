@@ -22,6 +22,8 @@ export interface CrewAlarm {
   closed: boolean
   /** ms; after it nobody waits for an answer. 0 = the station says that it is over */
   openUntil: number
+  /** false: this officer ordered it and did not get it, so it asks nothing from them */
+  mine: boolean
   answer: CrewAnswer | null
   /** the answer is on this phone only */
   unsent: boolean
@@ -45,15 +47,15 @@ const OPEN_MS = { alarm: 6 * 3_600_000, test: 10 * 60_000 }
 export const isOpen = (a: CrewAlarm, now: number) => !a.closed && now < a.openUntil
 
 /** The alarm that must be on the screen: open and without an answer, the newest first. */
-export const asking = (alarms: readonly CrewAlarm[], now: number) => alarms.filter((a) => isOpen(a, now) && !a.answer)
+export const asking = (alarms: readonly CrewAlarm[], now: number) => alarms.filter((a) => isOpen(a, now) && a.mine && !a.answer)
 
 /** So many answered alarms stand as one card. */
 const JOIN_FROM = 3
 
-/** The running alarms with an answer. ⚠️ One whose answer the station does not have yet always has its own card. A heard
+/** The running alarms that ask nothing from the member: with an answer, or only ordered by them. ⚠️ One whose answer the station does not have yet always has its own card. A heard
  *  test has nothing more to say. */
 export function answered(alarms: readonly CrewAlarm[], now: number): { single: CrewAlarm[]; joined: CrewAlarm[] } {
-  const all = alarms.filter((a) => isOpen(a, now) && a.answer && !a.test)
+  const all = alarms.filter((a) => isOpen(a, now) && (a.answer || !a.mine) && !a.test)
   const sent = all.filter((a) => !a.unsent)
   return sent.length < JOIN_FROM ? { single: all, joined: [] } : { single: all.filter((a) => a.unsent), joined: sent }
 }
@@ -75,7 +77,7 @@ export function mergeAlarms(station: StationWord, phone: readonly CrewPhoneAlarm
     const kept = given ?? (waiting && own !== s?.my_answer ? own : undefined)
     const test = s?.kind === 'test' || p?.kind === 'test'
     // the last word counts so long when the station is out of reach since
-    const from = s && station.open.has(s.id) ? station.at : ahead ? Date.parse(p.received_at) : null
+    const from = s && (station.open.has(s.id) || (s.mine === false && s.open)) ? station.at : ahead ? Date.parse(p.received_at) : null
     return {
       id: text.id,
       rev: s?.rev ?? null,
@@ -86,6 +88,7 @@ export function mergeAlarms(station: StationWord, phone: readonly CrewPhoneAlarm
       place: text.lat !== null && text.lng !== null ? [text.lng, text.lat] : null,
       at: s?.dispatched_at ?? p?.received_at ?? '',
       closed: ahead ? p.kind === 'ended' : !!s?.closed_at,
+      mine: s?.mine ?? true,
       answer: kept ?? s?.my_answer ?? own ?? null,
       unsent: !!kept,
       refused: no,

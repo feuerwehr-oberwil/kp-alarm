@@ -1,0 +1,146 @@
+// An alarm by hand: groups or people of the station's list. ⚠️ The one form of the admin page and of the officers; it
+// takes no part of the admin page along.
+import { useState } from 'react'
+import { brand } from '../config/brand'
+import { Button } from '../components/Button'
+import { Chip } from '../components/Chip'
+import { ListCard, ListRow } from '../components/ListRow'
+import { SearchField } from '../components/SearchField'
+import { Segmented } from '../components/Segmented'
+import { crewText } from '../config/copy'
+import { ApiError } from '../lib/api'
+import { cx } from '../lib/cx'
+import { fillTemplate } from '../lib/format'
+import { Icon } from '../lib/icons'
+import { Sheet } from '../lib/overlays'
+import { finder } from '../lib/search'
+import { confirmDialog } from '../lib/ui'
+import type { Wire } from '../lib/wire'
+import { keepDraft, keptDraft, reach, ringsAnew, sendOrder, type Candidate, type Draft, type Mode, type Order, type OrderText, type Post } from './ring'
+import { leftOut, phoneCount, silence } from './words'
+import s from './Ring.module.css'
+
+const HITS = 5
+
+/** An order that went out. */
+export interface Sent { id: string; title: string; address: string; kind: 'alarm' | 'test'; order: Order }
+
+export function RingForm({ test = false, title: heading, people: all, groups, mode: shown, otherSystem, post, askMode, onSent, onClose }: {
+  /** rings the same, but the phones show a test. It starts with the groups that the station keeps for tests. */
+  test?: boolean
+  title: string
+  people: readonly Candidate[]
+  groups: readonly Wire<'TargetGroup'>[]
+  mode: Mode
+  /** another alarm system that does not alarm with this one; empty = there is none */
+  otherSystem: string
+  post: Post
+  /** the server's mode of now */
+  askMode: () => Promise<Mode>
+  onSent: (sent: Sent) => void
+  onClose: () => void
+}) {
+  const C = crewText().ring
+  const slot = test ? 'test' : 'alarm'
+  const empty = (): Draft => ({ to: test ? groups.filter((g) => g.kind === 'test').map((g) => g.key) : [], people: [], availableOnly: false, title: test ? C.testTitle : '', address: '', note: test ? C.testText : '' })
+  const [kept, setKept] = useState(() => keptDraft(slot))
+  const [draft, setDraft] = useState<Draft>(() => kept ?? empty())
+  const { to, people, title, address, note } = draft
+  // an order without a group has nobody to leave out
+  const availableOnly = draft.availableOnly && to.length > 0
+  const keep = (next: Draft) => keepDraft(slot, JSON.stringify(next) === JSON.stringify(empty()) ? null : next)
+  const [typed, setTyped] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  /** learned from a refused order; newer than the page's */
+  const [present, setPresent] = useState<Mode | null>(null)
+  const change = (patch: Partial<Draft>) => {
+    const next = { ...draft, ...patch }
+    setDraft(next)
+    // at once: an alarm that comes can take the form away without a close
+    keep(next)
+    setError('')
+  }
+
+  const fits = finder(typed)
+  const hits = typed.trim() ? all.filter((m) => !people.includes(m.person_id) && fits(m.name)).slice(0, HITS) : []
+  const chosen = { groups: to, people }
+  const { phones, withoutPhone, off, away } = reach(all, { ...chosen, available_only: availableOnly })
+  const groupNames = groups.filter((g) => to.includes(g.key)).map((g) => g.name).join(', ')
+  const names = [availableOnly ? fillTemplate(C.availableOf, { groups: groupNames }) : groupNames, ...all.filter((m) => people.includes(m.person_id)).map((m) => m.name)].filter(Boolean).join(', ')
+  const left = leftOut(withoutPhone, off, away)
+  const drop = () => { keepDraft(slot, null); setKept(null); setDraft(empty()) }
+  const mode = present ?? shown
+  /** the way out when nobody of the groups is available */
+  const nobodyHere = availableOnly && !phones && away > 0
+
+  const ring = async () => {
+    const text: OrderText = { kind: slot, title: title.trim(), address: address.trim(), text: note.trim(), group_keys: [...to], person_ids: [...people], ...(availableOnly && { available_only: true }) }
+    let now = mode, changed = false
+    for (;;) {
+      const anew = ringsAnew(text)
+      if (!await confirmDialog({
+        title: fillTemplate(test ? C.askTest : C.ask, { to: names }), lead: [phoneCount(phones), left].filter(Boolean).join(' · '), message: [`${[text.title, text.address].filter(Boolean).join(', ')}.`, changed && C.modeChanged, anew && C.anew, silence(now) || (test ? C.askTestText : C.askText)].filter(Boolean).join(' '), danger: true, confirmLabel: test ? C.confirmTest : C.confirm,
+      })) return
+      // the ten minutes ended while the question stood
+      if (ringsAnew(text) !== anew) continue
+      setBusy(true)
+      setError('')
+      try {
+        const { alarm_id, ...order } = await sendOrder(post, text, now)
+        keepDraft(slot, null)
+        return onSent({ id: alarm_id, title: text.title, address: text.address ?? '', kind: slot, order })
+      } catch (e) {
+        setBusy(false)
+        if (!(e instanceof ApiError)) throw e
+        // the server runs in another mode than the page said, and sent nothing
+        const other = e.code === 'crew_sender_mode' ? await askMode().catch(() => undefined) : undefined
+        if (!other) return setError(e.code === 'nobody_available' ? `${C.nobodyAvailable} ${C.nothingSent}` : e.code === 'unknown' ? C.unknown : e.status === 503 && now === 'off' ? C.senderOff : e.status === 0 || e.status >= 500 ? C.lost : `${C.refused} ${e.detail}`)
+        setPresent(other)
+        now = other
+        changed = true
+      }
+    }
+  }
+  const toggle = (key: string) => change({ to: to.includes(key) ? to.filter((k) => k !== key) : [...to, key] })
+  const size = (g: Wire<'TargetGroup'>) => (draft.availableOnly ? fillTemplate(C.someOf, { n: g.people - all.filter((m) => m.groups.includes(g.key) && !m.available).length, all: g.people }) : g.people)
+
+  return (
+    <Sheet open fit onClose={() => { keep(draft); onClose() }} title={heading}
+      footer={<div className={cx(s.stack, s.foot)}>
+        {/* beside the button, so that it is seen on every phone without a scroll */}
+        {mode !== 'live' ? <p className="form-warn" data-mode={mode}>{silence(mode)}</p>
+          : !test && otherSystem && <p className="form-warn">{fillTemplate(C.onlyHere, { app: brand.name, system: otherSystem })}</p>}
+        {error && <p className="form-warn" role="alert">{error}</p>}
+        <div role="status">
+          {!groups.length && !all.length ? C.noList : !to.length && !people.length ? C.pick : [nobodyHere ? !error && C.nobodyAvailable : !phones && C.nobody, left].filter(Boolean).join(' ')}
+        </div>
+        {availableOnly && (nobodyHere || !!error) && <Button block onClick={() => change({ availableOnly: false })}>{C.whole}</Button>}
+        <Button variant="danger" size="lg" block icon={<Icon id="bell" />} disabled={busy || !phones || !title.trim()} onClick={() => void ring()}>{fillTemplate(C.go, { phones: phoneCount(phones) })}</Button>
+      </div>}>
+      <div className={s.stack}>
+        {kept && <div className={s.kept}>{C.kept}<Button variant="quiet" onClick={drop}>{C.drop}</Button></div>}
+        {!test && groups.length > 0 && <div><Segmented ariaLabel={C.choice} value={draft.availableOnly} onChange={(only) => change({ availableOnly: only })} options={[{ value: false, label: C.whole }, { value: true, label: C.onlyAvailable }]} /></div>}
+        {groups.length + people.length > 0 && <div role="group" aria-label={C.groups} className={s.chips}>
+          {groups.map((g) => <Chip key={g.key} selected={to.includes(g.key)} onClick={() => toggle(g.key)}>{g.name} · {size(g)}</Chip>)}
+          {people.map((id) => {
+            const name = all.find((m) => m.person_id === id)?.name ?? id
+            return <Chip key={id} selected icon={<Icon id="close" />} aria-label={fillTemplate(C.remove, { name })} onClick={() => change({ people: people.filter((p) => p !== id) })}>{name}</Chip>
+          })}
+        </div>}
+        <SearchField value={typed} onChange={setTyped} placeholder={C.person} aria-label={C.person} />
+        {hits.length > 0 && (
+          <ListCard>{hits.map((m) => <ListRow key={m.person_id} lead={<Icon id="plus" />} title={m.name} chevron={false} onClick={() => { change({ people: [...people, m.person_id] }); setTyped('') }} />)}</ListCard>
+        )}
+        {!test && (
+          <div role="group" aria-label={C.templatesLabel} className={s.chips}>
+            {C.templates.map((t) => <Chip key={t} outlined onClick={() => change({ title: t })}>{t}</Chip>)}
+          </div>
+        )}
+        <label className="ip-field"><span>{C.subject}</span><input value={title} maxLength={200} onChange={(e) => change({ title: e.target.value })} /></label>
+        <label className="ip-field"><span>{C.address}</span><input value={address} maxLength={200} onChange={(e) => change({ address: e.target.value })} /></label>
+        <label className="ip-field"><span>{C.text}</span><textarea className="ip-textarea" rows={2} value={note} maxLength={4000} onChange={(e) => change({ note: e.target.value })} /></label>
+      </div>
+    </Sheet>
+  )
+}

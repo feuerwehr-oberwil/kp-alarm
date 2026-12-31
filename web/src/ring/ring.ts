@@ -1,34 +1,49 @@
-// Whom an alarm by hand rings, and how an order went.
+// Whom an alarm by hand rings, and how an order went. For the admin page and the officers' form.
+import { ApiError } from '../lib/api'
 import { newId } from '../lib/ids'
 import type { Wire } from '../lib/wire'
-import { adminApi } from './api'
 
-export type Member = Wire<'MemberOut'>
+/** Somebody the form can alarm. */
+export type Candidate = Wire<'TargetPerson'>
 
-export interface Chosen { groups: readonly string[]; people: readonly string[] }
+export interface Chosen { groups: readonly string[]; people: readonly string[]; available_only?: boolean }
 
-/** What the list says about a person's phones; the best one counts. */
-export function phoneWord(m: Member) {
-  if (!m.phone_state) return m.invite_open_until ? 'invited' : 'noPhone'
-  return !m.rings ? 'off' : m.muted ? 'muted' : m.phone_state
-}
-
-/** A forecast before the server is asked: the phones that are registered and not muted, and how many
- *  people are left out (no phone, or not switched on for alarms, by the station or by themselves). */
-export function reach(members: readonly Member[], chosen: Chosen) {
-  const meant = members.filter((m) => chosen.people.includes(m.person_id) || m.groups.some((g) => chosen.groups.includes(g)))
-  const on = meant.filter((m) => m.rings && !m.muted)
-  const phones = on.map((m) => m.devices.filter((d) => d.registered && !d.muted).length)
+/** A forecast before the server is asked: the phones that ring, how many people are left out because they have no
+ *  phone or are not switched on for alarms (by the station or by themselves), and how many as away. ⚠️ Whom the order
+ *  names is never left out as away. */
+export function reach(all: readonly Candidate[], chosen: Chosen) {
+  const meant = all.filter((m) => chosen.people.includes(m.person_id) || m.groups.some((g) => chosen.groups.includes(g)))
+  const away = meant.filter((m) => chosen.available_only && !m.available && !chosen.people.includes(m.person_id))
+  const called = meant.filter((m) => !away.includes(m))
+  const on = called.filter((m) => m.rings)
   return {
-    phones: phones.reduce((a, n) => a + n, 0),
-    withoutPhone: phones.filter((n) => n === 0).length,
-    off: meant.length - on.length,
+    phones: on.reduce((n, m) => n + m.phones, 0),
+    withoutPhone: on.filter((m) => !m.phones).length,
+    off: called.length - on.length,
+    away: away.filter((m) => m.rings).length,
   }
 }
 
-export type Mode = Wire<'AdminOut'>['mode']
+export type Mode = Wire<'DispatchIn'>['expected_mode']
 export type OrderText = Omit<Wire<'DispatchIn'>, 'external_ref' | 'expected_mode'>
 export type Order = Omit<Wire<'DispatchOut'>, 'alarm_id'>
+export type Post = (body: Wire<'DispatchIn'>) => Promise<Wire<'DispatchOut'>>
+
+export interface Draft { to: readonly string[]; people: readonly string[]; availableOnly: boolean; title: string; address: string; note: string }
+/** How long a form that was closed before it was sent keeps its words. */
+const DRAFT_MS = 10 * 60_000
+/** Only in this page's memory. */
+const drafts: { alarm?: Draft & { at: number }; test?: Draft & { at: number } } = {}
+export function keptDraft(slot: 'alarm' | 'test'): Draft | null {
+  const kept = drafts[slot]
+  if (!kept || Date.now() - kept.at >= DRAFT_MS) return null
+  const { at: _, ...draft } = kept
+  return draft
+}
+export function keepDraft(slot: 'alarm' | 'test', draft: Draft | null) {
+  if (draft) drafts[slot] = { ...draft, at: Date.now() }
+  else delete drafts[slot]
+}
 
 /** How long the same order counts as a retry; later it is a new alarm that must ring. */
 const RETRY_MS = 10 * 60_000
@@ -68,14 +83,18 @@ const underWay = new Map<string, Promise<Wire<'DispatchOut'>>>()
 
 /** ⚠️ One reference per order until the server answered, also when the sheet was closed or the page loaded again
  *  in between: the same order again rings nobody twice, and one that is still under way is not sent a second time. */
-export function sendOrder(text: OrderText, expected_mode: Mode): Promise<Wire<'DispatchOut'>> {
+export function sendOrder(post: Post, text: OrderText, expected_mode: Mode): Promise<Wire<'DispatchOut'>> {
   const key = orderKey(text), running = underWay.get(key)
   if (running) return running
   const before = unanswered()[key]
   const order = before && !isOld(before) ? before : { ref: newId(), at: Date.now() }
   note(key, order)
-  const sent = adminApi.ring({ ...text, external_ref: order.ref, expected_mode })
-    .then((said) => { note(key, null); return said })
+  const sent = post({ ...text, external_ref: order.ref, expected_mode })
+    .then((said) => { note(key, null); return said }, (e: unknown) => {
+      // the server looked for this reference first: nothing was ever sent under it
+      if (e instanceof ApiError && e.code === 'nobody_available') note(key, null)
+      throw e
+    })
     .finally(() => { underWay.delete(key) })
   underWay.set(key, sent)
   return sent
@@ -85,4 +104,12 @@ export function sendOrder(text: OrderText, expected_mode: Mode): Promise<Wire<'D
 export function outcomeKey(r: Pick<Order, 'mode' | 'outcome' | 'repeated'>): 'notLive' | 'again' | 'none' | 'partial' | 'all' {
   if (r.mode !== 'live') return 'notLive'
   return r.repeated && r.outcome !== 'none' ? 'again' : r.outcome
+}
+
+/** For the end of a sign-in: the next member on this phone reads nothing of it. */
+export function forgetOrders() {
+  keepDraft('alarm', null)
+  keepDraft('test', null)
+  here = {}
+  try { localStorage.removeItem(UNANSWERED) } catch { /* nothing is kept there */ }
 }

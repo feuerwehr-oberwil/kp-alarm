@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ApiError, apiGet, apiPost } from '../lib/api'
 import { confirmDialog } from '../lib/ui'
-import type { Mode } from './ring'
+import { keepDraft, type Mode } from '../ring/ring'
 import { RingSheet, WhoComes, type Shown } from './RingSheet'
 import { AdminContext, type Admin } from './state'
 
@@ -15,8 +15,8 @@ const data = {
   me: { mode: 'live' },
   groups: [{ key: 'g1', name: 'Gruppe 1', short: null, kind: 'alarm', people: 2 }],
   people: [
-    { person_id: 'a', name: 'Muster Anna', groups: ['g1'], rings: true, devices: [phone] },
-    { person_id: 'b', name: 'Beispiel Beat', groups: ['g1'], rings: true, devices: [] },
+    { person_id: 'a', name: 'Muster Anna', groups: ['g1'], rings: true, available: true, devices: [phone] },
+    { person_id: 'b', name: 'Beispiel Beat', groups: ['g1'], rings: true, available: true, devices: [] },
   ],
 }
 const said = { alarm_id: 'x1', mode: 'live', phones: 1, without_phone: 1, not_on_list: 0, repeated: false, outcome: 'partial' }
@@ -38,6 +38,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks() })
 const ring = async () => fireEvent.click(await screen.findByRole('button', { name: '1 Telefon alarmieren' }))
 /** The sheet with one group and the title «Ablösung»; `address` tells the orders of two tests apart. */
 function compose(address: string, mode: Mode = 'live') {
+  keepDraft('alarm', null)
   const { unmount } = render(<AdminContext value={{ data: { ...data, me: { mode } } } as unknown as Admin}><RingSheet test={false} onShow={onShow} onClose={() => undefined} /></AdminContext>)
   fireEvent.click(screen.getByRole('button', { name: 'Gruppe 1 · 2' }))
   fireEvent.click(screen.getByRole('button', { name: 'Ablösung' }))
@@ -107,9 +108,9 @@ it('keeps that reference over a reload for ten minutes, then says that it is a n
   await screen.findByText(/innert 10 Minuten/)
   close()
   vi.resetModules()
-  const reloaded = await import('./ring')
+  const reloaded = await import('../ring/ring')
   const { external_ref, expected_mode, ...text } = sent()[0]
-  await expect(reloaded.sendOrder(text as never, 'live')).rejects.toThrow()
+  await expect(reloaded.sendOrder((body) => apiPost('', body), text as never, 'live')).rejects.toThrow()
   expect(sent()[1]).toMatchObject({ external_ref, expected_mode })
 
   const later = Date.now() + 11 * 60_000
@@ -226,4 +227,12 @@ it('ends the alarm under the title and address of the revision that it shows', a
   expect(vi.mocked(confirmDialog).mock.calls[0][0].title).toBe('Brand gross, Lindenweg 9')
   // the title is asked for after the revision, so it is never the older one
   expect(vi.mocked(apiGet).mock.calls.slice(0, 2).map(([url]) => url.includes('/answers'))).toEqual([true, false])
+})
+
+it('shows who was left out as away apart from whom the alarm did not reach', async () => {
+  answersAre({ counts: { coming: 0, not_coming: 0, open: 1 }, not_rung: [{ person_id: 'b', name: 'Beispiel Beat', reason: 'away' }], people: [{ answer: null, sign: 'shown', person_id: 'a', name: 'Muster Anna' }] })
+  whoComes()
+  fireEvent.click(await screen.findByRole('button', { name: '1 abwesend, nicht alarmiert' }))
+  expect(screen.getByRole('button', { name: /Beispiel Beat/ }).textContent).toContain('abwesend')
+  expect(screen.queryByText(/nicht erreicht/)).toBeNull()
 })

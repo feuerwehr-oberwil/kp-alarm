@@ -17,8 +17,8 @@ from .sending import rules
 from .sending.rules import Incident
 
 #: ``not_on_list``: nobody on the roster had this id. ``switched_off``: the station does not ring this person, or
-#: they switched all their phones off. ``phone_does_not_ring``: by what the phone says about itself.
-Reason = Literal["rings", "not_on_list", "no_phone", "phone_does_not_ring", "switched_off", "other_group"]
+#: they switched all their phones off. ``away``: the alarm was for the available ones only. ``phone_does_not_ring``: by what the phone says about itself.
+Reason = Literal["rings", "not_on_list", "no_phone", "phone_does_not_ring", "switched_off", "other_group", "away"]
 
 
 class NamedReason(BaseModel):

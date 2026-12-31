@@ -531,6 +531,7 @@ class Sender:
         named: Sequence[str] = (),
         unknown: Sequence[Any] = (),
         by: str = "",
+        away: Sequence[str] | None = None,
     ) -> Reply:
         """An alarm, a test or a message by hand. The same `external_ref` gets the first result again
         (`repeated`), also after a restart or in another mode, and rings nobody; for other people it is
@@ -540,6 +541,8 @@ class Sender:
         `external_ref` again tells it, or sends it.
         `named`: what the caller called some of `person_ids`; a repeat is compared by that. `unknown`: whom of
         them nobody knows, for the result. `by`: who orders it, `person:<id>` or `key:<name>`.
+        `away`: the order is for the available ones only, and these people of its groups are left out; whom it names
+        rings all the same. None = the whole groups. It is refused when nobody with a phone is left.
         Returns before the pushes end: `phones` ring now, and of the people it names `without_phone` have none
         and `not_on_list` are not rung by the station."""
         order = _event(
@@ -555,6 +558,7 @@ class Sender:
             named=list(named),
             unknown=list(unknown),
             by=by,
+            away=None if away is None else list(away),
         )
         arrived = time.monotonic()
         done = await self._write([order])
@@ -602,12 +606,18 @@ class Sender:
         return dict(zip((d.device_id for d in devices), await asyncio.gather(*map(one, devices)), strict=True))
 
     async def earlier(
-        self, external_ref: str, kind: str, group_keys: Sequence[str], named: Sequence[str]
+        self,
+        external_ref: str,
+        kind: str,
+        group_keys: Sequence[str],
+        named: Sequence[str],
+        *,
+        available_only: bool = False,
     ) -> Reply | None:
         """What `dispatch` answers to a repeat, without a new order; None when this reference was never taken.
         Raises when the database does not answer."""
         first = await self.store.first(rules.dispatch_id(external_ref))
-        return again(first, kind, whom(group_keys, named)) if first else None
+        return again(first, kind, whom(group_keys, named, available_only=available_only)) if first else None
 
     # -- sending ------------------------------------------------------------------------
 

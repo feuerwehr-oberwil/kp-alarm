@@ -67,6 +67,7 @@ RINGS = "rings"
 PHONE_DOES_NOT_RING = "phone_does_not_ring"
 SWITCHED_OFF = "switched_off"
 OTHER_GROUP = "other_group"
+AWAY = "away"  # the order was for the available ones only
 _GOT = (SENT, WOULD_RING)
 
 # What became of a person (`Incident.results`).
@@ -237,6 +238,9 @@ class Incident:
     result: dict[str, Any] = field(default_factory=dict)  # what the caller of an alarm by hand got
     target: list[list[str]] = field(default_factory=list)  # whom an alarm by hand names
     ordered: str = ""  # the event of an alarm by hand
+    left_out: list[str] = field(
+        default_factory=list
+    )  # people of its groups who were away, when it was for the available ones
     listed: list[str] = field(default_factory=list)  # everybody on the roster when it was decided
     hindered: dict[str, str] = field(default_factory=dict)  # `Directory.hindered` when it was decided
     seqs: dict[str, int] = field(default_factory=dict)  # source -> the newest `seq` whose content was taken
@@ -335,11 +339,13 @@ class Incident:
         at: float,
         now: float,
         device_ids: frozenset[str] = frozenset(),
+        away: frozenset[str] = frozenset(),
         opened_again: bool = False,
         memory: bool = False,
     ) -> list[Push]:
         """Ring `groups` and `people`, and the phones `device_ids` (a test of one phone, also for somebody
-        whom the station does not ring). `codes`: the names that the source has for them. `opened_again`: the alarm
+        whom the station does not ring). ⚠️ `away`: whom to leave out of `groups`, by the choice of who orders it by hand;
+        it never takes anybody out of `people`. `codes`: the names that the source has for them. `opened_again`: the alarm
         was over, so who has it hears that it goes on. `memory`: decided without the database."""
         first = not self.called or bool(set(codes) - set(self.called))
         self.called += [c for c in codes if c not in self.called]
@@ -353,7 +359,9 @@ class Incident:
                 if group.name not in names:
                     names.append(group.name)
 
-        ring = {p for p in everybody if directory.rings(p)}
+        left_out = (everybody & away) - people
+        self.left_out = sorted(left_out.union(self.left_out))
+        ring = {p for p in everybody - left_out if directory.rings(p)}
         newest = self.newest()
         if first and self.kind == ALARM:
             # Whoever got it as a test hears that it is real.
@@ -595,6 +603,8 @@ class Incident:
         """RINGS, or why this person does not ring, as it was when the alarm was decided."""
         if person_id not in self.listed:
             return NOT_ON_LIST
+        if person_id in self.left_out:
+            return AWAY
         if why := self.hindered.get(person_id):
             return why
         if person_id in self.with_phone():

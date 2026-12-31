@@ -80,7 +80,11 @@ async def close_session(admin: CurrentAdmin, response: Response, db: Db) -> None
 @router.get("/me", response_model=AdminOut)
 async def me(admin: CurrentAdmin) -> AdminOut:
     return AdminOut(
-        person_id=admin.person.id, name=admin.person.display_name, mode=settings.push_mode, trial=settings.trial
+        person_id=admin.person.id,
+        name=admin.person.display_name,
+        mode=settings.push_mode,
+        trial=settings.trial,
+        other_alarm_system=settings.other_alarm_system,
     )
 
 

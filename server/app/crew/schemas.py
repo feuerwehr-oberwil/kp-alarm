@@ -266,6 +266,8 @@ class AlarmOut(BaseModel):
     #: Key of the group the station would call next (``NEXT_GROUP``), under the same condition. A
     #: hint; None also when the station has no rule or nobody is left to call.
     next_group: str | None
+    #: False: it did not go to this member, who only ordered it. Then it asks no answer from them.
+    mine: bool = True
 
 
 class EndIn(BaseModel):
@@ -397,6 +399,8 @@ class DispatchIn(ExpectedMode):
     person_ids: list[uuid.UUID] = Field(default_factory=list, max_length=5000)
     #: People by an id of a provider. One that nobody has stops no alarm: it comes back in ``unknown``.
     identities: list[ExternalId] = Field(default_factory=list, max_length=5000)
+    #: ⚠️ Leaves out who of ``group_keys`` is away at this moment. Whom the order names rings all the same.
+    available_only: bool = False
 
     @model_validator(mode="after")
     def _somebody(self) -> "DispatchIn":
@@ -418,6 +422,8 @@ class DispatchOut(BaseModel):
     #: People it names whom the station does not ring (``rings: false``), who switched all their phones off,
     #: or whom the roster does not have.
     not_on_list: int = 0
+    #: people of its groups who were left out as away (``available_only``)
+    away: int = 0
     #: ``identities`` that nobody on the roster has
     unknown: list[ExternalId] = []
     #: this ``external_ref`` was sent before; the rest is the result of that time
@@ -426,7 +432,7 @@ class DispatchOut(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def outcome(self) -> Literal["all", "partial", "none"]:
-        """``all``: sent to everybody it names. ``partial``: not to some, see ``without_phone`` and
+        """``all``: sent to everybody it is for, so without who is ``away``. ``partial``: not to some, see ``without_phone`` and
         ``not_on_list`` and ``unknown``. ``none``: sent to nobody."""
         if self.mode != "live" or not self.phones:
             return "none"
@@ -603,6 +609,31 @@ class TargetGroup(BaseModel):
     without_phone: int
 
 
+class TargetPerson(BaseModel):
+    """Somebody whom an officer can alarm by name."""
+
+    person_id: uuid.UUID
+    name: str
+    #: keys of their groups
+    groups: list[str]
+    #: False: the station does not ring them, or they switched all their phones off
+    rings: bool
+    #: how many phones an alarm of now goes to, if they ring
+    phones: int
+    #: False: ``available_only`` leaves them out of their groups. True also for who never said a word.
+    available: bool
+
+
+class DispatchFormOut(BaseModel):
+    """What the form for an alarm by an officer shows. The order itself is decided by the server's data of then."""
+
+    mode: PushMode
+    #: ``OTHER_ALARM_SYSTEM``, empty = there is none
+    other_alarm_system: str
+    groups: list[TargetGroup]
+    people: list[TargetPerson]
+
+
 class GroupAvailability(BaseModel):
     key: str
     name: str
@@ -623,10 +654,10 @@ class PersonAvailability(BaseModel):
 
 
 class AvailabilityOut(BaseModel):
-    """Who is there: numbers per alarm group for everybody, names for officers."""
+    """Who is there, for officers: numbers per alarm group, and the names."""
 
     groups: list[GroupAvailability]
-    people: list[PersonAvailability] | None
+    people: list[PersonAvailability]
 
 
 class HomeAreaOut(BaseModel):

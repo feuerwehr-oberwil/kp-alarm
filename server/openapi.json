@@ -314,8 +314,19 @@
           "crew"
         ],
         "summary": "My Alarms",
+        "description": "``ordered``: also those that this officer ordered and did not get (``mine`` false). ⚠️ Only when it is asked for:\nan older page asks for an answer to every alarm of this list.",
         "operationId": "my_alarms_api_crew_alarms_get",
         "parameters": [
+          {
+            "name": "ordered",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Ordered"
+            }
+          },
           {
             "name": "crew_session",
             "in": "cookie",
@@ -496,7 +507,7 @@
           "crew"
         ],
         "summary": "End Alarm",
-        "description": "An officer ends an alarm that they got: phones say so without a tone, and nobody rings for it any more. A\nfurther group opens it again: then a repeat of this call answers 409 ``alarm_reopened``. An answer that comes later still counts.",
+        "description": "An officer ends an alarm that they got or ordered: phones say so without a tone, and nobody rings for it any more. A\nfurther group opens it again: then a repeat of this call answers 409 ``alarm_reopened``. An answer that comes later still counts.",
         "operationId": "end_alarm_api_crew_alarms__alarm_id__end_post",
         "parameters": [
           {
@@ -543,6 +554,114 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AlarmOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/crew/dispatch": {
+      "get": {
+        "tags": [
+          "crew"
+        ],
+        "summary": "Dispatch Form",
+        "description": "Whom an officer can alarm, with the phones and the availability of now.",
+        "operationId": "dispatch_form_api_crew_dispatch_get",
+        "parameters": [
+          {
+            "name": "crew_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Crew Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchFormOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "crew"
+        ],
+        "summary": "Dispatch",
+        "description": "An officer rings groups or people. The same order as that of an admin: safe to repeat with the same\n``external_ref``.",
+        "operationId": "dispatch_api_crew_dispatch_post",
+        "parameters": [
+          {
+            "name": "crew_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Crew Session"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DispatchIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DispatchOut"
                 }
               }
             }
@@ -700,7 +819,7 @@
           "crew"
         ],
         "summary": "Who Is There",
-        "description": "Numbers per alarm group. An officer also gets the names.",
+        "description": "Numbers per alarm group, and the names. For officers only: the crew sees nobody's availability but its own.",
         "operationId": "who_is_there_api_crew_availability_get",
         "parameters": [
           {
@@ -3371,6 +3490,11 @@
             "type": "boolean",
             "title": "Trial",
             "default": true
+          },
+          "other_alarm_system": {
+            "type": "string",
+            "title": "Other Alarm System",
+            "default": ""
           }
         },
         "type": "object",
@@ -3701,6 +3825,11 @@
               }
             ],
             "title": "Next Group"
+          },
+          "mine": {
+            "type": "boolean",
+            "title": "Mine",
+            "default": true
           }
         },
         "type": "object",
@@ -3998,17 +4127,10 @@
             "title": "Groups"
           },
           "people": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/PersonAvailability"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
+            "items": {
+              "$ref": "#/components/schemas/PersonAvailability"
+            },
+            "type": "array",
             "title": "People"
           }
         },
@@ -4018,7 +4140,7 @@
           "people"
         ],
         "title": "AvailabilityOut",
-        "description": "Who is there: numbers per alarm group for everybody, names for officers."
+        "description": "Who is there, for officers: numbers per alarm group, and the names."
       },
       "BrowserOut": {
         "properties": {
@@ -4268,7 +4390,8 @@
                 "no_phone",
                 "phone_does_not_ring",
                 "switched_off",
-                "other_group"
+                "other_group",
+                "away"
               ]
             },
             "type": "object",
@@ -4767,6 +4890,46 @@
         ],
         "title": "DeviceOut"
       },
+      "DispatchFormOut": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "shadow",
+              "live"
+            ],
+            "title": "Mode"
+          },
+          "other_alarm_system": {
+            "type": "string",
+            "title": "Other Alarm System"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/TargetGroup"
+            },
+            "type": "array",
+            "title": "Groups"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/TargetPerson"
+            },
+            "type": "array",
+            "title": "People"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode",
+          "other_alarm_system",
+          "groups",
+          "people"
+        ],
+        "title": "DispatchFormOut",
+        "description": "What the form for an alarm by an officer shows. The order itself is decided by the server's data of then."
+      },
       "DispatchIn": {
         "properties": {
           "expected_mode": {
@@ -4856,6 +5019,11 @@
             "type": "array",
             "maxItems": 5000,
             "title": "Identities"
+          },
+          "available_only": {
+            "type": "boolean",
+            "title": "Available Only",
+            "default": false
           }
         },
         "type": "object",
@@ -4890,6 +5058,11 @@
             "title": "Not On List",
             "default": 0
           },
+          "away": {
+            "type": "integer",
+            "title": "Away",
+            "default": 0
+          },
           "unknown": {
             "items": {
               "$ref": "#/components/schemas/ExternalId"
@@ -4911,7 +5084,7 @@
               "none"
             ],
             "title": "Outcome",
-            "description": "``all``: sent to everybody it names. ``partial``: not to some, see ``without_phone`` and\n``not_on_list`` and ``unknown``. ``none``: sent to nobody.",
+            "description": "``all``: sent to everybody it is for, so without who is ``away``. ``partial``: not to some, see ``without_phone`` and\n``not_on_list`` and ``unknown``. ``none``: sent to nobody.",
             "readOnly": true
           }
         },
@@ -6288,7 +6461,8 @@
               "no_phone",
               "phone_does_not_ring",
               "switched_off",
-              "other_group"
+              "other_group",
+              "away"
             ],
             "title": "Reason"
           }
@@ -6321,7 +6495,8 @@
               "no_phone",
               "phone_does_not_ring",
               "switched_off",
-              "other_group"
+              "other_group",
+              "away"
             ],
             "title": "Reason"
           }
@@ -7487,6 +7662,49 @@
           "without_phone"
         ],
         "title": "TargetGroup"
+      },
+      "TargetPerson": {
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Person Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Groups"
+          },
+          "rings": {
+            "type": "boolean",
+            "title": "Rings"
+          },
+          "phones": {
+            "type": "integer",
+            "title": "Phones"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          }
+        },
+        "type": "object",
+        "required": [
+          "person_id",
+          "name",
+          "groups",
+          "rings",
+          "phones",
+          "available"
+        ],
+        "title": "TargetPerson",
+        "description": "Somebody whom an officer can alarm by name."
       },
       "ValidationError": {
         "properties": {

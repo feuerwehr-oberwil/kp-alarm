@@ -1,9 +1,11 @@
 // «Meine Seite»: the town with the member's status on top, then what needs them (an alarm without an answer, a
-// phone that does not ring), the answered alarms, the next Termine, the Mitteilungen, the last alarms. All of it stands
-// from the kept state at once; the line at the foot says how old it is.
+// phone that does not ring), the answered alarms, the next Termine, the Mitteilungen, the way to the past alarms and what
+// only officers do. All of it stands // from the kept state at once; the line at the foot says how old it is.
 import { lazy, Suspense, useRef, useState, type ReactNode } from 'react'
 import { Button, IconButton } from '../components/Button'
 import { ListCard, ListGroup, ListRow } from '../components/ListRow'
+import { Segmented } from '../components/Segmented'
+import { EmptyState } from '../components/EmptyState'
 import { crewText } from '../config/copy'
 import { cx } from '../lib/cx'
 import { fillTemplate } from '../lib/format'
@@ -13,7 +15,7 @@ import { onIphone } from '../lib/native/crewPhone'
 import { AwaySheet } from './AwaySheet'
 import { answered, isOpen, type CrewAlarm } from './alarms'
 import { answerLook, pastAnswer } from './answerLook'
-import { isAutomatic } from './availability'
+import { comeBack, isAutomatic } from './availability'
 import type { Page } from './CrewApp'
 import { CrewPage } from './CrewPage'
 import { attempt, useCrew, type Crew } from './context'
@@ -31,12 +33,13 @@ const TownMap = lazy(() => import('./CrewMaps').then((m) => ({ default: m.TownMa
 /** Planned absences that start within so long stand under the status. */
 const SOON_MS = 14 * 86_400_000
 
-export function Home({ onOpen, onAlarm, onPhone }: { onOpen: (page: Page) => void; onAlarm: (id: string) => void; onPhone: () => void }) {
+export function Home({ onOpen, onAlarm, onPhone, onOrder }: { onOpen: (page: Page) => void; onAlarm: (id: string) => void; onPhone: () => void; onOrder: () => void }) {
   const crew = useCrew()
   const { state, api, phone, store } = crew
   const { me, alarms, now } = state
   const area = useFetched(() => readArea(api, me?.home_area_version ?? null))
   const [away, setAway] = useState(false)
+  const [saying, setSaying] = useState(false)
   const [writing, setWriting] = useState(false)
   const free = useRef<HTMLDivElement>(null)
   const C = crewText()
@@ -45,15 +48,21 @@ export function Home({ onOpen, onAlarm, onPhone }: { onOpen: (page: Page) => voi
   const shape = area.data && watched(area.data)
   const ready = phoneReady(state, !!phone, onIphone())
   const einsatz = me.einsatz_url
-  const waiting = alarms.filter((a) => isOpen(a, now) && !a.answer)
+  const waiting = alarms.filter((a) => isOpen(a, now) && a.mine && !a.answer)
   const done = answered(alarms, now)
   const unsent = done.single.filter((a) => a.unsent), sent = done.single.filter((a) => !a.unsent)
-  const above = new Set([...waiting, ...done.single, ...done.joined])
-  const older = alarms.filter((a) => !above.has(a))
   const soon = status.absences.find((a) => Date.parse(a.from) > now && Date.parse(a.from) < now + SOON_MS)
   const old = !!phone && isOld(state.phone?.build)
   // without a shape there is no map, so the words need no more room than they have
   const bare = area.data ? !shape : !me.home_area_version
+  /** ⚠️ «Abwesend» asks until when, and an absence that was planned is not ended by one touch: both open the sheet. */
+  const say = async (available: boolean) => {
+    if (!available || status.source === 'absence') return setAway(true)
+    if (status.available) return
+    setSaying(true)
+    await attempt(async () => store.setStatus(await comeBack(api, status, state.phone?.checks.location ? state.phone.area : undefined)))
+    setSaying(false)
+  }
   const word = <><Icon id={RINGING.includes(ready.is) ? 'bell' : 'bell-off'} />{pillWord(ready)}</>
 
   return (
@@ -61,7 +70,7 @@ export function Home({ onOpen, onAlarm, onPhone }: { onOpen: (page: Page) => voi
       <section className={cx(s.town, bare && s.townBare, !status.available && s.townAway)} aria-label={C.status[status.available ? 'available' : 'away']}>
         {shape && <Suspense><TownMap area={shape} available={status.available} free={free} /></Suspense>}
         <header className={s.townHead}>
-          <strong className={s.name}>{me.person.name}</strong>
+          <h1 className={s.name}>{me.person.name}</h1>
           <div className={s.townTools}>
             {phone
               ? <button type="button" className={cx(s.pill, PILL[ready.is])} onClick={onPhone}>{word}<Icon id="chevron" /></button>
@@ -71,11 +80,11 @@ export function Home({ onOpen, onAlarm, onPhone }: { onOpen: (page: Page) => voi
         </header>
         {!bare && <div ref={free} className={s.townFree} />}
         <div className={s.townFoot}>
-          <div>
-            <h1 className={s.status}>{status.available ? C.status.available : C.status.away}</h1>
-            <p className={s.lead}>{statusLine(status, !!area.data?.own, now)}</p>
-          </div>
-          <Button variant="primary" size="lg" onClick={() => setAway(true)}>{status.available ? C.status.change : C.status.changeAway}</Button>
+          <Segmented ariaLabel={C.status.choice} value={status.available} onChange={(available) => void say(available)} options={[true, false].map((is) => ({
+            value: is, disabled: saying, label: <>{is === status.available && <Icon id="check" />}{is ? C.status.available : C.status.away}</>,
+          }))} />
+          {/* ⚠️ «klingeln immer» only where this phone does ring */}
+          <p>{[statusLine(status, !!area.data?.own, now), RINGING.includes(ready.is) && C.away.note].filter(Boolean).join('. ')}</p>
           {soon && <Ahead absence={soon} now={now} onOpen={() => setAway(true)} />}
         </div>
       </section>
@@ -96,20 +105,17 @@ export function Home({ onOpen, onAlarm, onPhone }: { onOpen: (page: Page) => voi
         <ListGroup label={C.messages.title} count={me.messages.filter((m) => !m.read).length || undefined}>
           {me.messages.length === 0 && <ListRow lead={<Icon id="mail" />} title={C.messages.none} sub={C.messages.noneSub} />}
           {me.messages.slice(0, 3).map((m) => <MessageRow key={m.id} message={m} onChanged={store.refresh} />)}
-          {me.messages.length > 0 ? <ListRow title={C.messages.all} onClick={() => onOpen('messages')} />
-            : me.officer && <ListRow title={C.messages.write} onClick={() => setWriting(true)} />}
+          {me.messages.length > 0 && <ListRow title={C.messages.all} onClick={() => onOpen('messages')} />}
         </ListGroup>
-        {(older.length > 0 || alarms.length === 0) && <ListGroup label={C.alarm.list} className={s.lastAlarms}>
-          {alarms.length === 0 && <ListRow lead={<Icon id="bell" />} title={C.alarm.none} />}
-          {older.slice(0, 5).map((a) => (
-            <ListRow key={a.id} lead={<Icon id="bell" />} title={a.test ? C.alarm.test : a.title}
-              sub={[!a.test && (pastAnswer(a) ?? C.alarm.noAnswer), when(a.at, now), !a.test && a.address].filter(Boolean).join(' · ')} onClick={() => onAlarm(a.id)} />
-          ))}
-        </ListGroup>}
-        <ListCard>
-          <ListRow lead={<Icon id="people" />} title={C.people.title} onClick={() => onOpen('people')} />
-          {me.officer && einsatz && <ListRow lead={<Icon id="map" />} title={C.einsatz} onClick={() => openEinsatz(phone, einsatz)} />}
-        </ListCard>
+        <ListCard><ListRow lead={<Icon id="clock" />} title={C.alarm.past} onClick={() => onOpen('past')} /></ListCard>
+        {me.officer && (
+          <ListGroup label={C.alarm.officers}>
+            <ListRow lead={<Icon id="bell" />} title={C.alarm.order} onClick={onOrder} />
+            <ListRow lead={<Icon id="mail" />} title={C.messages.write} onClick={() => setWriting(true)} />
+            <ListRow lead={<Icon id="people" />} title={C.people.title} onClick={() => onOpen('people')} />
+            {einsatz && <ListRow lead={<Icon id="map" />} title={C.einsatz} onClick={() => openEinsatz(phone, einsatz)} />}
+          </ListGroup>
+        )}
         <p className={s.age} role="status">
           {!state.reached && !state.unknown && <Icon id="cloud-off" />}
           {fillTemplate(state.reached || state.unknown ? C.age.now : C.age.offline, { when: when(new Date(state.at).toISOString(), now) })}
@@ -153,9 +159,9 @@ function Ahead({ absence, now, onOpen }: { absence: { from: string; to: string }
 /** A running alarm. Red means «you must answer», and nothing else. */
 function AlarmCard({ alarm, onOpen }: { alarm: CrewAlarm; onOpen: () => void }) {
   const C = crewText().alarm
-  const look = alarm.answer ? answerLook(alarm) : { icon: 'bell' as const, text: alarm.test ? C.test : C.unanswered }
+  const look = alarm.answer ? answerLook(alarm) : { icon: 'bell' as const, text: !alarm.mine ? C.ordered : alarm.test ? C.test : C.unanswered }
   return (
-    <button type="button" className={cx(s.call, !alarm.answer ? !alarm.test && s.callLive : alarm.unsent ? s.callUnsent : alarm.answer === 'coming' && s.callComing)} onClick={onOpen}>
+    <button type="button" className={cx(s.call, !alarm.answer ? alarm.mine && !alarm.test && s.callLive : alarm.unsent ? s.callUnsent : alarm.answer === 'coming' && s.callComing)} onClick={onOpen}>
       <Icon id={look.icon} />
       <span><small>{look.text}</small><strong className={s.twoLines}>{alarm.title}</strong><span className={s.twoLines}>{alarm.address}</span></span>
       <Icon id="chevron" />
@@ -177,6 +183,26 @@ export function AlarmsScreen({ onBack, onAlarm }: { onBack: () => void; onAlarm:
   return (
     <CrewPage title={fillTemplate(C.running, { n: joined.length })} onBack={onBack}>
       <div className={s.answered}>{joined.map((a) => <AlarmCard key={a.id} alarm={a} onOpen={() => onAlarm(a.id)} />)}</div>
+    </CrewPage>
+  )
+}
+
+/** «Vergangene Alarme»: all that the station and this phone still have in their lists, but for the running ones. */
+export function PastScreen({ onBack, onAlarm }: { onBack: () => void; onAlarm: (id: string) => void }) {
+  const { state: { alarms, now, reached, unknown, at } } = useCrew()
+  const past = alarms.filter((a) => !isOpen(a, now))
+  const C = crewText().alarm
+  const said = (a: CrewAlarm) => (a.test ? '' : !a.mine ? C.ordered : pastAnswer(a) ?? C.noAnswer)
+  return (
+    <CrewPage title={C.past} onBack={onBack}>
+      {!reached && <p className={s.age} role="status"><Icon id="cloud-off" />{fillTemplate(unknown ? crewText().age.now : crewText().age.offline, { when: when(new Date(at).toISOString(), now) })}</p>}
+      {past.length === 0 ? <EmptyState icon="bell" title={C.none} /> : (
+        <ListCard className={s.pastList}>
+          {past.map((a) => (
+            <ListRow key={a.id} lead={<Icon id="bell" />} title={a.test ? crewText().test.title : a.title} sub={[said(a), when(a.at, now), !a.test && a.address].filter(Boolean).join(' · ')} onClick={() => onAlarm(a.id)} />
+          ))}
+        </ListCard>
+      )}
     </CrewPage>
   )
 }

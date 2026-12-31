@@ -5,7 +5,7 @@ import { adminText } from './text'
 import { sourceName } from './way'
 import s from './Admin.module.css'
 
-const REASONS = ['phone_does_not_ring', 'no_phone', 'other_group', 'not_on_list', 'switched_off'] as const
+const REASONS = ['phone_does_not_ring', 'no_phone', 'other_group', 'not_on_list', 'switched_off', 'away'] as const
 
 /** The line that opens it: how many people only the other system addressed. */
 export function comparisonLine({ provider, people, extra }: Wire<'ComparisonOut'>): string {

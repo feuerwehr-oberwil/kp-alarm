@@ -44,10 +44,24 @@ curl -X PUT https://alarm.example.org/api/intake/alarms/2041 -H "Authorization: 
   same alarm a real one, and the testers ring again.
 - Characters that Postgres does not take are removed.
 
-An officer ends an alarm that they got with `POST /api/crew/alarms/{alarm_id}/end`, an admin any alarm with
+An officer ends an alarm that they got or ordered with `POST /api/crew/alarms/{alarm_id}/end`, an admin any alarm with
 `POST /api/admin/alarms/{alarm_id}/end`. The body `{"rev"}` names the alarm as the person saw it, so a call that is sent
 again never ends one that opened since. Phones that have it say so without a tone. The source's repeats and corrections do
 not open it again; a further code does. An answer that comes later still counts.
+
+### An alarm by hand
+
+A program orders one with `POST /api/station/dispatch`, an admin with `/api/admin/dispatch`, an officer with
+`/api/crew/dispatch`. `external_ref` names the order: the same one again gets the first result and rings nobody.
+
+`available_only` (default false) leaves out who of `group_keys` is away at that moment, by the server's own word. Whom
+the order names rings all the same, and so does who never said a word. ⚠️ It is the only thing that lets «Abwesend» keep
+a phone silent. `away` in the result counts the left out. When nobody with a phone is left, nothing is sent
+(`nobody_available`); when the availability cannot be read, neither (`not_sent`). An order by hand never rings everybody
+instead, with or without this choice.
+
+Who ordered an alarm as an officer reads and ends it also when it did not go to them: `GET /api/crew/alarms?ordered=true`
+has it too, with `mine` false.
 
 ### What a phone gets
 
@@ -145,6 +159,7 @@ All from the environment. A wrong value stops the start. Lists and objects are J
 | `PLAY_STORE_URL`, `APP_STORE_URL` | where members get the apps | no button |
 | `STATION_NAME`, `LOCALE`, `LOGO_URL`, `ACCENT`, `CENTER` | what `GET /api/config` says about the station | neutral |
 | `EINSATZ_URL` | where officers open the incident | no button |
+| `OTHER_ALARM_SYSTEM` | name of another alarm system that the station still has: the form for an alarm by hand says that it does not alarm with this one | no such line |
 | `PRIVACY_CONTACT`, `PRIVACY_HOSTING` | sentences of the privacy page: whom to ask, and where the server stands | left out |
 | `HOME_AREA` | GeoJSON (Multi)Polygon for the automatic status | none |
 | `NEXT_GROUP` | which group officers see as the next to call (`app/station/next_group.py`) | none |
@@ -222,12 +237,13 @@ Phones, `/api/crew/`:
 | `unknown_group` | 422 | unknown group |
 | `crew_sender_mode` | 409 | sending has another mode than `expected_mode`; `mode` is the one of now |
 
-Orders by hand, `/api/station/dispatch` and `/api/admin/dispatch`; also `crew_sender_mode`, `invalid`, `nobody`,
-`signed_out` (the admin's) and `too_long`:
+Orders by hand, `/api/station/dispatch`, `/api/admin/dispatch` and `/api/crew/dispatch`; also `crew_sender_mode`,
+`invalid`, `nobody`, `officers_only`, `signed_out` (not of a program) and `too_long`:
 
 | Code | Status | Meaning |
 | --- | --- | --- |
-| `crew_other_target` | 409 | this `external_ref` went to others |
+| `crew_other_target` | 409 | this `external_ref` went to others, or with another `available_only` |
+| `nobody_available` | 409 | `available_only`, and of these groups nobody with a phone is available; nothing was sent |
 | `unknown_target` | 422 | a group or person is unknown |
 | `not_sent` | 503 | the database failed; it has no order with this `external_ref`, and nothing was sent |
 | `sending_off` | 503 | sending is switched off, and there is no order with this `external_ref` |

@@ -11,7 +11,6 @@ import { mapStyle, type LngLat } from '../lib/swissMap'
 import { themeToken } from '../lib/themeToken'
 import { useNightTheme } from '../lib/useNightTheme'
 import { bounds, type Area } from './area'
-import { quietStyle } from './quietMap'
 import s from './Crew.module.css'
 
 const FILL = { position: 'absolute' as const, inset: 0 }
@@ -48,12 +47,17 @@ export function AreaMap({ area }: { area: MultiPolygon }) {
   )
 }
 
-/** The member's area behind the status: green while available, grey while away. `free` is the part of it that no words
+/** All but the area, to lay a veil over it. */
+const outsideOf = (area: MultiPolygon) => ({ type: 'Polygon' as const, coordinates: [[[-180, -85], [180, -85], [180, 85], [-180, 85], [-180, -85]], ...area.coordinates.map((p) => p[0])] })
+
+/** The member's area behind the status: green while available, grey while away. The map is clear in it, with the place
+ *  names, and pale around it. `free` is the part of it that no words
  *  cover: the area always fits in there. */
 export function TownMap({ area, available, free }: { area: MultiPolygon; available: boolean; free: RefObject<HTMLElement | null> }) {
   const [map, setMap] = useState<MapRef | null>(null)
   const night = useNightTheme()
-  const style = useMemo(() => quietStyle(night, false), [night])
+  const style = useMemo(() => mapStyle(night), [night])
+  const outside = useMemo(() => outsideOf(area), [area])
   const box = useMemo(() => boundsOf(area), [area])
   const color = available ? themeToken('--green-strong', '#0f6a37') : themeToken('--ink-faint', '#556071')
   useEffect(() => {
@@ -71,8 +75,11 @@ export function TownMap({ area, available, free }: { area: MultiPolygon; availab
   return (
     <Map ref={setMap} initialViewState={{ bounds: box }} mapStyle={style}
       locale={mapLocale()} interactive={false} attributionControl={false} style={FILL}>
+      <Source id="outside" type="geojson" data={outside}>
+        <Layer id="outside-veil" type="fill" paint={{ 'fill-color': themeToken('--map-bg', '#e9eef0'), 'fill-opacity': 0.62 }} />
+      </Source>
       <Source id="area" type="geojson" data={area}>
-        <Layer id="area-fill" type="fill" paint={{ 'fill-color': color, 'fill-opacity': 0.12 }} />
+        <Layer id="area-fill" type="fill" paint={{ 'fill-color': color, 'fill-opacity': 0.07 }} />
         <Layer id="area-line" type="line" layout={{ 'line-join': 'round' }} paint={{ 'line-color': color, 'line-width': 2.5 }} />
       </Source>
     </Map>
