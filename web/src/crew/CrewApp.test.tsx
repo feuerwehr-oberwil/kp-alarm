@@ -424,6 +424,19 @@ it('says also of an alarm that is over when its answer is not sent', async () =>
   expect(screen.getByRole('button', { name: /Alarm A/ }).textContent).toMatch(/Du kommst – noch nicht gesendet/)
 })
 
+it('an alarm that somebody just ended shows the own answer as past, on its page and in the list', async () => {
+  phone.alarms = [received('A', { answer: 'coming' })]
+  render(<CrewApp />)
+  fireEvent.click(await screen.findByRole('button', { name: /Alarm A/ }))
+  await screen.findByText('Du kommst')
+  phone.alarms = [received('A', { answer: 'coming', rev: 2, kind: 'ended' })]
+  act(() => phone.heard.alarm({ id: 'A' }))
+  await screen.findByText('Deine Antwort: Ich komme')
+  expect(screen.queryByText('Du kommst')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Zurück' }))
+  expect((await screen.findByRole('button', { name: /Alarm A/ })).textContent).toMatch(/Deine Antwort: Ich komme · /)
+})
+
 it('a phone that gives no version back still stops to watch a boundary that the station removed, after a restart too', async () => {
   await idbSet('crew.areaGiven', 'v')
   api.version = null

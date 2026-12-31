@@ -1,27 +1,18 @@
-import type { ReactNode } from 'react'
 import { words } from '../config/copy'
 import { Icon } from '../lib/icons'
 import { Button } from './Button'
 
-/** A whole page that says one thing. `onRetry` only where asking again can change the answer. */
-export function NoticePage({ warn = true, title, hint, role = 'alert', onRetry, children }: {
-  warn?: boolean
-  title: string
-  hint?: string | (string | false | null)[]
-  role?: 'alert' | 'status'
-  onRetry?: () => void
-  children?: ReactNode
-}) {
+/** A whole page that says one thing that went wrong, and asks again. */
+export function NoticePage({ title, hint, onRetry }: { title: string; hint: string; onRetry: () => void }) {
   return (
     <main className="cv-shell">
       <div className="cv-card cv-center">
-        <div className="cv-notice" role={role}>
-          {warn && <Icon id="warn" />}
+        <div className="cv-notice" role="alert">
+          <Icon id="warn" />
           <p>{title}</p>
-          {[hint].flat().map((line) => line && <p key={line} className="cv-hint">{line}</p>)}
+          <p className="cv-hint">{hint}</p>
         </div>
-        {children}
-        {onRetry && <Button onClick={onRetry}>{words().retry}</Button>}
+        <Button onClick={onRetry}>{words().retry}</Button>
       </div>
     </main>
   )

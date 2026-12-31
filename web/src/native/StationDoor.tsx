@@ -7,6 +7,8 @@ import { stationCopy as C } from '../config/copy/de/station'
 import { fillTemplate } from '../lib/format'
 import { Icon, IconSprite, type IconId } from '../lib/icons'
 import { CREW_PATH, inviteIn } from '../crew/start'
+import { DoorPage } from '../crew/DoorPage'
+import crew from '../crew/Crew.module.css'
 import { StationScan } from './StationScan'
 import { askStation, stationAddress, takeStation, type StationAnswer } from './station'
 import s from './station.module.css'
@@ -38,16 +40,9 @@ export function StationDoor() {
 
   if (step.at === 'scan') return <><IconSprite /><StationScan accepts={(text) => !!stationAddress(text)} onCode={(text) => void search(text)} onBack={() => setStep({ at: 'doors' })} onPaste={() => setStep({ at: 'type', text: '' })} /></>
   return (
-    <div className="login">
+    <>
       <IconSprite />
-      <main className="login-card">
-        <div className={s.head}>
-          <img className="login-logo" src="/icons/icon-192.png" alt="" width="44" height="44" />
-          <div>
-            <h1 className={s.title}>{step.at === 'found' ? C.found : C.title}</h1>
-            {step.at === 'doors' && <p className={s.text}>{C.intro}</p>}
-          </div>
-        </div>
+      <DoorPage title={step.at === 'found' ? C.found : C.title} text={step.at === 'doors' ? C.intro : undefined}>
         {step.at === 'doors' && (
           <div className={s.doors}>
             <Door icon="link" title={C.link} sub={C.linkSub} onClick={() => setStep({ at: 'type', text: '' })} />
@@ -66,7 +61,7 @@ export function StationDoor() {
             <Button size="lg" block onClick={() => setStep({ at: 'doors' })}>{C.back}</Button>
           </form>
         )}
-        {step.at === 'searching' && <p className={s.text} role="status">{C.searching}</p>}
+        {step.at === 'searching' && <p className={crew.lead} role="status">{C.searching}</p>}
         {step.at === 'found' && (
           <div className={s.form}>
             <div className={s.station}>
@@ -77,8 +72,8 @@ export function StationDoor() {
             <Button size="lg" block onClick={() => setStep({ at: 'doors' })}>{C.other}</Button>
           </div>
         )}
-      </main>
-    </div>
+      </DoorPage>
+    </>
   )
 }
 

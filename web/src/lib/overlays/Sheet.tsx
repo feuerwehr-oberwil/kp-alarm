@@ -1,8 +1,8 @@
-import { createContext, use, useEffect, useRef, type ReactNode, type RefObject } from 'react'
+import { createContext, use, useRef, type ReactNode, type RefObject } from 'react'
 import { Dialog } from '@base-ui/react/dialog'
 import { Icon } from '../icons'
 import { words } from '../../config/copy'
-import { keyboardLift, useKeyboardInset } from '../useKeyboardInset'
+import { keyboardLift, useFieldInSight, useKeyboardInset } from '../useKeyboardInset'
 import { useDismissGrace } from './dismissGrace'
 import { SheetGrab } from './SheetGrab'
 import { useMobileScrollLock } from './useMobileScrollLock'
@@ -62,11 +62,7 @@ export function Sheet({ open: wanted, onClose, title, ariaLabel, children, foote
   const isOpeningEcho = useDismissGrace(open)
   const popupRef = useRef<HTMLDivElement>(null)
   const backdropRef = useRef<HTMLDivElement>(null)
-  // the keys take the lower half of the sheet: the field somebody writes in stays in sight, with its label
-  useEffect(() => {
-    const field = document.activeElement
-    if (kbInset > 0 && field && popupRef.current?.contains(field)) (field.closest('label') ?? field).scrollIntoView({ block: 'nearest' })
-  }, [kbInset])
+  useFieldInSight(popupRef, kbInset)
   // every close leaves the way a phone bottom sheet came in — down (swipeDismiss · leaveBottomSheet)
   const close = () => leaveBottomSheet(popupRef.current, backdropRef.current, onClose)
   // phone bottom sheet: push it back down and it goes away (see swipeDismiss)

@@ -17,6 +17,5 @@
 /* only a long word is broken. Safari knows no length of the word, but how much stays before and after the hyphen */
 .list-row-title, h1 { hyphens: auto; hyphenate-limit-chars: 12 5 4; -webkit-hyphenate-limit-before: 5; -webkit-hyphenate-limit-after: 4; }
 
-/* A page that says one thing stands in the middle; a form in it takes the whole width. */
+/* A page that says one thing stands in the middle. */
 .cv-shell { justify-content: center; padding-top: calc(24px + env(safe-area-inset-top)); }
-.cv-center > :is(form, .list-card) { align-self: stretch; text-align: left; }

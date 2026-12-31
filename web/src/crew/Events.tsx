@@ -24,7 +24,7 @@ export function EventRow({ event }: { event: CrewEvent }) {
   return (
     <>
       <ListRow className={cx(event.cancelled && s.cancelled)} lead={<span className={s.date}><small>{day.weekday}</small><b>{day.day}</b>{day.month && <small>{day.month}</small>}</span>}
-        title={event.title} chevron={false} aria-expanded={more ? open : undefined} onClick={more ? () => setOpen(!open) : undefined}
+        title={event.title} aria-expanded={more ? open : undefined} onClick={more ? () => setOpen(!open) : undefined}
         sub={<>{event.cancelled && <strong className={s.bad}>{C.cancelled} · </strong>}{eventLine(event, state.now)}</>}>
         {event.note && <span className={s.mine}>{event.note}</span>}
       </ListRow>

@@ -8,7 +8,6 @@ import { ListCard, ListRow } from '../components/ListRow'
 import { OnOff } from '../components/Segmented'
 import { ShellLoader } from '../components/ShellLoader'
 import { crewText } from '../config/copy'
-import { cx } from '../lib/cx'
 import { fillTemplate } from '../lib/format'
 import { Icon } from '../lib/icons'
 import { Sheet } from '../lib/overlays'
@@ -20,7 +19,7 @@ import { when } from './words'
 import { useFetched } from './useFetched'
 import s from './Crew.module.css'
 
-/** Open = the whole text, and read from then on. The choices stay in sight, open or not. */
+/** Open = the whole text, and read from then on; without a text a tap only says «read». The choices stay in sight, open or not. */
 export function MessageRow({ message, onChanged, onAnswers }: { message: CrewMessage; onChanged: () => Promise<void>; onAnswers?: () => void }) {
   const { api, state } = useCrew()
   const [open, setOpen] = useState(false)
@@ -41,9 +40,9 @@ export function MessageRow({ message, onChanged, onAnswers }: { message: CrewMes
   const until = message.answer_until && fillTemplate(ended ? C.ended : C.until, { when: when(message.answer_until, now) })
   return (
     <div className={s.message}>
-      <ListRow lead={<span className={s.tile}><Icon id={message.choices.length ? 'checklist' : 'mail'} /></span>} title={message.title} chevron={false} aria-expanded={open} onClick={show}
-        className={cx(open && s.messageOpen)} sub={<><span className={s.byline}>{[message.author, when(message.created_at, now), until].filter(Boolean).join(' · ')}</span>{!open && message.text}</>}
-        end={message.read ? undefined : <span className={s.unread} />} />
+      <ListRow lead={<span className={s.tile}><Icon id={message.choices.length ? 'checklist' : 'mail'} /></span>} title={message.title} aria-expanded={message.text ? open : undefined} onClick={message.text || !message.read ? show : undefined} chevron={!!message.text}
+        sub={<><span className={s.byline}>{[message.author, when(message.created_at, now), until].filter(Boolean).join(' · ')}</span>{!open && message.text}</>}
+        endInTitle end={message.read ? undefined : <span className={s.unread} />} />
       {open && message.text && <p className={s.text}>{message.text}</p>}
       {message.choices.length > 0 && (
         <div className={s.choices}>
