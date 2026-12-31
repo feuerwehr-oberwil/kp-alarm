@@ -14,7 +14,7 @@ import UserNotifications
 class CrewPhone: CAPPlugin, CAPBridgedPlugin {
     let identifier = "CrewPhone"
     let jsName = "CrewPhone"
-    let pluginMethods: [CAPPluginMethod] = ["state", "register", "ask", "alarms", "opened", "answer", "sounds", "playSound", "stopSound", "chooseSound", "setMuted", "setAreas", "openEinsatz", "addEvent", "stop"]
+    let pluginMethods: [CAPPluginMethod] = ["state", "register", "ask", "alarms", "opened", "answer", "sounds", "playSound", "stopSound", "chooseSound", "setMuted", "setAreas", "openEinsatz", "addEvent", "alarmAsks", "stop"]
         .map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
     private static weak var current: CrewPhone?
     /// a tap that opened the app, before its page is there
@@ -468,6 +468,15 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// An alarm waits for an answer on the page (Cover).
+    @objc func alarmAsks(_ call: CAPPluginCall) {
+        let asks = call.getBool("asks") ?? false
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { Cover.alarmAsks = asks }
+            call.resolve()
+        }
+    }
+
     @objc func stop(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             MainActor.assumeIsolated { Self.stop() }
@@ -519,5 +528,7 @@ enum CrewSound {
 
 extension CrewPhone: EKEventEditViewDelegate {
     /// Saved or not, the member decides.
-    func eventEditViewController(_ controller: EKEventEditViewController, didCompleteWith action: EKEventEditViewAction) { controller.dismiss(animated: true) }
+    func eventEditViewController(_ controller: EKEventEditViewController, didCompleteWith action: EKEventEditViewAction) {
+        DispatchQueue.main.async { controller.dismiss(animated: true) }
+    }
 }

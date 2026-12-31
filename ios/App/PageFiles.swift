@@ -32,14 +32,16 @@ enum Cover {
     private static weak var shown: UIViewController?
     private static var closed: (() -> Void)?
     private static var tooLate = false
+    /// The page says so: it also learns of an alarm whose push never came.
+    static var alarmAsks = false { didSet { if alarmAsks { alarm() } } }
 
-    /// `closed`: an alarm took it away. False when something else is up already.
+    /// `closed`: an alarm took it away. False when something else is up already, or an alarm asks.
     static func show(_ cover: UIViewController, over host: UIViewController?, done: (() -> Void)? = nil, closed: (() -> Void)? = nil) -> Bool {
-        guard let host, host.presentedViewController == nil else { return false }
+        guard !alarmAsks, let host, host.presentedViewController == nil else { return false }
         (shown, Self.closed, tooLate) = (cover, closed, false)
         host.present(cover, animated: true) {
             done?()
-            if tooLate { alarm() }
+            if tooLate || alarmAsks { alarm() }
         }
         return true
     }

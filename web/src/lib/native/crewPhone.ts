@@ -90,6 +90,9 @@ export interface CrewPhonePlugin {
   /** The form of the phone's calendar for a new entry, filled in: the member saves it or not, and the app asks for no
    *  permission. Times in ms since 1970; `allDay`: both are midnight UTC of the first and of the last day. Rejects where no calendar opens. */
   addEvent(o: { title: string; place: string; notes: string; start: number; end: number; allDay: boolean }): Promise<void>
+  /** Only iPhone: an alarm waits for an answer on the page, so the calendar's form and the sheet of a file close, and none
+   *  opens until it has one. */
+  alarmAsks(o: { asks: boolean }): Promise<void>
   /** The member is out: key, alarms, queue, areas, fences and shared files go. */
   stop(): Promise<void>
   /** An alarm arrived, changed or was tapped – also the tap that started the app: the phone keeps

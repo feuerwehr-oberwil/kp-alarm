@@ -118,6 +118,7 @@ final class AlarmUITests: XCTestCase {
         """])
         sleep(45)
         shot("6c-calendar")
+        XCTAssertFalse(app.webViews.firstMatch.isHittable, "no form over the page")
         let coming = app.webViews.firstMatch.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Ich komme'")).firstMatch
         XCTAssert(coming.waitForExistence(timeout: 60), "no alarm over the calendar")
         XCTAssert(coming.isHittable, "the calendar lies over the alarm")

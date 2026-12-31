@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { setAlarmAsks } from '../lib/alarmFirst'
 import { ApiError } from '../lib/api'
 import { handOver } from '../lib/download'
 import type { CrewPhonePlugin } from '../lib/native/crewPhone'
@@ -49,6 +50,14 @@ it('ends no address that is in use without a word', async () => {
   tap('Adresse kopieren')
   await waitFor(() => expect(confirmDialog).toHaveBeenCalledTimes(2))
   expect(newCalendar.mock.calls).toEqual([[false]])
+  // no question over an alarm that came meanwhile
+  setAlarmAsks(true)
+  newCalendar.mockRejectedValueOnce(new ApiError(409, '', 'calendar_exists'))
+  tap('Adresse kopieren')
+  await waitFor(() => expect(newCalendar).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Adresse kopieren' }).disabled).toBe(false))
+  expect(confirmDialog).toHaveBeenCalledTimes(2)
+  setAlarmAsks(false)
 })
 
 it('keeps the days of the station, in every time zone of the phone', async () => {

@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { ActionButton } from '../components/ActionButton'
 import { ListCard, ListRow } from '../components/ListRow'
 import { crewText } from '../config/copy'
+import { alarmAsks } from '../lib/alarmFirst'
 import { ApiError } from '../lib/api'
 import { isAndroid } from '../lib/device'
 import { handOver } from '../lib/download'
@@ -25,7 +26,7 @@ export function CalendarRow() {
     if (url) return url
     let made = ''
     const make = async (replace: boolean) => { made = (await api.newCalendar(replace)).url; setUrl(made); await store.refresh() }
-    const renew = () => confirmDialog({ title: C.renewTitle, message: C.renewAsk, confirmLabel: C.renew })
+    const renew = async () => !alarmAsks() && confirmDialog({ title: C.renewTitle, message: C.renewAsk, confirmLabel: C.renew })
     await attempt(async () => {
       if (has) return (await renew()) && make(true)
       await make(false).catch(async (e: unknown) => {
@@ -38,7 +39,7 @@ export function CalendarRow() {
   }
   const subscribe = async () => {
     const at = await address()
-    if (at) location.assign(at.replace(/^https?:/, 'webcal:'))
+    if (at && !alarmAsks()) location.assign(at.replace(/^https?:/, 'webcal:'))
   }
   const copy = async () => {
     const at = await address()

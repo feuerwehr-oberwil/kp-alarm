@@ -1,18 +1,20 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { holdSlides, slide } from './slide'
+import { setAlarmAsks } from './alarmFirst'
+import { endSlide, slide } from './slide'
 import './swipeBack'
 
 const skipTransition = vi.fn()
 const started = vi.fn((show: () => void) => { show(); return { ready: Promise.reject(new Error('cut short')), finished: Promise.resolve(), skipTransition } })
 beforeEach(() => { Object.assign(document, { startViewTransition: started }) })
-afterEach(() => { holdSlides(false); Reflect.deleteProperty(document, 'startViewTransition'); vi.unstubAllGlobals(); started.mockClear(); skipTransition.mockClear() })
+afterEach(() => { setAlarmAsks(false); Reflect.deleteProperty(document, 'startViewTransition'); vi.unstubAllGlobals(); started.mockClear(); skipTransition.mockClear() })
 
 it('slides one way or the other, and an alarm ends it', async () => {
   const show = vi.fn()
   slide('back', show)
   expect(document.documentElement.dataset.slide).toBe('back')
-  holdSlides(true)
+  setAlarmAsks(true)
+  endSlide()
   expect(skipTransition).toHaveBeenCalledOnce()
   await vi.waitFor(() => expect(document.documentElement.dataset.slide).toBeUndefined())
   expect(show).toHaveBeenCalledOnce()

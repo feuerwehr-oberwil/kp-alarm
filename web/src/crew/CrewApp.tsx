@@ -4,8 +4,9 @@ import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { Button } from '../components/Button'
 import { later, Safely } from '../components/Later'
 import { Splash } from '../components/Splash'
-import { crewPhone } from '../lib/native/crewPhone'
-import { holdSlides, slide } from '../lib/slide'
+import { crewPhone, onIphone } from '../lib/native/crewPhone'
+import { setAlarmAsks } from '../lib/alarmFirst'
+import { endSlide, slide } from '../lib/slide'
 import { station } from '../lib/station'
 import { IconSprite } from '../lib/icons'
 import { Covered, Sheet } from '../lib/overlays'
@@ -99,7 +100,12 @@ function Screens() {
   useResumingPoll(state.ready && (!state.out || state.ending), store.refresh, { pollMs: alarms.some((a) => isOpen(a, now)) ? POLL.alarm : POLL.quiet, resumeGapMs: 1_000 })
   // ⚠️ nothing may lie over an alarm that waits for an answer
   const asks = urgent.map((a) => a.id).join()
-  useLayoutEffect(() => { holdSlides(!!asks); if (asks) clearOverlays() }, [asks])
+  useLayoutEffect(() => {
+    setAlarmAsks(!!asks)
+    // what the iPhone shows over the page. Android shows such things as another app
+    if (onIphone()) void phone?.alarmAsks({ asks: !!asks }).catch(() => undefined)
+    if (asks) { clearOverlays(); endSlide() }
+  }, [asks, phone])
   const go = (next: Page) => slide(next === 'home' || page === 'area' ? 'back' : 'on', () => setPage(next))
   const closeArea = () => { setDrawn(false); go('settings') }
   // ⚠️ only a touch proves that somebody sees the alarm: its ring ends with it, and no repeat rings any more. An alarm
