@@ -25,6 +25,7 @@ Code = Literal[
     "calendar_unknown",
     "crew_other_target",
     "crew_sender_mode",
+    "event_unknown",
     "invalid",
     "key_wrong",
     "no_consumer",

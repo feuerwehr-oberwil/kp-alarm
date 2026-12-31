@@ -1162,6 +1162,65 @@
         }
       }
     },
+    "/api/crew/events.ics": {
+      "get": {
+        "tags": [
+          "crew"
+        ],
+        "summary": "My Events File",
+        "description": "What still comes and is not cancelled, as a file to import once. With ``uid`` this one only.",
+        "operationId": "my_events_file_api_crew_events_ics_get",
+        "parameters": [
+          {
+            "name": "uid",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Uid"
+            }
+          },
+          {
+            "name": "crew_session",
+            "in": "cookie",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Crew Session"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/crew/events/{uid}/attachments/{name}": {
       "get": {
         "tags": [

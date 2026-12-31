@@ -6,6 +6,7 @@
 // the station, CrewFence watches the area, CrewBox and CrewSecrets keep.
 import AVFoundation
 import Capacitor
+import EventKitUI
 import Push
 import UserNotifications
 
@@ -13,7 +14,7 @@ import UserNotifications
 class CrewPhone: CAPPlugin, CAPBridgedPlugin {
     let identifier = "CrewPhone"
     let jsName = "CrewPhone"
-    let pluginMethods: [CAPPluginMethod] = ["state", "register", "ask", "alarms", "opened", "answer", "sounds", "playSound", "stopSound", "chooseSound", "setMuted", "setAreas", "openEinsatz", "stop"]
+    let pluginMethods: [CAPPluginMethod] = ["state", "register", "ask", "alarms", "opened", "answer", "sounds", "playSound", "stopSound", "chooseSound", "setMuted", "setAreas", "openEinsatz", "addEvent", "stop"]
         .map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
     private static weak var current: CrewPhone?
     /// a tap that opened the app, before its page is there
@@ -439,6 +440,25 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    /// The calendar's own form, filled in. It runs outside the app, so it needs no permission and shows the app nothing.
+    @objc func addEvent(_ call: CAPPluginCall) {
+        guard let title = call.getString("title"), let start = call.getDouble("start"), let end = call.getDouble("end") else { return call.reject("No event") }
+        DispatchQueue.main.async {
+            guard let host = self.bridge?.viewController, host.presentedViewController == nil else { return call.reject("Busy") }
+            let store = EKEventStore(), event = EKEvent(eventStore: store), form = EKEventEditViewController()
+            event.title = title
+            event.location = call.getString("place")
+            event.notes = call.getString("notes")
+            event.isAllDay = call.getBool("allDay") ?? false
+            event.startDate = Date(timeIntervalSince1970: start / 1000)
+            event.endDate = Date(timeIntervalSince1970: end / 1000)
+            form.eventStore = store
+            form.event = event
+            form.editViewDelegate = self
+            host.present(form, animated: true) { call.resolve() }
+        }
+    }
+
     @objc func stop(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             MainActor.assumeIsolated { Self.stop() }
@@ -486,4 +506,9 @@ enum CrewSound {
         playing.stop()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
+}
+
+extension CrewPhone: EKEventEditViewDelegate {
+    /// Saved or not, the member decides.
+    func eventEditViewController(_ controller: EKEventEditViewController, didCompleteWith action: EKEventEditViewAction) { controller.dismiss(animated: true) }
 }

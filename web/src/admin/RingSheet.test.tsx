@@ -41,6 +41,7 @@ function compose(address: string, mode: Mode = 'live') {
   keepDraft('alarm', null)
   const { unmount } = render(<AdminContext value={{ data: { ...data, me: { mode } } } as unknown as Admin}><RingSheet test={false} onShow={onShow} onClose={() => undefined} /></AdminContext>)
   fireEvent.click(screen.getByRole('button', { name: 'Gruppe 1 · 2' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Vorlagen' }))
   fireEvent.click(screen.getByRole('button', { name: 'Ablösung' }))
   fireEvent.change(screen.getByLabelText('Adresse'), { target: { value: address } })
   return unmount
@@ -66,6 +67,7 @@ it('repeats an unanswered order under its reference, and makes a new one for a c
   await ring()
   await waitFor(() => expect(sent()).toHaveLength(2))
   await waitFor(() => expect(screen.getByRole('button', { name: '1 Telefon alarmieren' })).toHaveProperty('disabled', false))
+  fireEvent.click(screen.getByRole('button', { name: 'Vorlagen' }))
   fireEvent.click(screen.getByRole('button', { name: 'Nachalarm' }))
   await ring()
   await waitFor(() => expect(sent()).toHaveLength(3))

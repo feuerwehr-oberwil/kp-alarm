@@ -3,10 +3,8 @@
 import { useState } from 'react'
 import { brand } from '../config/brand'
 import { Button } from '../components/Button'
-import { Chip } from '../components/Chip'
-import { ListCard, ListRow } from '../components/ListRow'
+import { DropField, DropRow, WriteOrPick } from '../components/DropField'
 import { SearchField } from '../components/SearchField'
-import { Segmented } from '../components/Segmented'
 import { crewText } from '../config/copy'
 import { ApiError } from '../lib/api'
 import { cx } from '../lib/cx'
@@ -50,6 +48,9 @@ export function RingForm({ test = false, title: heading, people: all, groups, mo
   const availableOnly = draft.availableOnly && to.length > 0
   const keep = (next: Draft) => keepDraft(slot, JSON.stringify(next) === JSON.stringify(empty()) ? null : next)
   const [typed, setTyped] = useState('')
+  // who gets it comes first, so an empty form shows the choice at once
+  const [open, setOpen] = useState<'to' | 'choice' | 'title' | null>(to.length || people.length ? null : 'to')
+  const fold = (field: NonNullable<typeof open>) => ({ open: open === field, onOpen: (yes: boolean) => setOpen(yes ? field : null) })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   /** learned from a refused order; newer than the page's */
@@ -68,8 +69,9 @@ export function RingForm({ test = false, title: heading, people: all, groups, mo
   const reached = (list: readonly Candidate[]) => { const r = reach(list, { ...chosen, available_only: availableOnly }); return { ...r, left: leftOut(r.withoutPhone, r.off, r.away) } }
   const { phones, away, left } = reached(all)
   const groupNames = groups.filter((g) => to.includes(g.key)).map((g) => g.name).join(', ')
-  const names = [availableOnly ? fillTemplate(C.availableOf, { groups: groupNames }) : groupNames, ...all.filter((m) => people.includes(m.person_id)).map((m) => m.name)].filter(Boolean).join(', ')
-  const drop = () => { keepDraft(slot, null); setKept(null); setDraft(empty()) }
+  const personNames = all.filter((m) => people.includes(m.person_id)).map((m) => m.name).join(', ')
+  const names = [availableOnly ? fillTemplate(C.availableOf, { groups: groupNames }) : groupNames, personNames].filter(Boolean).join(', ')
+  const drop = () => { keepDraft(slot, null); setKept(null); setDraft(empty()); setOpen(empty().to.length ? null : 'to') }
   const mode = present ?? shown
   
   const text: OrderText = { kind: slot, title: title.trim(), address: address.trim(), text: note.trim(), group_keys: [...to], person_ids: [...people], ...(availableOnly && { available_only: true }) }
@@ -117,7 +119,7 @@ export function RingForm({ test = false, title: heading, people: all, groups, mo
           : !test && otherSystem && <p className="form-warn">{fillTemplate(C.onlyHere, { app: brand.name, system: otherSystem })}</p>}
         {error && <p className="form-warn" role="alert">{error}</p>}
         <div role="status">
-          {!groups.length && !all.length ? C.noList : !to.length && !people.length ? C.pick : [nobodyHere ? !error && C.nobodyAvailable : !phones && !again && C.nobody, left].filter(Boolean).join(' ')}
+          {!groups.length && !all.length ? C.noList : !to.length && !people.length ? C.pick : phones && !text.title ? [left, crewText().messages.needTitle].filter(Boolean).join(' · ') : [nobodyHere ? !error && C.nobodyAvailable : !phones && !again && C.nobody, left].filter(Boolean).join(' ')}
         </div>
         {again && !error && <p className={s.note} role="status">{C.firstTry}</p>}
         {availableOnly && (nobodyHere || !!error) && <Button block onClick={() => change({ availableOnly: false })}>{C.whole}</Button>}
@@ -126,24 +128,19 @@ export function RingForm({ test = false, title: heading, people: all, groups, mo
       <div className={s.stack}>
         {/* a first try without an answer may be out already */}
         {kept && !again && <div className={s.kept}>{C.kept}<Button variant="quiet" onClick={drop}>{C.drop}</Button></div>}
-        {!test && groups.length > 0 && <div><Segmented ariaLabel={C.choice} value={draft.availableOnly} onChange={(only) => change({ availableOnly: only })} options={[{ value: false, label: C.whole }, { value: true, label: C.onlyAvailable }]} /></div>}
-        {groups.length + people.length > 0 && <div role="group" aria-label={C.groups} className={s.chips}>
-          {groups.map((g) => <Chip key={g.key} selected={to.includes(g.key)} onClick={() => toggle(g.key)}>{g.name} · {size(g)}</Chip>)}
-          {people.map((id) => {
-            const name = all.find((m) => m.person_id === id)?.name ?? id
-            return <Chip key={id} selected icon={<Icon id="close" />} aria-label={fillTemplate(C.remove, { name })} onClick={() => change({ people: people.filter((p) => p !== id) })}>{name}</Chip>
-          })}
-        </div>}
-        <SearchField value={typed} onChange={setTyped} placeholder={C.person} aria-label={C.person} />
-        {hits.length > 0 && (
-          <ListCard>{hits.map((m) => <ListRow key={m.person_id} lead={<Icon id="plus" />} title={m.name} chevron={false} onClick={() => { change({ people: [...people, m.person_id] }); setTyped('') }} />)}</ListCard>
+        <DropField label={C.to} value={[groupNames, personNames].filter(Boolean).join(', ')} hint={C.toHint} {...fold('to')}>
+          {groups.map((g) => <DropRow key={g.key} on={to.includes(g.key)} end={size(g)} onClick={() => toggle(g.key)}>{g.name}</DropRow>)}
+          {people.map((id) => <DropRow key={id} on onClick={() => change({ people: people.filter((p) => p !== id) })}>{all.find((m) => m.person_id === id)?.name ?? id}</DropRow>)}
+          <SearchField value={typed} onChange={setTyped} placeholder={C.person} aria-label={C.person} />
+          {hits.map((m) => <DropRow key={m.person_id} on={false} onClick={() => { change({ people: [...people, m.person_id] }); setTyped('') }}>{m.name}</DropRow>)}
+        </DropField>
+        {!test && groups.length > 0 && (
+          <DropField label={C.choice} value={draft.availableOnly ? C.onlyAvailable : C.whole} {...fold('choice')}>
+            {[false, true].map((only) => <DropRow key={String(only)} one on={draft.availableOnly === only} onClick={() => { change({ availableOnly: only }); setOpen(null) }}>{only ? C.onlyAvailable : C.whole}</DropRow>)}
+          </DropField>
         )}
-        {!test && (
-          <div role="group" aria-label={C.templatesLabel} className={s.chips}>
-            {C.templates.map((t) => <Chip key={t} outlined onClick={() => change({ title: t })}>{t}</Chip>)}
-          </div>
-        )}
-        <label className="ip-field"><span>{C.subject}</span><input value={title} maxLength={200} onChange={(e) => change({ title: e.target.value })} /></label>
+        {test ? <label className="ip-field"><span>{C.subject}</span><input value={title} maxLength={200} onChange={(e) => change({ title: e.target.value })} /></label>
+          : <WriteOrPick label={C.subject} value={title} maxLength={200} hint={C.subjectHint} pick={C.templatesLabel} options={C.templates} onChange={(words) => change({ title: words })} {...fold('title')} />}
         <label className="ip-field"><span>{C.address}</span><input value={address} maxLength={200} onChange={(e) => change({ address: e.target.value })} /></label>
         <label className="ip-field"><span>{C.text}</span><textarea className="ip-textarea" rows={2} value={note} maxLength={4000} onChange={(e) => change({ note: e.target.value })} /></label>
       </div>

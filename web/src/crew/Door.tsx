@@ -16,13 +16,13 @@ import { AppRows } from '../native/AppRows'
 import { attempt, useCrew } from './context'
 import { DoorPage } from './DoorPage'
 import { byMail, LinkByMail } from './LinkByMail'
+import { isAndroid } from '../lib/device'
 import { appLink, incomingInvite, inviteIn, personalLink } from './start'
 import s from './Crew.module.css'
 
 const StationScan = later(() => import('../native/StationScan').then((m) => m.StationScan))
 
-/** The store that this device can use; both where it is no phone. */
-const isAndroid = /android/i.test(navigator.userAgent)
+// The store that this device can use; both where it is no phone.
 // an iPad calls itself a Mac
 const isApple = /iphone|ipad/i.test(navigator.userAgent) || (/macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
 

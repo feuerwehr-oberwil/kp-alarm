@@ -1,19 +1,17 @@
-// The member's own settings: whether this phone rings, its tone, the automatic status, the calendar.
+// The member's own settings: whether this phone rings, its tone, the automatic status.
 import { useState } from 'react'
 import { ActionButton } from '../components/ActionButton'
-import { Button } from '../components/Button'
 import { later, Safely } from '../components/Later'
 import { ListCard, ListGroup, ListRow } from '../components/ListRow'
 import { OnOff } from '../components/Segmented'
 import { ShellLoader } from '../components/ShellLoader'
 import { crewText } from '../config/copy'
-import { cx } from '../lib/cx'
 import { ApiError } from '../lib/api'
 import { fillTemplate, formatDate } from '../lib/format'
 import { Icon } from '../lib/icons'
 import type { CrewPhonePlugin, CrewPhoneState } from '../lib/native/crewPhone'
 import { Sheet } from '../lib/overlays'
-import { confirmDialog, toast } from '../lib/ui'
+import { confirmDialog } from '../lib/ui'
 import { AppRows } from '../native/AppRows'
 import { CheckRows } from './CheckRows'
 import { attempt, useCrew } from './context'
@@ -48,7 +46,6 @@ export function SettingsScreen({ onBack, onArea }: { onBack: () => void; onArea:
         </>
       )}
       <Phones />
-      <Calendar />
       <Privacy />
       <AppRows />
       <ActionButton variant="danger" size="lg" block run={signOut}>{C.signOut}</ActionButton>
@@ -148,39 +145,6 @@ function AreaSetting({ onEdit }: { onEdit: () => void }) {
         })} />} />}
       <ListRow lead={<Icon id="polygon" />} title={C.areaEdit} onClick={onEdit} />
       <div className={s.pad}><p className="ip-hint">{crewText().setup.steps.location.why}</p></div>
-    </ListGroup>
-  )
-}
-
-/** ⚠️ The address works without a sign-in and is shown once: a new one ends the old one. */
-function Calendar() {
-  const { api, state, store } = useCrew()
-  const [url, setUrl] = useState('')
-  const C = crewText().settings
-  const has = !!state.me?.has_calendar
-  const make = async () => {
-    if (has && !await confirmDialog({ title: C.calendarRenewTitle, message: C.calendarRenewAsk, confirmLabel: C.calendarRenew })) return
-    await attempt(async () => { setUrl((await api.newCalendar()).url); await store.refresh() })
-  }
-  const end = async () => {
-    if (await confirmDialog({ title: C.calendarOffTitle, message: C.calendarOffAsk, confirmLabel: C.calendarOff, danger: true })) await attempt(async () => { await api.endCalendar(); setUrl(''); await store.refresh() })
-  }
-  const copy = () => attempt(async () => { await navigator.clipboard.writeText(url); toast(C.copied, { tone: 'success' }) })
-  return (
-    <ListGroup label={C.calendar} bare>
-      <ListCard>
-        <div className={cx(s.pad, s.stack)}>
-          <p className="ip-hint">{url ? C.calendarOnce : C.calendarText}</p>
-          {url ? (
-            <>
-              <code className={s.url}>{url}</code>
-              <Button variant="primary" block onClick={() => void copy()}>{C.copy}</Button>
-              <a className="ip-btn block" href={url.replace(/^https?:/, 'webcal:')}>{C.calendarOpen}</a>
-            </>
-          ) : <ActionButton run={make}>{has ? C.calendarRenew : C.calendarNew}</ActionButton>}
-          {(has || url) && <ActionButton variant="quiet" run={end}>{C.calendarOff}</ActionButton>}
-        </div>
-      </ListCard>
     </ListGroup>
   )
 }

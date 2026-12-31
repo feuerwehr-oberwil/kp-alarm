@@ -1,6 +1,7 @@
 """``/api/crew`` – Termine, their calendar, and messages."""
 
 import uuid
+from datetime import UTC, datetime
 from typing import Annotated
 from urllib.parse import quote
 
@@ -8,6 +9,7 @@ from fastapi import APIRouter, Path, Request, Response, status
 
 from .. import ringing
 from ..db import Db
+from ..refusals import Refusal
 from ..settings import settings
 from ..station import files
 from . import agenda, calendar, messages
@@ -26,12 +28,30 @@ from .schemas import (
 router = APIRouter(prefix="/api/crew", tags=["crew"])
 
 
+def _ics(body: str) -> Response:
+    return Response(body, media_type="text/calendar; charset=utf-8", headers={"Cache-Control": "private, no-store"})
+
+
 # --- Termine ----------------------------------------------------------------------------------
 
 
 @router.get("/events", response_model=list[EventOut])
 async def my_events(member: CurrentMember, db: Db) -> list[EventOut]:
     return await agenda.of_person(db, member.person.id)
+
+
+@router.get("/events.ics", response_class=Response)
+async def my_events_file(member: CurrentMember, db: Db, uid: str | None = None) -> Response:
+    """What still comes and is not cancelled, as a file to import once. With ``uid`` this one only."""
+    now = datetime.now(UTC)
+    events = [
+        e
+        for e in await agenda.of_person(db, member.person.id)
+        if (not e.cancelled and not files.day_over(e.start, e.end, now) if uid is None else e.uid == uid)
+    ]
+    if uid is not None and not events:
+        raise Refusal(status.HTTP_404_NOT_FOUND, "event_unknown", "Termin nicht gefunden")
+    return _ics(calendar.render(events, now))
 
 
 @router.get("/events/{uid}/attachments/{name:path}", response_class=Response)
@@ -72,7 +92,7 @@ async def calendar_file(token: Annotated[str, Path(max_length=200)], request: Re
     file = await files.stored(db, "agenda")
     events = await agenda.for_calendar(db, person_id)
     body = calendar.render(events, file.generated_at) if file else calendar.render([], files.EPOCH)
-    return Response(body, media_type="text/calendar; charset=utf-8", headers={"Cache-Control": "private, no-store"})
+    return _ics(body)
 
 
 # --- messages ---------------------------------------------------------------------------------

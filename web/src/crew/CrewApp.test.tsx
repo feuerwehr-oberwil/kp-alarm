@@ -535,7 +535,7 @@ it('keeps the result of an order until «Wer kommt» can open the alarm', async 
   render(<CrewApp />)
   await home()
   fireEvent.click(await screen.findByRole('button', { name: 'Alarm auslösen' }))
-  for (const name of ['Gruppe 1 · 1', 'Nachalarm']) fireEvent.click(await screen.findByRole('button', { name }))
+  for (const name of ['Gruppe 1 · 1', 'Vorlagen', 'Nachalarm']) fireEvent.click(await screen.findByRole('button', { name }))
   api.alarms.mockRejectedValue(new ApiError(0, ''))
   fireEvent.click(screen.getByRole('button', { name: '1 Telefon alarmieren' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Alarmieren' }))

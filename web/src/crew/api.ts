@@ -29,6 +29,8 @@ export const crewApi = {
   availability: () => apiGet<Availability>(`${CREW}/availability`),
   events: () => apiGet<CrewEvent[]>(`${CREW}/events`),
   attachment: (event: string, name: string) => apiBlob(`${CREW}/events/${id(event)}/attachments/${id(name)}`),
+  /** One Termin, without `event` all that still come. */
+  eventsFile: (event?: string) => apiBlob(`${CREW}/events.ics${event ? `?uid=${id(event)}` : ''}`),
   newCalendar: () => apiPost<Wire<'CalendarOut'>>(`${CREW}/calendar-token`),
   endCalendar: () => apiDelete(`${CREW}/calendar-token`),
   messages: () => apiGet<CrewMessage[]>(`${CREW}/messages`),

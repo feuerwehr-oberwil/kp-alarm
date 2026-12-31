@@ -228,6 +228,7 @@ Phones, `/api/crew/`:
 | `attachment_unknown` | 404 | attachment unknown |
 | `bad_invite` | 401 | the link is used or too old |
 | `calendar_unknown` | 404 | the address of the calendar was replaced |
+| `event_unknown` | 404 | no Termin of this member |
 | `invalid` | 422 | `errors` says where |
 | `no_home_area` | 404 | the station has none |
 | `no_mail` | 503 | the station sends no mails |

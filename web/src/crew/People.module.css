@@ -1,0 +1,27 @@
+/* «Wer ist da». `data-kind`: y = there, n = away, q = nobody knows. Words and numbers say it too, never the colour alone. */
+[data-kind] { --kind: var(--ink-28); }
+[data-kind='y'] { --kind: var(--green-fill); }
+[data-kind='n'] { --kind: var(--amber); }
+
+.quiet { font-size: var(--fs-2); color: var(--ink-dim); font-variant-numeric: tabular-nums; }
+
+.top { flex-direction: row; align-items: center; gap: var(--sp-4); padding: var(--sp-4); }
+.top > div { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.top strong { font: var(--fw-bold) var(--fs-4)/1.25 var(--body); overflow-wrap: anywhere; }
+.top .quiet { display: flex; align-items: center; gap: 8px; }
+.top i { flex: none; width: 10px; height: 10px; border-radius: 3px; background: var(--kind); }
+.ring { flex: none; width: 104px; height: 104px; }
+.ring circle { fill: none; stroke: var(--kind); stroke-width: 12; }
+.ring text { fill: var(--ink); font: var(--fw-bold) 34px/1 var(--body); font-variant-numeric: tabular-nums; }
+
+.groups { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); }
+.group { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 6px var(--sp-2); font: var(--fw-bold) var(--fs-3) var(--body); }
+.group > span:first-child { overflow-wrap: anywhere; }
+.group > .quiet { font-weight: var(--fw-medium); }
+.bar { grid-column: 1 / -1; display: flex; gap: 2px; height: 10px; border-radius: 5px; overflow: hidden; background: var(--ink-8); }
+.bar i { flex-basis: 0; background: var(--kind); }
+.bar i[data-kind='q'] { background: repeating-linear-gradient(135deg, var(--ink-28) 0 3px, var(--ink-8) 3px 6px); }
+
+.face { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--ink-8); color: var(--ink-dim); font: var(--fw-bold) var(--fs-1) var(--body); }
+.face[data-kind='y'] { background: var(--green-16); color: var(--green-strong); }
+.face[data-kind='n'] { background: var(--amber-12); color: var(--amber-strong); }
