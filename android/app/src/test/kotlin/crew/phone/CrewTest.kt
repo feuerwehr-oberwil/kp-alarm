@@ -108,6 +108,8 @@ class CrewTest {
     /** The service of the ring of now, as Android would start it. */
     private fun play() = Robolectric.buildService(CrewRing::class.java, Intent().putExtra(CrewAlarms.TOKEN, CrewStore.ringing(context)!!.token)).create().startCommand(0, 1)
     private fun pass(ms: Long) = shadowOf(context.mainLooper).idleFor(Duration.ofMillis(ms))
+    /** The page moves on 6 s after the last news. The station's answer is news too, and comes from another thread. */
+    private fun turn(moved: () -> Boolean) = waitFor { pass(6_100); moved() }
     private fun receipts() = synchronized(asked) { asked.filter { it.second == "receipts" } }.flatMap { sent -> JSONArray(sent.third).let { all -> (0 until all.length()).map(all::getJSONObject) } }
     private fun press(note: Notification, title: String) = CrewReceiver().onReceive(context, shadowOf(note.actions.single { it.title == title }.actionIntent).savedIntent)
     /** Only the notice can make the sound, and it may not. */
@@ -415,14 +417,12 @@ class CrewTest {
         assertNull(alarm("b")!!.answer)
         assertEquals("the other one rings on", "b", ringing())
         assertTrue(line(page, R.id.crew_said).startsWith("Du kommst"))
-        pass(6_100)
-        assertEquals("Ölspur", line(page, R.id.crew_title))
+        turn { line(page, R.id.crew_title) == "Ölspur" }
         assertEquals("", line(page, R.id.crew_said) + line(page, R.id.crew_more))
         page.findViewById<View>(R.id.crew_not_coming).performClick()
         assertNull(ringing())
-        pass(6_100)
+        turn { page.isFinishing }
         assertEquals("not_coming", alarm("b")!!.answer)
-        assertTrue(page.isFinishing)
     }
 
     @Test fun `the line opens the other alarm, and «Ton aus» is for the one that rings`() {
@@ -1238,7 +1238,8 @@ class CrewTest {
         waitFor { asked.last { it.second == "status" }.body().getBoolean("available") }
         val said = asked.filter { it.second == "status" }.map { it.body() }
         assertTrue(said.all { it.keys().asSequence().toSet() == setOf("available", "source", "at") })
-        assertFalse("nothing of it is left on the disk", context.getSharedPreferences("crew", Context.MODE_PRIVATE).all.toString().contains("47.0"))
+        // not the second 47 of a time
+        assertFalse("nothing of it is left on the disk", Regex("(?<![:\\d])47\\.0").containsMatchIn(context.getSharedPreferences("crew", Context.MODE_PRIVATE).all.toString()))
     }
 
     @Test fun `in or out goes with the station's time, whatever the phone's clock says`() {
