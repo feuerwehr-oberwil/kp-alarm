@@ -5,9 +5,9 @@ import { signInMark } from './start'
 
 export interface MessageDraft {
   to: readonly string[]; title: string; text: string; question: boolean
-  /** The try whose answer did not come, with the words it had: the same words go out under the same id, and the station
-   *  makes no second message of them. Other words are another message. */
-  tried?: { id: string; words: string }
+  /** The tries whose answer did not come, with the words they had: the same words go out under the same id, and the
+   *  station makes no second message of them. Other words are another message. */
+  tries?: readonly { id: string; words: string }[]
   /** the sign-in that it was written under: another one neither sees nor keeps it */
   signIn: string | null
 }
@@ -32,17 +32,20 @@ export function keepMessage(draft: MessageDraft | null) {
   } catch { here = draft }
 }
 
-/** The station answered these words: `left` stays of them. What was written since then stays as it is. */
-export function messageAnswered(sent: MessageDraft, left: MessageDraft | null) {
-  const kept = keptMessage()
-  if (kept.signIn === sent.signIn && kept.tried?.id === sent.tried?.id && isTried(kept)) keepMessage(left)
+const wordsOf = ({ to, title, text, question }: MessageDraft) => JSON.stringify([[...to].sort(), title.trim(), text.trim(), question])
+/** The try of these very words: they went out, and no answer came. */
+export const triedAs = (draft: MessageDraft) => draft.tries?.find((t) => t.words === wordsOf(draft))
+
+/** The draft with the try that goes out now, and the id of that. */
+export function tryOf(draft: MessageDraft): { sent: MessageDraft; id: string } {
+  const known = triedAs(draft)
+  if (known) return { sent: draft, id: known.id }
+  const id = newId()
+  return { sent: { ...draft, tries: [...draft.tries ?? [], { id, words: wordsOf(draft) }] }, id }
 }
+export const withoutTry = (draft: MessageDraft, id: string): MessageDraft => ({ ...draft, tries: draft.tries?.filter((t) => t.id !== id) })
 
-const wordsOf = ({ to, title, text, question }: MessageDraft) => [[...to].sort(), title.trim(), text.trim(), question]
-/** These very words went out, and no answer came. */
-export const isTried = (draft: MessageDraft) => draft.tried?.words === JSON.stringify(wordsOf(draft))
-
-/** The draft with the try that goes out now. */
-export function tryOf(draft: MessageDraft): MessageDraft & { tried: { id: string; words: string } } {
-  return { ...draft, tried: isTried(draft) && draft.tried ? draft.tried : { id: newId(), words: JSON.stringify(wordsOf(draft)) } }
+/** The station answered the try `id`: `left` stays of the draft. What was written since then stays as it is. */
+export function messageAnswered(id: string, left: MessageDraft | null) {
+  if (triedAs(keptMessage())?.id === id) keepMessage(left)
 }

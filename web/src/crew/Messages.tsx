@@ -16,7 +16,7 @@ import { toast } from '../lib/ui'
 import type { CrewMessage } from './types'
 import { attempt, useCrew } from './context'
 import { CrewPage } from './CrewPage'
-import { isTried, keepMessage, keptMessage, messageAnswered, tryOf, type MessageDraft } from './messageDraft'
+import { keepMessage, keptMessage, messageAnswered, triedAs, tryOf, withoutTry, type MessageDraft } from './messageDraft'
 import { when } from './words'
 import { useFetched } from './useFetched'
 import s from './Crew.module.css'
@@ -84,7 +84,7 @@ export function WriteSheet({ onClose, onSent }: { onClose: () => void; onSent: (
   const { title, text, question } = draft
   // A group can be gone since the words were kept. ⚠️ Words that may have arrived go again to the same groups: to others
   // they would be a second message.
-  const to = isTried(draft) ? draft.to : draft.to.filter((key) => groups.data?.some((g) => g.key === key) ?? true)
+  const to = triedAs(draft) ? draft.to : draft.to.filter((key) => groups.data?.some((g) => g.key === key) ?? true)
   const change = (next: MessageDraft) => { setDraft(next); keepMessage(next) }
   const [busy, setBusy] = useState(false)
   /** the answer of a sheet that somebody closed does not close the next one */
@@ -94,16 +94,16 @@ export function WriteSheet({ onClose, onSent }: { onClose: () => void; onSent: (
   const missing = !to.length ? C.needTo : !title.trim() ? C.needTitle : ''
   const send = async () => {
     setBusy(true)
-    const now = tryOf({ ...draft, to })
-    change(now)
+    const { sent, id } = tryOf({ ...draft, to })
+    change(sent)
     const ok = await attempt(async () => {
-      const { recipients, left = [] } = await api.send({ operation_id: now.tried.id, title: title.trim(), text: text.trim(), group_keys: [...to], choices: question ? C.choices : [] })
+      const { recipients, left = [] } = await api.send({ operation_id: id, title: title.trim(), text: text.trim(), group_keys: [...to], choices: question ? C.choices : [] })
         .catch((e: unknown) => {
           // the station does not take this message, so it did not go out. Who may not write now says nothing about before
           if (e instanceof ApiError && [400, 409, 422].includes(e.status)) {
-            const left = { ...now, tried: undefined }
+            const left = withoutTry(sent, id)
             setDraft(left)
-            messageAnswered(now, left)
+            messageAnswered(id, left)
           }
           throw e
         })
@@ -111,7 +111,7 @@ export function WriteSheet({ onClose, onSent }: { onClose: () => void; onSent: (
     })
     setBusy(false)
     if (!ok) return
-    messageAnswered(now, null)
+    messageAnswered(id, null)
     if (!closed.current) onClose()
     await onSent()
   }
