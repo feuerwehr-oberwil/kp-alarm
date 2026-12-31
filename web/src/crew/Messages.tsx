@@ -76,7 +76,7 @@ export function MessagesScreen({ onBack }: { onBack: () => void }) {
   )
 }
 
-function WriteSheet({ onClose, onSent }: { onClose: () => void; onSent: () => Promise<void> }) {
+export function WriteSheet({ onClose, onSent }: { onClose: () => void; onSent: () => Promise<void> }) {
   const { api } = useCrew()
   const groups = useFetched(api.messageGroups)
   const [to, setTo] = useState<readonly string[]>([])

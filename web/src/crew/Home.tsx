@@ -18,7 +18,7 @@ import type { Page } from './CrewApp'
 import { CrewPage } from './CrewPage'
 import { attempt, useCrew, type Crew } from './context'
 import { EventRow } from './Events'
-import { MessageRow } from './Messages'
+import { MessageRow, WriteSheet } from './Messages'
 import { setMuted } from './mute'
 import { readArea, watched } from './myArea'
 import { phoneReady, type PhoneReady } from './phoneReady'
@@ -37,6 +37,7 @@ export function Home({ onOpen, onAlarm, onPhone }: { onOpen: (page: Page) => voi
   const { me, alarms, now } = state
   const area = useFetched(() => readArea(api, me?.home_area_version ?? null))
   const [away, setAway] = useState(false)
+  const [writing, setWriting] = useState(false)
   const free = useRef<HTMLDivElement>(null)
   const C = crewText()
   if (!me) return null
@@ -95,7 +96,8 @@ export function Home({ onOpen, onAlarm, onPhone }: { onOpen: (page: Page) => voi
         <ListGroup label={C.messages.title} count={me.messages.filter((m) => !m.read).length || undefined}>
           {me.messages.length === 0 && <ListRow lead={<Icon id="mail" />} title={C.messages.none} sub={C.messages.noneSub} />}
           {me.messages.slice(0, 3).map((m) => <MessageRow key={m.id} message={m} onChanged={store.refresh} />)}
-          {(me.messages.length > 0 || me.officer) && <ListRow title={me.officer && !me.messages.length ? C.messages.write : C.messages.all} onClick={() => onOpen('messages')} />}
+          {me.messages.length > 0 ? <ListRow title={C.messages.all} onClick={() => onOpen('messages')} />
+            : me.officer && <ListRow title={C.messages.write} onClick={() => setWriting(true)} />}
         </ListGroup>
         {(older.length > 0 || alarms.length === 0) && <ListGroup label={C.alarm.list}>
           {alarms.length === 0 && <ListRow lead={<Icon id="bell" />} title={C.alarm.none} />}
@@ -115,6 +117,7 @@ export function Home({ onOpen, onAlarm, onPhone }: { onOpen: (page: Page) => voi
         </p>
       </div>
       {away && <AwaySheet status={status} automatic={isAutomatic(status)} onClose={() => setAway(false)} />}
+      {writing && <WriteSheet onClose={() => setWriting(false)} onSent={store.refresh} />}
     </main>
   )
 }
