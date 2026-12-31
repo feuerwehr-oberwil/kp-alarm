@@ -97,6 +97,18 @@ final class AlarmUITests: XCTestCase {
         for part in [#""notices":["Du kommst"#, #""answer":"coming""#, #""rang":true"#, #""waiting":0"#] { XCTAssert(after.contains(part), "\(part): \(after)") }
         shot("6-page")
 
+        // the swipe from the left edge: let go early the page stays, and pulled over it goes back
+        try open()
+        tap("Einstellungen")
+        let title = app.staticTexts["Einstellungen"], edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+        XCTAssert(title.waitForExistence(timeout: 10))
+        edge.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        sleep(1)
+        XCTAssert(title.exists, "a short pull went back")
+        edge.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        XCTAssert(title.waitForNonExistence(timeout: 5), "the pull did not go back")
+        shot("6b-swiped-back")
+
         // the officer's way to the Einsatz: no other app here, so the page in the browser
         let opened = try ask("void P.openEinsatz({ url: 'https://station.invalid/einsatz' }); return 'asked'")
         XCTAssertEqual(opened, "asked")

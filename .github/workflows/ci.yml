@@ -85,6 +85,17 @@ jobs:
           printf '%s\n' "storeFile=$key.jks" "storePassword=$word" keyAlias=trial "keyPassword=$word" > "$key.properties"
           ANDROID_UPLOAD_KEY="$key.properties" just android-release --without-firebase
 
+  # red after a change over there: take it over (web/scripts/front-drift.mjs)
+  front-drift:
+    name: parts as in KP Front
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node web/scripts/front-drift.mjs
+
   image:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
