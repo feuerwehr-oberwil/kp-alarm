@@ -1,6 +1,7 @@
 // The admin page: who is signed in, the frame with its four pages, and the sheets over them.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button } from '../components/Button'
+import { Safely } from '../components/Later'
 import { NoticePage } from '../components/NoticePage'
 import { Splash } from '../components/Splash'
 import { brand } from '../config/brand'
@@ -36,10 +37,10 @@ export function AdminApp({ secret: link, alarm }: { secret: string; alarm: strin
   return (
     <>
       <IconSprite />
-      {secret || state.out ? <Door secret={secret} onUsed={() => setSecret('')} onIn={signedIn} />
+      <Safely>{secret || state.out ? <Door secret={secret} onUsed={() => setSecret('')} onIn={signedIn} />
         : data ? <Frame first={alarm} data={data} lost={state.lost} reload={reload} run={run} />
         : state.lost ? <NoticePage title={words().offline.title} hint={adminText().shell.loadFailed} onRetry={() => void reload()} />
-        : <Splash />}
+        : <Splash />}</Safely>
       <Overlays />
     </>
   )

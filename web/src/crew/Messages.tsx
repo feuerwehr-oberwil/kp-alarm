@@ -15,6 +15,7 @@ import { toast } from '../lib/ui'
 import type { CrewMessage } from './types'
 import { attempt, useCrew } from './context'
 import { CrewPage } from './CrewPage'
+import { keepMessage, keptMessage, tryOf, type MessageDraft } from './messageDraft'
 import { when } from './words'
 import { useFetched } from './useFetched'
 import s from './Crew.module.css'
@@ -78,21 +79,25 @@ export function MessagesScreen({ onBack }: { onBack: () => void }) {
 export function WriteSheet({ onClose, onSent }: { onClose: () => void; onSent: () => Promise<void> }) {
   const { api } = useCrew()
   const groups = useFetched(api.messageGroups)
-  const [to, setTo] = useState<readonly string[]>([])
-  const [title, setTitle] = useState('')
-  const [text, setText] = useState('')
-  const [question, setQuestion] = useState(false)
+  const [draft, setDraft] = useState(keptMessage)
+  const { title, text, question } = draft
+  // a group can be gone since the words were kept
+  const to = draft.to.filter((key) => groups.data?.some((g) => g.key === key) ?? true)
+  const change = (next: MessageDraft) => { setDraft(next); keepMessage(next) }
   const [busy, setBusy] = useState(false)
   const C = crewText().messages
   const missing = !to.length ? C.needTo : !title.trim() ? C.needTitle : ''
   const send = async () => {
     setBusy(true)
+    const now = tryOf({ ...draft, to })
+    change(now)
     const ok = await attempt(async () => {
-      const { recipients, left = [] } = await api.send({ title: title.trim(), text: text.trim(), group_keys: [...to], choices: question ? C.choices : [] })
+      const { recipients, left = [] } = await api.send({ operation_id: now.tried.id, title: title.trim(), text: text.trim(), group_keys: [...to], choices: question ? C.choices : [] })
       toast([fillTemplate(C.sent, { n: recipients }), left.length > 0 && fillTemplate(C.left, { names: left.join(', ') })].filter(Boolean).join('. '), { tone: 'success' })
     })
     setBusy(false)
     if (!ok) return
+    keepMessage(null)
     onClose()
     await onSent()
   }
@@ -111,13 +116,13 @@ export function WriteSheet({ onClose, onSent }: { onClose: () => void; onSent: (
             {!groups.data && !groups.failed && <ShellLoader />}
             {groups.failed && <p className="form-warn" role="alert">{crewText().offline}</p>}
             {groups.data?.map((g) => (
-              <Chip key={g.key} selected={to.includes(g.key)} onClick={() => setTo(to.includes(g.key) ? to.filter((k) => k !== g.key) : [...to, g.key])}>{g.name} · {g.people}</Chip>
+              <Chip key={g.key} selected={to.includes(g.key)} onClick={() => change({ ...draft, to: to.includes(g.key) ? to.filter((k) => k !== g.key) : [...to, g.key] })}>{g.name} · {g.people}</Chip>
             ))}
           </div>
         </div>
-        <label className="ip-field"><span>{C.subject}</span><input value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} /></label>
-        <label className="ip-field"><span>{C.text}</span><textarea className="ip-textarea" rows={4} value={text} maxLength={4000} onChange={(e) => setText(e.target.value)} /></label>
-        <div className={s.row}><span>{C.question}</span><OnOff ariaLabel={C.question} value={question} onChange={setQuestion} /></div>
+        <label className="ip-field"><span>{C.subject}</span><input value={title} maxLength={200} onChange={(e) => change({ ...draft, title: e.target.value })} /></label>
+        <label className="ip-field"><span>{C.text}</span><textarea className="ip-textarea" rows={4} value={text} maxLength={4000} onChange={(e) => change({ ...draft, text: e.target.value })} /></label>
+        <div className={s.row}><span>{C.question}</span><OnOff ariaLabel={C.question} value={question} onChange={(yes) => change({ ...draft, question: yes })} /></div>
       </div>
     </Sheet>
   )

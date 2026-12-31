@@ -546,6 +546,8 @@ class MessageIn(CleanModel):
     """An officer gives ``group_keys``; a program also ``external_ref`` and may name people."""
 
     external_ref: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._:-]{1,200}$")
+    #: made by an officer's page for one message: sent again after a lost answer, it makes no second one
+    operation_id: uuid.UUID | None = None
     title: Annotated[str, titled("Mitteilung")] = Field(max_length=200)
     text: str = Field(default="", max_length=4000)
     group_keys: list[str] = Field(default_factory=list, max_length=500)

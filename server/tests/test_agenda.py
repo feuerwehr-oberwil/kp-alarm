@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -455,6 +456,26 @@ async def test_a_question_takes_one_of_its_choices_until_its_end(crew, db, told)
     assert (await officer.put(path, json={"choice": "Ja"})).status_code == 404  # wrote it, was not asked
     for bad in ({"choices": ["Ja"]}, {"choices": ["Ja", "Ja"]}, {"group_keys": []}, {"group_keys": ["gibt-es-nicht"]}):
         assert (await officer.post("/api/crew/messages", json={**ask, **bad})).status_code == 422
+
+
+async def test_an_officers_second_try_after_a_lost_answer_makes_no_second_message(crew, db, told, monkeypatch):
+    officer = await sign_in(db, crew["1"])
+    body = {"title": "Kurs", "group_keys": ["group-7"], "operation_id": str(uuid.uuid4())}
+    first = (await officer.post("/api/crew/messages", json=body)).json()
+    assert (await officer.post("/api/crew/messages", json=body)).json() == first
+    # two at once
+    both, recipients = asyncio.Barrier(2), messages._recipients
+
+    async def _together(*args):
+        found = await recipients(*args)
+        await both.wait()
+        return found
+
+    monkeypatch.setattr(messages, "_recipients", _together)
+    other = {**body, "operation_id": str(uuid.uuid4())}
+    one, two = await asyncio.gather(*(officer.post("/api/crew/messages", json=other) for _ in range(2)))
+    assert one.status_code == two.status_code == 201 and one.json() == two.json()
+    assert await told() == [[str(crew["3"].id)]] * 2
 
 
 async def test_an_id_that_fits_two_people_asks_nobody(crew, client, db, told):

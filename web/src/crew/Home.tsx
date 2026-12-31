@@ -1,8 +1,9 @@
 // «Meine Seite»: the town with the member's status on top, then what needs them (an alarm without an answer, a
 // phone that does not ring), the answered alarms, the next Termine, the Mitteilungen, the way to the past alarms and what
 // only officers do. All of it stands from the kept state at once; the line at the foot says how old it is.
-import { lazy, Suspense, useRef, useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { Button, IconButton } from '../components/Button'
+import { later, Safely } from '../components/Later'
 import { ListCard, ListGroup, ListRow } from '../components/ListRow'
 import { Segmented } from '../components/Segmented'
 import { EmptyState } from '../components/EmptyState'
@@ -28,7 +29,7 @@ import { spanWords, statusLine, when } from './words'
 import { useFetched } from './useFetched'
 import s from './Crew.module.css'
 
-const TownMap = lazy(() => import('./CrewMaps').then((m) => ({ default: m.TownMap })))
+const TownMap = later(() => import('./CrewMaps').then((m) => m.TownMap))
 
 /** Planned absences that start within so long stand under the status. */
 const SOON_MS = 14 * 86_400_000
@@ -68,7 +69,7 @@ export function Home({ onOpen, onAlarm, onPhone, onOrder }: { onOpen: (page: Pag
   return (
     <main className={s.home}>
       <section className={cx(s.town, bare && s.townBare, !status.available && s.townAway)} aria-label={C.status[status.available ? 'available' : 'away']}>
-        {shape && <Suspense><TownMap area={shape} available={status.available} free={free} /></Suspense>}
+        {shape && <Safely failed={null}><TownMap area={shape} available={status.available} free={free} /></Safely>}
         <header className={s.townHead}>
           <h1 className={s.name}>{me.person.name}</h1>
           <div className={s.townTools}>

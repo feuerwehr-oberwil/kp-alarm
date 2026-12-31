@@ -1,6 +1,7 @@
 // The member's own settings: whether this phone rings, its tone, the automatic status, the calendar.
-import { lazy, Suspense, useState } from 'react'
+import { useState } from 'react'
 import { Button } from '../components/Button'
+import { later, Safely } from '../components/Later'
 import { ListCard, ListGroup, ListRow } from '../components/ListRow'
 import { OnOff } from '../components/Segmented'
 import { crewText } from '../config/copy'
@@ -22,7 +23,7 @@ import { TestAlarm } from './TestAlarm'
 import { useFetched } from './useFetched'
 import s from './Crew.module.css'
 
-const PrivacyText = lazy(() => import('../privacy/PrivacyText'))
+const PrivacyText = later(() => import('../privacy/PrivacyText').then((m) => m.default))
 
 export function SettingsScreen({ onBack, onArea }: { onBack: () => void; onArea: () => void }) {
   const crew = useCrew()
@@ -57,7 +58,7 @@ function Privacy() {
   return (
     <ListCard>
       <ListRow lead={<Icon id="shield" />} title={C.privacy} sub={C.privacySub} onClick={() => setOpen(true)} />
-      <Sheet open={open} title={C.privacy} onClose={() => setOpen(false)}><Suspense><PrivacyText /></Suspense></Sheet>
+      <Sheet open={open} title={C.privacy} onClose={() => setOpen(false)}><Safely><PrivacyText /></Safely></Sheet>
     </ListCard>
   )
 }

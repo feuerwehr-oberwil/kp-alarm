@@ -6250,6 +6250,18 @@
             ],
             "title": "External Ref"
           },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id"
+          },
           "title": {
             "type": "string",
             "maxLength": 200,

@@ -16,6 +16,7 @@ import type { CrewStatus, Me, ServerAlarm } from './types'
 import { createAreaWatch } from './areaWatch'
 import { forgetArea } from './myArea'
 import { forgetOrders } from '../ring/ring'
+import { keepMessage } from './messageDraft'
 import { CHANGING, ENDING, isMemberPhone, setSignInMark, SIGN_IN, signInMark } from './start'
 
 const KEPT = 'crew.kept'
@@ -154,7 +155,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     told = false; owed = null
     set({ ...EMPTY, ready: true, ...then })
   }
-  const wipe = () => Promise.all([forgetOrders(), idbDel(KEPT), idbDel(OWED), area ? area.forget() : forgetArea()])
+  const wipe = () => Promise.all([forgetOrders(), keepMessage(null), idbDel(KEPT), idbDel(OWED), area ? area.forget() : forgetArea()])
 
   /** The member is out, on this device at once. `known`: the station said so itself; then a browser keeps the
    *  answers that wait, for a new sign-in of the same member. */

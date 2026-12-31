@@ -1,8 +1,9 @@
 // One alarm, readable at arm's length at 3 am: what, where, two big buttons at the thumb. After the answer the
 // two give way to who comes – names for an officer, a large map and numbers for the crew. An answer is never
 // presence.
-import { lazy, Suspense, useState } from 'react'
+import { useState } from 'react'
 import { Button, IconButton } from '../components/Button'
+import { later, Safely } from '../components/Later'
 import { ListCard, ListRow } from '../components/ListRow'
 import { crewText } from '../config/copy'
 import { cx } from '../lib/cx'
@@ -21,8 +22,8 @@ import { useFetched } from './useFetched'
 import { when } from './words'
 import s from './Crew.module.css'
 
-const PlaceMap = lazy(() => import('./CrewMaps').then((m) => ({ default: m.PlaceMap })))
-const AreaMap = lazy(() => import('./CrewMaps').then((m) => ({ default: m.AreaMap })))
+const PlaceMap = later(() => import('./CrewMaps').then((m) => m.PlaceMap))
+const AreaMap = later(() => import('./CrewMaps').then((m) => m.AreaMap))
 
 /** The answers take no tap for so long after they appear: the second half of a double tap on «Ändern» would hit one. */
 const SETTLE_MS = 600
@@ -91,9 +92,10 @@ export function AlarmScreen({ alarm, other, onOther, onSeen, onBack, onAnswer }:
           : <p className={s.delivery} role="status">{fillTemplate(C.delivery, { people: alarm.delivery.people, heard: alarm.delivery.heard })}</p>)}
         {!open && <p className={s.note} role="status">{alarm.closed ? C.closedText : alarm.mine ? C.overText : C.orderedOver}</p>}
         {alarm.place ? (
-          <div className={cx(s.place, names && s.placeSmall)}>
-            <Suspense><PlaceMap at={alarm.place} /></Suspense>
-          </div>
+          // without the map the address stands alone, as in an alarm without a place
+          <Safely loading={<div className={cx(s.place, names && s.placeSmall)} />} failed={null}>
+            <div className={cx(s.place, names && s.placeSmall)}><PlaceMap at={alarm.place} /></div>
+          </Safely>
         ) : !alarm.test && <UnknownPlace small={!!names} />}
         {names && names.length > 0 && (
           <ListCard aria-label={C.names}>
@@ -144,9 +146,11 @@ function UnknownPlace({ small }: { small: boolean }) {
   const { data } = useFetched(() => readArea(api, state.me?.home_area_version ?? null))
   const area = data && watched({ home: data.home, own: null })
   return area && (
-    <div className={cx(s.place, small && s.placeSmall)}>
-      <Suspense><AreaMap area={area} /></Suspense>
-      <span className={s.unknownPlace}>{crewText().alarm.noPlace}</span>
-    </div>
+    <Safely loading={<div className={cx(s.place, small && s.placeSmall)} />} failed={<p className={s.note}>{crewText().alarm.noPlace}</p>}>
+      <div className={cx(s.place, small && s.placeSmall)}>
+        <AreaMap area={area} />
+        <span className={s.unknownPlace}>{crewText().alarm.noPlace}</span>
+      </div>
+    </Safely>
   )
 }

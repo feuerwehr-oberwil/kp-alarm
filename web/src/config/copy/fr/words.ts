@@ -7,6 +7,7 @@ export const words: Words = {
   clear: 'Effacer',
   clearSearch: 'Effacer la recherche',
   retry: 'Réessayer',
+  broken: 'Le chargement a échoué',
   on: 'Activé',
   off: 'Désactivé',
   offline: {

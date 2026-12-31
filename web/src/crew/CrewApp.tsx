@@ -1,18 +1,20 @@
 // The member's part on their own phone: an alarm that waits for an answer first, whatever was open, otherwise
 // «Meine Seite» and what hangs on it. One screen at a time; the state is ./store.
-import { lazy, Suspense, useLayoutEffect, useState, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
+import { Button } from '../components/Button'
+import { later, Safely } from '../components/Later'
 import { Splash } from '../components/Splash'
 import { crewPhone } from '../lib/native/crewPhone'
 import { station } from '../lib/station'
 import { IconSprite } from '../lib/icons'
-import { Covered } from '../lib/overlays'
+import { Covered, Sheet } from '../lib/overlays'
 import { clearOverlays, confirmDialog, Overlays } from '../lib/ui'
 import { useTheme } from '../lib/theme'
 import { useResumingPoll } from '../lib/useResumingPoll'
 import { useScreenBack } from '../lib/useScreenBack'
 import { AlarmScreen } from './AlarmScreen'
 import { asking, isOpen } from './alarms'
-import { crewText } from '../config/copy'
+import { crewText, words } from '../config/copy'
 import { crewApi } from './api'
 import { CrewContext, useCrew, type Crew } from './context'
 import { Door } from './Door'
@@ -26,8 +28,8 @@ import { Setup } from './Setup'
 import { incomingInvite, onInvite, setInvite } from './start'
 import { createCrewStore } from './store'
 
-const AreaEditor = lazy(() => import('./AreaEditor'))
-const OrderAlarm = lazy(() => import('./OrderAlarm'))
+const AreaEditor = later(() => import('./AreaEditor').then((m) => m.default))
+const OrderAlarm = later(() => import('./OrderAlarm').then((m) => m.default))
 
 export type Page = 'home' | 'setup' | 'settings' | 'area' | 'events' | 'messages' | 'people' | 'alarms' | 'past' | 'door'
 
@@ -42,11 +44,18 @@ export default function CrewApp() {
   return (
     <CrewContext value={crew}>
       <IconSprite />
-      <Screens />
+      <Safely><Screens /></Safely>
       <Overlays />
     </CrewContext>
   )
 }
+
+/** The form for an alarm by hand did not load: the officer has to know that nothing goes out from here. */
+const OrderMissing = ({ onClose }: { onClose: () => void }) => (
+  <Sheet open fit onClose={onClose} title={crewText().alarm.order} footer={<Button size="lg" block onClick={() => location.reload()}>{words().slow.reload}</Button>}>
+    <p className="form-warn" role="alert">{crewText().ring.offline}</p>
+  </Sheet>
+)
 
 /** How often the page asks: closely while an alarm runs, else for the case that no push came. */
 const POLL = { alarm: 10_000, quiet: 60_000 }
@@ -121,8 +130,8 @@ function Screens() {
       {/* what somebody was doing waits under the alarm – the test alarm of the set-up comes this way */}
       <Covered value={!!alarm}><div hidden={!!alarm}>
         {page === 'setup' && <Setup onDone={() => setPage('home')} />}
-        {ordering && page === 'home' && <Suspense><OrderAlarm onSee={(id) => { setOrdering(false); look(id) }} onClose={() => setOrdering(false)} /></Suspense>}
-        {page === 'area' && state.me && <Suspense fallback={<Splash />}><AreaEditor onBack={() => void leave()} onSaved={closeArea} onDrawn={setDrawn} /></Suspense>}
+        {ordering && page === 'home' && <Safely failed={<OrderMissing onClose={() => setOrdering(false)} />}><OrderAlarm onSee={(id) => { setOrdering(false); look(id) }} onClose={() => setOrdering(false)} /></Safely>}
+        {page === 'area' && state.me && <Safely loading={<Splash />}><AreaEditor onBack={() => void leave()} onSaved={closeArea} onDrawn={setDrawn} /></Safely>}
         {page === 'settings' && state.me && <SettingsScreen onBack={() => setPage('home')} onArea={() => setPage('area')} />}
         {page === 'alarms' && <AlarmsScreen onBack={() => setPage('home')} onAlarm={look} />}
         {page === 'past' && <PastScreen onBack={() => setPage('home')} onAlarm={look} />}

@@ -6,6 +6,7 @@ export const words = {
   clear: 'Leeren',
   clearSearch: 'Suche leeren',
   retry: 'Erneut versuchen',
+  broken: 'Das liess sich nicht laden',
   on: 'An',
   off: 'Aus',
   offline: {

@@ -78,6 +78,9 @@ def serve(app: FastAPI, web: Path) -> None:
             forever = path.startswith("assets/")
             cache = "public, max-age=31536000, immutable" if forever else "no-cache"
             return FileResponse(file, headers={"Cache-Control": cache})
+        if path.startswith("assets/"):
+            # an open page of an older build asks for it: a page in its place would not run as a script
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Not found")
         admin = root / "admin.html"
         name = admin if path.split("/")[0] == "admin" and admin.exists() else root / "index.html"
         return FileResponse(name, headers={"Cache-Control": "no-cache"})
