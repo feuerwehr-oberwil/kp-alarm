@@ -544,9 +544,9 @@ class CrewRing : Service() {
         return START_NOT_STICKY
     }
 
-    /** Puts the volume back and ends. A ring that starts meanwhile takes the service over. */
+    /** Puts the volume back and ends. A ring that starts meanwhile takes the service over. ⚠️ It comes a while after the ring. */
     private fun back(startId: Int, until: Long) {
-        if (synchronized(CrewAlarms) { putBack(this) } || SystemClock.elapsedRealtime() >= until) stopSelf(startId)
+        if (synchronized(CrewAlarms) { putBackLater(this) } || SystemClock.elapsedRealtime() >= until) stopSelf(startId)
         else main.postDelayed({ back(startId, until) }, STEP_MS)
     }
 
@@ -577,7 +577,7 @@ class CrewRing : Service() {
         else if (own == null) own = runCatching { CrewSounds.player(this, CrewStore.sound(this))?.apply { isLooping = true; start() } }.getOrNull()
         buzz()
         val plays = runCatching { own?.isPlaying }.getOrNull() == true
-        if (plays && !heard) { heard = true; CrewAlarms.sounded(this, ring) }
+        if (plays && !heard && CrewChecks.audible(this)) { heard = true; CrewAlarms.sounded(this, ring) }
         if (!plays && !call && !handed && time - since >= HEAR_MS) hand(ring)
         main.postDelayed(::look, STEP_MS)
     }
@@ -656,10 +656,15 @@ class CrewRing : Service() {
         /** The page is on the screen: what no service could put back. A volume that the member chose since stays. */
         fun volumeLater(context: Context) {
             synchronized(CrewAlarms) {
-                val audio = context.getSystemService(AudioManager::class.java)
-                if (CrewStore.ringing(context) != null) return
-                if (audio.getStreamVolume(AudioManager.STREAM_ALARM) == loud(audio)) putBack(context) else CrewStore.volume(context, null)
+                if (CrewStore.ringing(context) == null) putBackLater(context)
             }
+        }
+        /** As [putBack], some time after the ring: a volume that the member chose since stays. */
+        private fun putBackLater(context: Context): Boolean {
+            val audio = context.getSystemService(AudioManager::class.java)
+            if (audio.getStreamVolume(AudioManager.STREAM_ALARM) == loud(audio)) return putBack(context)
+            CrewStore.volume(context, null)
+            return true
         }
         /** Whether nothing is left to put back. */
         private fun putBack(context: Context): Boolean {

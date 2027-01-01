@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
@@ -65,8 +66,11 @@ object CrewChecks {
     /** Android does not hold the app back. */
     fun battery(context: Context) = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
 
+    /** The alarm volume is on. While it is off nobody knows that a tone was heard, also where «Bitte nicht stören» lets the notice through. */
+    fun audible(context: Context) = context.getSystemService(AudioManager::class.java).run { !isStreamMute(AudioManager.STREAM_ALARM) && getStreamVolume(AudioManager.STREAM_ALARM) > 0 }
+
     /** The notice makes itself heard now, as far as Android says. */
-    fun noticeLoud(context: Context) = mayShow(context) && off(context) == null && channelLoud(context) && !silenced(context) &&
+    fun noticeLoud(context: Context) = audible(context) && mayShow(context) && off(context) == null && channelLoud(context) && !silenced(context) &&
         (passes(context) || context.getSystemService(NotificationManager::class.java).currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL)
 
     /** The areas are watched with the app closed. */

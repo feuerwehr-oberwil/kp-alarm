@@ -1069,6 +1069,20 @@ class CrewTest {
         service.destroy()
     }
 
+    @Test @Config(shadows = [StrictAudio::class]) fun `a volume that the member raised before the service came stays`() {
+        val audio = context.getSystemService(AudioManager::class.java)
+        StrictAudio.may = { false }
+        CrewStore.volume(context, 1)
+        CrewRing.volumeBack(context)
+        StrictAudio.may = { true }
+        audio.setStreamVolume(AudioManager.STREAM_ALARM, raised(audio) + 2, 0)
+        val service = Robolectric.buildService(CrewRing::class.java, shadowOf(context).nextStartedService).create().startCommand(0, 1)
+        assertEquals(raised(audio) + 2, audio.getStreamVolume(AudioManager.STREAM_ALARM))
+        assertNull(CrewStore.volume(context))
+        assertTrue(shadowOf(service.get()).isStoppedBySelf)
+        service.destroy()
+    }
+
     @Test @Config(shadows = [StrictAudio::class]) fun `the page puts back what no service could, unless the member chose another volume since`() {
         val audio = context.getSystemService(AudioManager::class.java)
         StrictAudio.may = { true }
@@ -1215,6 +1229,23 @@ class CrewTest {
         service.destroy()
         assertEquals(1, audio.getStreamVolume(AudioManager.STREAM_ALARM))
         for (id in CrewSounds.files.keys) { CrewSounds.player(context, id); assertEquals(id, id == "horn", files.last() == horn) }
+    }
+
+    /** A test alarm must not pass on a phone that stays silent. */
+    @Test fun `while the alarm volume is off nothing says that it rang`() {
+        val audio = context.getSystemService(AudioManager::class.java)
+        audio.adjustStreamVolume(AudioManager.STREAM_ALARM, AudioManager.ADJUST_MUTE, 0)
+        for ((id, exact) in listOf("a" to true, "b" to false)) {
+            ShadowAlarmManager.setCanScheduleExactAlarms(exact)
+            receive(push(id = id))
+            val service = if (exact) play() else null
+            pass(3_000)
+            assertFalse("with the service: $exact", CrewStore.alarm(context, id)!!.rang)
+            CrewAlarms.quiet(context)
+            waitFor { receipts().any { it.getString("alarm_id") == id } }
+            assertTrue(receipts().none { it.getBoolean("rang") })
+            service?.destroy()
+        }
     }
 
     @Test fun `without exact alarms the service may not run from Android 14 on, and the notice rings alone`() {
