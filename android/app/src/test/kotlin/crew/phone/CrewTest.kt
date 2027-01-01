@@ -275,6 +275,15 @@ class CrewTest {
         goesOut(5).let { assertFalse(it.has("rev") || it.has("test")) }
     }
 
+    @Test fun `«Gehört» for a test with corrected words is still an answer to the test`() {
+        reply = { CrewReply(0) }
+        receive(push("test"))
+        receive(push("update", rev = 300))
+        CrewAlarms.answer(context, "a", CrewStore.COMING)
+        val kept = CrewStore.words(context).single { it.key == "answer:a" }.body
+        assertEquals(300L to true, kept.getLong("rev") to kept.getBoolean("test"))
+    }
+
     @Test fun `«Gehört» pressed when the test became real says nothing, and the ring goes on`() {
         reply = { CrewReply(0) }
         receive(push("test"))

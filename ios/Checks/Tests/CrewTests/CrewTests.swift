@@ -251,6 +251,15 @@ final class CrewBoxTests: XCTestCase {
         XCTAssertTrue(String(decoding: try XCTUnwrap(box.waiting(now: now).first).body, as: UTF8.self).hasSuffix(#""rev":7,"test":true}"#))
     }
 
+    /// The corrected words can come before the real call.
+    func testHeardForATestWithCorrectedWordsIsStillAnAnswerToTheTest() {
+        let test = CrewAlarm.after(push("test"), .init(title: "Probe"), known: nil, now: now)
+        box.save(CrewAlarm.after(push("update", rev: 30), .init(title: "Neu"), known: test, now: now))
+        box.answer(test.id, "coming", at: now, clock: nil)
+        XCTAssertEqual(box.answer(test.id)?.rev, 30)
+        XCTAssertEqual(box.answer(test.id)?.test, true)
+    }
+
     func testRefusedAnswerIsNotSentAndNotTriedAgain() throws {
         box.answer("a", "coming", at: now, clock: nil)
         let waiting = try XCTUnwrap(box.waiting(now: now).first)
