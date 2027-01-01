@@ -17,17 +17,20 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 
 import asyncpg  # type: ignore[import-untyped]
-from sqlalchemy import and_, delete, func, insert, or_, select, text, update
+from sqlalchemy import Float, Select, and_, case, cast, delete, func, insert, or_, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.exc import TimeoutError as NoConnection
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from .book import INCIDENT_TTL_S, Book, Copy, Done, Event, Order, due_at, from_state
-from .rules import FOLLOWS, MESSAGE, PENDING, Directory, Incident, Push, PushKey
+from .rules import FOLLOWS, MESSAGE, PENDING, TTL_S, Directory, Incident, Push, PushKey
 from .tables import SendAlarm, SendPush
 
 CONNECTIONS = 2
 LIMIT_S = 3
+# So many alarms at most that a step reads because something is due for them, and so many because they are new. Those
+# that its events name it always reads.
+MOST = 100
 RETENTION_S = 400 * 24 * 3600
 # Names the lock of sending in Postgres.
 LOCK = 0x4B50414C
@@ -130,12 +133,17 @@ class Store:
             directory = await self._station.directory(session) if events else None
             named = {e[name] for e in events for name in ("alarm_id", "occurrence") if e.get(name)}
             named |= {p.alarm_id for p in results} | {e["sent"].alarm_id for e in events if e.get("sent")}
+            named |= {alarm_id for e in events for alarm_id, *_ in e.get("holds", ())}
+            numbers = {e["number"] for e in events if e.get("number")}
+            recent = SendAlarm.seen_at > now - INCIDENT_TTL_S
+            newest = select(SendAlarm.alarm_id).where(recent).order_by(SendAlarm.seen_at.desc()).limit(MOST)
             found = await session.scalars(
                 select(SendAlarm).where(
                     or_(
                         SendAlarm.alarm_id.in_(named),
-                        SendAlarm.seen_at > now - INCIDENT_TTL_S,
-                        and_(SendAlarm.mode == book.mode, SendAlarm.due_at.is_not(None)),
+                        and_(SendAlarm.number.in_(numbers), recent),
+                        SendAlarm.alarm_id.in_(_due(book.mode, now)),
+                        SendAlarm.alarm_id.in_(newest),
                     ),
                 )
             )
@@ -190,9 +198,12 @@ class Store:
             return await decided(session, name)
 
     async def is_due(self, mode: str) -> bool:
-        """Whether `take` has something to do."""
+        """Whether `take` has something to do. ⚠️ Each alarm that is not over and can still ring counts, whatever `due_at`
+        says: an older server leaves out of it what it does not know."""
+        now = time.time()
+        left = and_(SendAlarm.seen_at > now - TTL_S, SendAlarm.data["closed_at"].astext.is_(None))
         async with self.session() as session:
-            due = select(SendAlarm.alarm_id).where(SendAlarm.mode == mode, SendAlarm.due_at <= time.time())
+            due = select(SendAlarm.alarm_id).where(SendAlarm.mode == mode, or_(SendAlarm.due_at <= now, left))
             return bool(await session.scalar(due.limit(1)))
 
     async def rang(self, alarm_id: str) -> dict[str, int]:
@@ -202,6 +213,18 @@ class Store:
     async def forget_token(self, device_id: str, push_token: str) -> None:
         async with self.session() as session:
             await self._station.forget_token(session, device_id, push_token)
+
+
+def _due(mode: str, now: float) -> Select[str]:
+    """The alarms for which something is to do now, the longest due first. ⚠️ Each step gives those that it reads a later
+    time, or none: so whatever owes a ring comes to its turn, however many there are."""
+    data = SendAlarm.data
+    look_at = cast(data["look_at"].astext, Float)  # an older server hands it on, and leaves it out of `due_at`
+    older = and_(SendAlarm.seen_at > now - TTL_S, data["written_rev"].astext.is_distinct_from(data["rev"].astext))
+    due_at_ = case((older, 0.0), else_=func.least(SendAlarm.due_at, look_at))
+    may = or_(SendAlarm.due_at.is_not(None), SendAlarm.seen_at > now - TTL_S)
+    due = select(SendAlarm.alarm_id).where(SendAlarm.mode == mode, may, due_at_ <= now)
+    return due.order_by(due_at_, SendAlarm.seen_at.desc()).limit(MOST)
 
 
 async def _pushes(session: AsyncSession, book: Book) -> dict[PushKey, Any]:

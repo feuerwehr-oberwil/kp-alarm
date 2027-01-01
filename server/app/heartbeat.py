@@ -14,6 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from . import doors, ringing
 from .clock import every_minute
 from .db import sessions
+from .sending.sender import Hindrance
 from .settings import settings
 
 logger = logging.getLogger(__name__)
@@ -26,6 +27,14 @@ PING_LIMIT_S = 10
 #: How long a server that starts has to read its phones before the first ping.
 START_S = 60
 
+#: for the log
+WHY: dict[Hindrance, str] = {
+    "old_list": "the phones were not read lately",
+    "not_stored": "an alarm is not stored",
+    "no_sign_in": "Google does not sign us in",
+    "no_phone": "nobody has a phone that rings",
+}
+
 _held = ""
 
 
@@ -36,7 +45,7 @@ async def _hindered() -> str:
     if settings.push_mode == "shadow" and not settings.trial:
         return "the trial is over, and sending only records"
     if why := ringing.sender().hindered():
-        return why
+        return WHY[why]
     try:
         # A write: a database that is full or read-only still answers a question.
         async with asyncio.timeout(LIMIT_S), sessions.begin() as db:

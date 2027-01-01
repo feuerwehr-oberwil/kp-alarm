@@ -12,9 +12,18 @@ from app import ringing
 from app.models import Alarm, AlarmPerson, Device, Receipt
 from app.sending import book, rules
 from app.sending import sender as sending
-from app.sending.tables import SendPush
-from tests.google import decrypt
-from tests.support import SOURCE_KEY, admin_browser, bearer, configure, group, set_groups, sign_in, until
+from app.sending.tables import SendAlarm, SendPush
+from tests.google import GONE, decrypt
+from tests.support import (
+    SOURCE_KEY,
+    admin_browser,
+    bearer,
+    configure,
+    group,
+    set_groups,
+    sign_in,
+    until,
+)
 from tests.test_intake import BOTH, fire, later
 from tests.test_sending import CONTENT, no_database
 
@@ -110,6 +119,25 @@ async def test_the_next_word_after_a_refused_push_is_the_same_ring(client, googl
     assert google.rings() == [("beat", 1)]
 
 
+@pytest.mark.parametrize("why", ["answered", "off"])
+async def test_a_phone_that_registers_again_stays_silent_for_who_is_not_waited_for(
+    client, google, village, db, monkeypatch, why
+):
+    google.answers = {"anna": [GONE]}
+    alarm = (await put(client)).json()
+    await google.settled()
+    google.messages.clear()
+    await db.execute(update(Device).where(Device.id == "phone-anna").values(push_token="token-new"))
+    village["anna"].rings = why != "off"
+    await db.commit()
+    if why == "answered":
+        await says(db, village["anna"], alarm["alarm_id"], "not_coming")
+    now = time.time()
+    monkeypatch.setattr("time.time", lambda: now + 60)
+    await take(google)
+    assert google.rings() == []
+
+
 async def test_a_phone_with_a_new_owner_rings_for_them(client, google, village, db):
     """The number belongs to the phone: it has rung once for its old owner."""
     await put(client, "RIC-1")
@@ -138,6 +166,32 @@ async def test_an_iphone_rings_three_times_for_the_same_alarm(client, google, ip
         assert google.rings() == want, seconds
     # nobody more, and the same answer for the source
     assert (await put(client)).json() == first
+
+
+async def test_who_answers_gets_the_new_address_without_the_ring(client, google, iphone, village, db, monkeypatch):
+    """A further ring would have brought it, and that one does not go out any more."""
+    alarm = (await put(client)).json()
+    await google.settled()
+    now = time.time()
+    monkeypatch.setattr("time.time", lambda: now + 36)
+    google.hangs = {"anna"}
+    await ringing.sender().take()
+    await put(client, address="Weg 2")
+    await until(lambda: any(p.kind == "update" for o in ringing.sender().book.open.values() for p in o.pushes.values()))
+    for seconds in (50, 64):  # each process is killed while it sends
+        process = google.crash()
+        monkeypatch.setattr("time.time", lambda s=seconds: now + s)
+        if seconds == 64:
+            await says(db, village["anna"], alarm["alarm_id"])
+            google.hangs = set()
+            google.messages.clear()
+        await process.take()
+        await asyncio.sleep(0.1)
+    for seconds in (70, 76):
+        monkeypatch.setattr("time.time", lambda s=seconds: now + s)
+        await take(google)
+    got = [(m["data"]["k"], decrypt(m["data"])["address"]) for m in google.messages if "anna" in m["token"]]
+    assert got == [("update", "Weg 2")]
 
 
 async def test_an_iphone_rings_again_by_itself(client, google, iphone, monkeypatch):
@@ -219,7 +273,31 @@ async def test_who_need_not_hear_it_again_does_not(client, google, iphone, villa
         monkeypatch.setattr("time.time", lambda s=seconds: now + s)
         await take(google)
     assert google.rings() == []
-    assert not await ringing.sender().store.is_due("live")  # nobody looks at it again
+    assert (await ringing.sender().decided(alarm_id)).next_rings() == []  # none is planned any more
+
+
+@pytest.mark.parametrize("case", ["planned", "on its way"])
+async def test_a_repeat_rings_after_a_stand_down(client, google, iphone, monkeypatch, case):
+    configure(monkeypatch, iphone_rings=2)
+    monkeypatch.setattr(iphone, "_plan_rings", lambda: None)
+    iphone.book.rings = 2
+    start = time.time()
+    await put(client, address="Weg 1")
+    await google.settled()
+    google.messages.clear()
+    off = fire("RIC-1", title="Abbruch", address="", kind="message")
+    if case == "on its way":
+        google.answers = {"anna": [(503, {})] * 2}
+        monkeypatch.setattr("time.time", lambda: start + 36)
+        await iphone.take()
+        await until(lambda: len(google.answers["anna"]) == 1)
+    await client.put("/api/intake/alarms/news-1", json=off, headers=bearer(SOURCE_KEY))
+    google.answers.clear()
+    await google.settled()
+    for seconds in (40, 50, 60):
+        monkeypatch.setattr("time.time", lambda s=seconds: start + s)
+        await take(google)
+    assert google.rings() == TWO
 
 
 async def test_an_answer_stops_a_ring_that_waits_for_google(client, google, iphone, village, db, monkeypatch):
@@ -334,6 +412,60 @@ async def test_who_heard_a_test_is_asked_again_once_it_is_real(client, google, i
     monkeypatch.setattr("time.time", lambda: now + rules.TTL_S + 36)
     await take(google)
     assert ("anna", 12) in google.rings()
+
+
+@pytest.mark.parametrize("how", ["made", "taken up"])
+@pytest.mark.parametrize("heard", ["the test", "the alarm"])
+async def test_a_ring_that_an_older_server_wrote_off_comes_all_the_same(
+    client, google, iphone, village, db, monkeypatch, heard, how
+):
+    """For that one any answer is enough, also a late «Gehört» for the test. Who answered the alarm stays in peace."""
+    await set_groups(db, [group("t1", "1", codes=["RIC-T"], kind="test"), group("g1", "2", codes=["RIC-1"])])
+    await put(client, "RIC-T")
+    await google.settled()
+    now = time.time()
+    real = (await put(client, "RIC-1")).json()
+    await google.settled()
+    first = await db.scalar(select(SendPush).where(SendPush.kind == "alarm", SendPush.device_id == "phone-anna"))
+    row = {c.name: getattr(first, c.name) for c in SendPush.__table__.columns if c.name != "id"}
+    row |= {"event": f"{first.event[: rules.EVENT_ID]}+1", "r": 12, "outcome": "superseded", "http_status": None}
+    db.add(SendPush(**row | {"duration_ms": None, "unsure": how == "taken up"}))
+    rev = real["rev"] if heard == "the alarm" else 0
+    who = AlarmPerson.person_id == village["anna"].id
+    said = {"answer": "coming", "answered_at": datetime.now(UTC), "answered_rev": rev}
+    await db.execute(update(AlarmPerson).where(who).values(**said))
+    await db.execute(update(SendAlarm).values(due_at=None))
+    await db.commit()
+    google.messages.clear()
+    ringing.use(process := google.process())
+    await process._fcm.warm()
+    rings = []
+    for seconds in (36, 41, 72, 77, 110):
+        monkeypatch.setattr("time.time", lambda s=seconds: now + s)
+        await take(google)
+        rings += [(seconds, *ring) for ring in google.rings()]
+    assert rings == ([(36, "anna", 12), (72, "anna", 13)] if heard == "the test" else [])
+
+
+@pytest.mark.parametrize("third", [rules.SENT, rules.EXPIRED])
+def test_a_ring_that_is_done_is_not_taken_up_again(third):
+    """An older server wrote the second ring off, and the phone was back for the third. No later look rings that one again."""
+    start = time.time()
+    one = rules.Incident("A-1", "A-1", "live", rules.ALARM, start, start, rings=3)
+    phone = {"platform": "ios", "proto": rules.R_PROTO}
+    for event, outcome, r, took in (
+        ("e", rules.SENT, 11, 100),
+        ("e+1", rules.SUPERSEDED, 12, None),
+        ("e+2", third, 13, 70_000),
+    ):
+        push = rules.Push(
+            event, "A-1", 1, rules.ALARM, "anna", "phone-anna", start, outcome, duration_ms=took, r=r, phone=phone
+        )
+        one.pushes[push.key] = push
+    here = rules.Device("phone-anna", "anna", "ios", "token", "", True, {}, rules.R_PROTO)
+    for age in (120, 700, 800, 99_000):
+        assert one.ring_again(rules.Directory((), {"anna": True}, (here,)), start + age) == []
+    assert one.next_rings() == []
 
 
 async def test_a_phone_that_went_back_to_an_older_app_hears_no_end(client, google, officer, village, db, monkeypatch):

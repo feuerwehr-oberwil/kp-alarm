@@ -186,6 +186,27 @@ async def test_a_repeated_answer_from_a_clock_ahead_does_not_beat_a_newer_one(cr
     assert await _press(first) == "not_coming"  # the phone did not hear that it was stored
 
 
+@pytest.mark.parametrize("ended", [False, True])
+async def test_a_press_counts_once(crew, client, db, ended):
+    """A phone that did not hear the answer sends it again, with a better time. Meanwhile the other phone said no. Also when
+    all of it arrives after the end."""
+    anna = await sign_in(db, crew["anna"])
+    await _put(db, crew["anna"])
+    if ended:
+        await db.execute(update(Alarm).values(closed_at=datetime.now(UTC)))
+        await db.commit()
+    first = {"answer": "coming", "press": "press-1"}
+
+    async def _press(body: dict) -> tuple[str, int]:
+        said = (await anna.put("/api/crew/alarms/ruf-1/answer", json=body)).json()
+        return said["my_answer"], said["counts"]["coming"]
+
+    assert await _press({**first, "at": _at(-3)}) == ("coming", 1)
+    assert await _press({**first, "at": _at(-2.5)}) == ("coming", 1)
+    assert await _press({"answer": "not_coming", "press": "press-2", "at": _at(-2)}) == ("not_coming", 0)
+    assert await _press({**first, "at": _at(-1)}) == ("not_coming", 0)
+
+
 @pytest.mark.parametrize("order", [("coming", "not_coming"), ("not_coming", "coming")])
 async def test_two_answers_of_the_same_moment_end_the_same_in_any_order(crew, client, db, order):
     anna = await sign_in(db, crew["anna"])

@@ -30,15 +30,18 @@ import org.json.JSONObject
 /** An alarm as this phone got it. [rev]: the newest whose text it took. [call]: the `r` that said whether it is a test.
  *  [rung]: the highest `r` that sounded here, 0 = one without
  *  `r`, -1 = none. [opened]: the member looked at it. [refused]: the station will never take [answer].
- *  [unsent]: it never got it, and nobody tries any more. */
+ *  [unsent]: it never got it, and nobody tries any more. [real]: [answer] was given to the real alarm, for the page can know that it
+ *  is real before the push comes. */
 data class CrewAlarm(
     val id: String, val rev: Long, val kind: String, val title: String, val address: String = "", val text: String = "",
     val group: String = "", val lat: Double? = null, val lng: Double? = null,
     val receivedAt: Long, val answer: String? = null, val rung: Long = -1, val opened: Boolean = false, val refused: Boolean = false,
-    val call: Long? = null, val unsent: Boolean = false,
+    val call: Long? = null, val unsent: Boolean = false, val real: Boolean = false,
 ) {
     /** The answer that counts. */
     val given get() = answer.takeUnless { refused && !test }
+    /** The answer holds when the push comes that says the alarm is real. One that the station refused does not: the phone asks again. */
+    val stays get() = real && !refused
     /** Rings like an alarm and asks for nothing but «Gehört»: that the station refuses a late one is no matter. */
     val test get() = kind == "test"
     /** Over, by the station's word: nobody has to come any more. */
@@ -46,7 +49,7 @@ data class CrewAlarm(
     val rang get() = rung >= 0
 
     fun json(): JSONObject = JSONObject().put("id", id).put("rev", rev).put("kind", kind).put("title", title).put("address", address)
-        .put("text", text).put("group", group).put("lat", lat).put("lng", lng).put("receivedAt", receivedAt).put("answer", answer).put("rung", rung).put("opened", opened).put("refused", refused).put("call", call).put("unsent", unsent)
+        .put("text", text).put("group", group).put("lat", lat).put("lng", lng).put("receivedAt", receivedAt).put("answer", answer).put("rung", rung).put("opened", opened).put("refused", refused).put("call", call).put("unsent", unsent).put("real", real)
 
     companion object {
         /** ⚠️ Throws for a record without `opened`: its `rung` counts something else. Without the record the alarm rings again. */
@@ -54,7 +57,7 @@ data class CrewAlarm(
             json.getString("id"), json.getLong("rev"), json.getString("kind"), json.getString("title"), json.optString("address"),
             json.optString("text"), json.optString("group"), json.number("lat"), json.number("lng"),
             json.getLong("receivedAt"), if (json.isNull("answer")) null else json.getString("answer"), json.getLong("rung"), json.getBoolean("opened"), json.optBoolean("refused"),
-            json.optLong("call", -1).takeIf { it > 0 }, json.optBoolean("unsent"))
+            json.optLong("call", -1).takeIf { it > 0 }, json.optBoolean("unsent"), json.optBoolean("real"))
         fun JSONObject.number(key: String) = optDouble(key).takeUnless { it.isNaN() }
     }
 }
@@ -62,6 +65,9 @@ data class CrewAlarm(
 /** Something the station has to hear. [key] is what a newer one of the same kind replaces. */
 data class CrewWord(val key: String, val body: JSONObject, val since: Long) {
     val alarm: String get() = key.substringAfter(':')
+    /** An answer that was given to the real alarm, and not to the test that it was before. */
+    val real get() = !body.optBoolean("test", true)
+    fun json(): JSONObject = JSONObject().put("key", key).put("body", body).put("since", since)
 }
 
 /**
@@ -133,8 +139,8 @@ object CrewStore {
     }
     fun boot(context: Context) = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
 
-    /** An answer as it waits. */
-    fun press(context: Context, answer: String) = stamped(context, JSONObject().put("answer", answer))
+    /** An answer as it waits, with an id of its own that it keeps: the station counts it once. [rev]: the words that the member had before them, [test]: and whether as a test. Null = not known here. */
+    fun press(context: Context, answer: String, rev: Long? = null, test: Boolean? = null) = stamped(context, JSONObject().put("answer", answer).put("rev", rev).put("test", test).put("press", UUID.randomUUID().toString()))
     /** A word that happens now. `up` and `boot` say when that was without the phone's clock. */
     fun stamped(context: Context, body: JSONObject): JSONObject = body.put("at", iso(System.currentTimeMillis()))
         .put("up", SystemClock.elapsedRealtime()).put("boot", boot(context))
@@ -166,10 +172,11 @@ object CrewStore {
         it.given == null && !it.ended && now - it.receivedAt < if (it.test) 10 * 60_000L else 6 * 3600_000L
     }
     /** In its old place when the phone knows it, else on top. */
-    @Synchronized fun keep(context: Context, alarm: CrewAlarm) {
+    @Synchronized fun keep(context: Context, alarm: CrewAlarm) = write(context, "alarms" to with(context, alarm))
+    private fun with(context: Context, alarm: CrewAlarm): List<JSONObject> {
         val all = alarms(context)
         val now = if (all.any { it.id == alarm.id }) all.map { if (it.id == alarm.id) alarm else it } else listOf(alarm) + all
-        write(context, "alarms", now.take(MOST).map { it.json() })
+        return now.take(MOST).map { it.json() }
     }
 
     /** The last ring that nobody ended yet, also one that a restart or Android cut off. */
@@ -187,8 +194,14 @@ object CrewStore {
     // --- words for the station: `answer:<alarm>`, `receipt:<alarm>:<rev>:<r>`, `status:`, `device:`
 
     @Synchronized fun words(context: Context): List<CrewWord> = list(prefs(context).getString("words", null)).mapNotNull { runCatching { CrewWord(it.getString("key"), it.getJSONObject("body"), it.getLong("since")) }.getOrNull() }
-    @Synchronized fun say(context: Context, key: String, body: JSONObject, now: Long = System.currentTimeMillis()) =
-        words(context, words(context).filter { it.key != key } + CrewWord(key, body, now))
+    @Synchronized fun say(context: Context, key: String, body: JSONObject, now: Long = System.currentTimeMillis()) = write(context, "words" to with(context, CrewWord(key, body, now)))
+    private fun with(context: Context, word: CrewWord) = words(context).filter { it.key != word.key }.plus(word).map { it.json() }
+    /** The answer [press] to the alarm [id], and [alarm] as it is with it; null = this phone does not have the alarm. ⚠️ In one step: Android
+     *  can end the app after any other. */
+    @Synchronized fun answer(context: Context, id: String, press: JSONObject, alarm: CrewAlarm?) {
+        val word = "words" to with(context, CrewWord("answer:$id", press, System.currentTimeMillis()))
+        if (alarm == null) write(context, word) else write(context, word, "alarms" to with(context, alarm))
+    }
     /** The station does not have the answer to this alarm. */
     fun waits(context: Context, id: String) = words(context).any { it.key == "answer:$id" } || alarm(context, id)?.unsent == true
     /** How long ago the member gave the answer that waits, null = none waits, or it is from before a restart. */
@@ -199,11 +212,9 @@ object CrewStore {
         val before = words(context)
         val now = before.filterNot { it.key == word.key && it.since == word.since && it.body.toString() == word.body.toString() }
         if (now.size == before.size) return false
-        words(context, now)
+        write(context, "words" to now.map { it.json() })
         return true
     }
-    private fun words(context: Context, words: List<CrewWord>) =
-        write(context, "words", words.map { JSONObject().put("key", it.key).put("body", it.body).put("since", it.since) })
 
     // --- the rest
 
@@ -263,7 +274,9 @@ object CrewStore {
 
     /** What cannot be read is left out: it must not stop a push or a round. */
     private fun list(text: String?) = runCatching { JSONArray(text ?: "[]") }.getOrDefault(JSONArray()).let { all -> (0 until all.length()).mapNotNull(all::optJSONObject) }
-    private fun write(context: Context, key: String, items: List<JSONObject>) { prefs(context).edit().putString(key, JSONArray(items).toString()).commit() }
+    private fun write(context: Context, vararg lists: Pair<String, List<JSONObject>>) {
+        prefs(context).edit().apply { lists.forEach { (key, items) -> putString(key, JSONArray(items).toString()) } }.commit()
+    }
 
     /** ISO 8601 in UTC (java.time needs Android 8). */
     fun iso(time: Long): String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(time))

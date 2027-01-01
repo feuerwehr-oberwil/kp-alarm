@@ -1755,6 +1755,56 @@
         }
       }
     },
+    "/api/intake/state": {
+      "get": {
+        "tags": [
+          "intake"
+        ],
+        "summary": "Get State",
+        "description": "Does nothing. 200 = the address and the key are right, and this is the ``mode``. Whether phones ring only an alarm\nshows: ``reason`` says what is known to be wrong.",
+        "operationId": "get_state_api_intake_state_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeStateOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/intake/alarms/{number}": {
       "put": {
         "tags": [
@@ -4012,6 +4062,42 @@
             "type": "string",
             "format": "date-time",
             "title": "At"
+          },
+          "rev": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMaximum": 9.223372036854776e+18,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rev"
+          },
+          "test": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test"
+          },
+          "press": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Press"
           }
         },
         "type": "object",
@@ -5774,6 +5860,67 @@
           "unknown_codes"
         ],
         "title": "IntakeOut"
+      },
+      "IntakeStateOut": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "shadow",
+              "live"
+            ],
+            "title": "Mode"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "",
+              "off",
+              "old_list",
+              "not_stored",
+              "no_sign_in",
+              "no_phone",
+              "refused"
+            ],
+            "title": "Reason"
+          },
+          "phones": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phones"
+          },
+          "phones_read_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phones Read S"
+          },
+          "signed_in": {
+            "type": "boolean",
+            "title": "Signed In"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode",
+          "reason",
+          "phones",
+          "phones_read_s",
+          "signed_in"
+        ],
+        "title": "IntakeStateOut"
       },
       "InviteIn": {
         "properties": {

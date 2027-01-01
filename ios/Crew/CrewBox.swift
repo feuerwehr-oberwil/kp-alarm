@@ -39,8 +39,10 @@ struct CrewBox {
         }
     }
     /// `refused`: the station will never take it. `exact`: `at` is the station's time, not only the phone's.
-    /// `after`: the last exact time of an earlier press. `press`: its own for ever, also after the answer to a test was thrown away
-    struct Answer: Codable { var alarmId: String, answer: String, at: Date, exact = false, after: Date?, press: String? = nil, sent = false, refused = false }
+    /// `after`: the last exact time of an earlier press. `press`: its own for ever, also after the answer to a test was thrown away.
+    /// `id`: the name of the press at the station, which counts it once. It stays when the time gets better.
+    /// `rev`: the words that the member had before them, `test`: and whether as a test. Nil = not known here.
+    struct Answer: Codable { var alarmId: String, answer: String, at: Date, rev: Int? = nil, test: Bool? = nil, exact = false, after: Date?, press: String? = nil, id: String? = nil, sent = false, refused = false }
     struct Status: Codable { var available: Bool, at: Date, press: String? = nil, sent = false }
     /// `areas`: polygons as in GeoJSON; `inside`: the last sure answer; `version`: of the station's
     /// boundary, nil = the member drew them
@@ -123,10 +125,11 @@ struct CrewBox {
     func opened(_ id: String) -> Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent(place("opened/\(Self.name(id)).json")).path) }
     func markOpened(_ id: String) { write(true, place("opened/\(Self.name(id)).json")) }
 
-    /// A new call wants its own look; `answer`: the answer goes too.
+    /// A new call wants its own look; `answer`: the answer to the test goes too. ⚠️ One to the real alarm stays, unless the
+    /// station refused it: the page can know that it is real before the push comes.
     func forgetOpened(_ id: String, answer: Bool) {
         remove(place("opened/\(Self.name(id)).json"))
-        if answer { remove(place("answers/\(Self.name(id)).json")) }
+        if answer, self.answer(id).map({ $0.test != false || $0.refused }) ?? true { remove(place("answers/\(Self.name(id)).json")) }
     }
 
     /// The body is one receipt in a list, as the station takes it. Its file, for the transfer.
@@ -142,12 +145,12 @@ struct CrewBox {
 
     func answer(_ id: String) -> Answer? { read(place("answers/\(Self.name(id)).json")) }
     /// The last press wins. ⚠️ The station goes by the time, so a press gets the station's, and never looks older than the
-    /// one before it. False when the phone could not keep it.
+    /// one before it. `rev`, `test`: what the page or the notice showed, nil = what this phone has. False when the phone could not keep it.
     @discardableResult
-    func answer(_ alarm: String, _ answer: String, at: Date, clock: CrewClock?) -> Bool {
-        let before = self.answer(alarm), exact = clock?.time(at), floor = before.flatMap { $0.exact ? $0.at : $0.after }
-        return write(Answer(alarmId: alarm, answer: answer, at: Self.after(exact == nil ? before?.at : floor, exact ?? at), exact: exact != nil, after: floor,
-                            press: UUID().uuidString), place("answers/\(Self.name(alarm)).json"))
+    func answer(_ alarm: String, _ answer: String, at: Date, rev: Int? = nil, test: Bool? = nil, clock: CrewClock?) -> Bool {
+        let id = UUID().uuidString, known = self.alarm(alarm), before = self.answer(alarm), exact = clock?.time(at), floor = before.flatMap { $0.exact ? $0.at : $0.after }
+        return write(Answer(alarmId: alarm, answer: answer, at: Self.after(exact == nil ? before?.at : floor, exact ?? at), rev: rev ?? known?.rev, test: test ?? known.map { $0.kind == .test },
+                            exact: exact != nil, after: floor, press: id, id: id), place("answers/\(Self.name(alarm)).json"))
     }
     /// Presses from before the station's time was known get it now.
     func correct(_ clock: CrewClock?) {
@@ -186,7 +189,11 @@ struct CrewBox {
         var out: [Waiting] = []
         for answer in unsent(now: now) {
             guard let path = CrewCall.answer(answer.alarmId) else { continue }
-            out.append(Waiting(name: "answers/\(Self.name(answer.alarmId)).json", member: member, press: answer.press ?? "-", method: "PUT", path: path, body: Self.json(["answer": answer.answer, "at": CrewTime.text(answer.at)]), at: answer.at))
+            var body: [String: Any] = ["answer": answer.answer, "at": CrewTime.text(answer.at)]
+            body["rev"] = answer.rev
+            body["test"] = answer.test
+            body["press"] = answer.id
+            out.append(Waiting(name: "answers/\(Self.name(answer.alarmId)).json", member: member, press: answer.press ?? "-", method: "PUT", path: path, body: Self.json(body), at: answer.at))
         }
         if let status, !status.sent {
             // ⚠️ the only thing about a place that ever leaves the phone: in (true) or out (false)

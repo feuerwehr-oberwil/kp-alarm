@@ -69,6 +69,7 @@ MAY = {
     "GET /api/crew/messages/groups": {"officer"},
     "GET /api/crew/messages/{message_id}/answers": {"officer"},
     # programs
+    "GET /api/intake/state": {"source"},
     "PUT /api/intake/alarms/{number}": {"source"},
     "POST /api/intake/alarms/{number}/compare": {"source"},
     "GET /api/station/state": set(RIGHTS),

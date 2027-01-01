@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from dataclasses import asdict
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Path, status
@@ -13,6 +14,7 @@ from ..comparison import Reason
 from ..db import Db, sessions
 from ..keys import bearer, matches
 from ..ringing import Sending
+from ..sending.sender import Hindrance
 from ..settings import settings
 from ..texts import CleanModel
 
@@ -91,6 +93,28 @@ NumberOrId = Annotated[str, Path(pattern=r"^[A-Za-z0-9._:-]{1,90}(~[0-9a-f]{1,16
 
 _off = HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Sending is off. An earlier call can have been stored")
 _no_database = HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The database does not answer, send it again")
+
+
+class IntakeStateOut(BaseModel):
+    #: in ``shadow`` no phone rings, and ``off`` takes no alarm
+    mode: Literal["off", "shadow", "live"]
+    #: What is wrong here by what this server knows, "" = nothing. ``old_list``: the phones were not read for minutes;
+    #: ``not_stored``: an alarm waits for the database; ``no_sign_in``: no valid sign-in at Google; ``no_phone``: nobody has
+    #: one that rings; ``refused``: Google took the last alarm, or the last silent question, for no phone. ⚠️ Only ``off``
+    #: says that an alarm is not taken: with the others it is, and it can ring.
+    reason: Hindrance
+    #: what this server holds for an alarm while its database is away: phones (null = none read yet), the age of that list,
+    #: and a valid sign-in at Google
+    phones: int | None
+    phones_read_s: int | None
+    signed_in: bool
+
+
+@router.get("/state", response_model=IntakeStateOut)
+async def get_state(_source: Source, sending: Sending) -> IntakeStateOut:
+    """Does nothing. 200 = the address and the key are right, and this is the ``mode``. Whether phones ring only an alarm
+    shows: ``reason`` says what is known to be wrong."""
+    return IntakeStateOut(mode=sending.mode, **asdict(sending.state()))
 
 
 @router.put("/alarms/{number}", response_model=IntakeOut)

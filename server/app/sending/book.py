@@ -41,6 +41,7 @@ BY_HAND = "by_hand"
 BURST = 5
 BURST_S = 600
 BURST_QUIET_S = 3600
+NO_PHONE_REACHED = "kein Telefon erreicht"
 TOO_LATE = "zu spät gespeichert, nicht mehr gesendet"
 
 
@@ -66,6 +67,7 @@ class Copy:
     closed_by: str = ""
     revs: tuple[int, ...] = ()  # every one that phones can have
     failed: bool = False  # it rang and the database refused it: this is all that it has
+    real_rev: int = 0  # `Incident.real_rev`
 
 
 @dataclass(frozen=True)
@@ -234,6 +236,7 @@ class Book:
             closed_at=one.closed_at,
             closed_by=one.closed_by,
             revs=tuple(sorted(revs)),
+            real_rev=one.real_rev,
         )
 
     def _on_intake(self, event: Event, directory: Directory, now: float) -> Done:
@@ -253,9 +256,11 @@ class Book:
         content = self._content(one, event)
         codes = list(dict.fromkeys(rules.code(c) for c in event["codes"])) or [""]
         new, rev, notes = [c for c in codes if c not in one.called], before, len(one.notes)
+        edited, was = bool(one.content) and content != one.content, one.kind
         if one.kind != rules.MESSAGE and new:
             tests = all(gs and all(g.kind == "test" for g in gs) for gs in map(directory.groups_of, new))
-            one.kind = rules.TEST if tests and (not one.called or one.kind == rules.TEST) else rules.ALARM
+            one.kind = rules.TEST if tests and (not one.called or was == rules.TEST) else rules.ALARM
+        real = was == rules.TEST and one.kind == rules.ALARM
         opened_again = bool(new) and one.closed_at is not None
         if opened_again:
             one.closed_at, one.closed_by = None, ""
@@ -291,8 +296,6 @@ class Book:
             why.append(f"{said} – alle {'informiert' if one.kind == rules.MESSAGE else 'alarmiert'}")
         one.everybody = one.everybody or everybody
         people = directory.everybody() if everybody else frozenset[str]()
-        if event["at"] - one.opened_at <= rules.TTL_S and one.closed_at is None:
-            people |= one.unreached()
         pushes = one.call(
             directory,
             event["id"],
@@ -304,7 +307,16 @@ class Book:
             now,
             opened_again=opened_again,
             memory=event.get("memory", False),
+            again=one.unreached(directory, now, edited or real) if one.closed_at is None else {},
         )
+        if real:
+            one.real_rev = one.rev
+        if real or edited:
+            # What rang from memory said the same with its own revision, and can be answered already. Words that only the
+            # memory has got no revision of their own: no answer is one to them yet.
+            same = sent and rang and sent.rev > before and sent.content == one.content
+            one.words_rev = sent.rev if sent and same else one.rev + (not new and event.get("memory", False))
+        one.rang_real(rang)
         if off_list:
             pushes += one.off_list(event["id"], sorted(off_list - set(one.ringing)), event["at"])
         for text in why:
@@ -493,6 +505,8 @@ class Book:
                 push.owner, push.until = self.owner, now + LEASE_S
         for one in [o for o in self.open.values() if o.mode == self.mode]:
             pushes = one.take(directory, now, self.owner if event.get("memory") else "")
+            if not event.get("memory"):  # its copy of the phones is an old one
+                pushes += one.late(directory, now)
             if pushes := [*pushes, *one.ring_again(directory, now)]:
                 done += self._order(one, pushes, one.rev, now, again=True)
             if one.check_at and one.check_at <= now:
@@ -509,6 +523,7 @@ class Book:
         check."""
         if one := self.open.get(event["alarm_id"]):
             one.told = event["text"] or one.told
+            one.missed = max(one.missed, event.get("missed", 0))
             if event["until"] is not None and one.check_at == event["until"]:
                 one.check_at = None
         return []
@@ -525,14 +540,19 @@ class Book:
 
 
 def _with_place(one: Incident, source: str, said: dict[str, Any]) -> dict[str, Any]:
-    """The content of an alarm after a source said `said` about it. The first title and text stay: two
-    sources write them differently, and each would undo the other. An address or a pin counts when there was
-    none, or when it comes from the source that gave the present one."""
+    """The content of an alarm after a source said `said` about it. Two sources write their words differently, and each
+    would undo the other: so a title, a text, an address or a pin counts when there was none, or when it comes from the
+    source that gave the present one. What a source leaves out stays."""
     old = one.content
     if not old:
         one.placed_by = source
+        one.worded_by = {name: source for name in ("title", "text") if said[name]}
         return said
-    content = {**old, "title": old["title"] or said["title"], "text": old["text"] or said["text"]}
+    content = dict(old)
+    for name in ("title", "text"):
+        # an alarm of an earlier version does not say who worded it
+        if said[name] and (not old[name] or one.worded_by.get(name, one.origin) == source):
+            content[name], one.worded_by[name] = said[name], source
     first_pin = said["lat"] is not None and old["lat"] is None
     first_address = bool(said["address"]) and not old["address"]
     if not (first_pin or first_address or source == one.placed_by):
@@ -567,17 +587,25 @@ def _check(one: Incident, now: float) -> None:
 
 def due_at(one: Incident) -> float | None:
     """When `take` has something to do for this alarm."""
-    times = [one.check_at] if one.check_at else []
+    times = [at for at in (one.check_at, one.look_at) if at]
     times += [p.until for p in one.pushes.values() if p.outcome == rules.PENDING]
+    times += [p.until for p in one.second_tries()]
     times += [at for at, _push in one.next_rings()]
     return min(times, default=None)
 
 
 def from_state(state: dict[str, Any]) -> Incident:
-    """A row of `send_alarms`. During a deploy it can have fields of a newer version: they stay in it."""
+    """A row of `send_alarms`. During a deploy it can have fields of a newer version: they stay in it. ⚠️ A server that
+    knows no `words_rev` can have changed it since: then no answer of before is one to what it says now, and it did not
+    plan to look for phones that come late."""
     known = {f.name for f in fields(Incident)} - {"pushes", "other"}
     one = Incident(**{k: v for k, v in state.items() if k in known})
     one.other = {k: v for k, v in state.items() if k not in known}
+    if one.written_rev != one.rev:
+        one.words_rev, one.real_rev = one.rev, one.rev if one.kind == rules.ALARM else 0
+        one.written_rev = one.rev
+        if one.kind != rules.TEST and one.closed_at is None:
+            one.look_at = one.seen_at
     return one
 
 
@@ -586,6 +614,9 @@ def notice(one: Incident, rang: dict[str, int] | None, below: int | None = None)
     which a phone rang, None when that cannot be read. `below`: say it when less than so many percent of the people
     confirmed; None while it is too early for that."""
     parts = list(one.notes)
+    missed = max(one.missed, 0 if below is None else one.got_nothing(rang or {}))
+    if missed and not any(NO_PHONE_REACHED in note for note in one.notes):
+        parts.append(f"{f'{missed} Telefone haben' if missed > 1 else '1 Telefon hat'} den Alarm nicht bekommen")
     if one.kind == rules.ALARM and not one.with_phone():
         parts.append("niemand wurde alarmiert")
     elif below is not None and one.kind != rules.MESSAGE:

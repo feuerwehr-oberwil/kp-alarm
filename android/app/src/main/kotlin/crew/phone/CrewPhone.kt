@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
@@ -65,8 +66,11 @@ object CrewChecks {
     /** Android does not hold the app back. */
     fun battery(context: Context) = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
 
+    /** The alarm volume is on. While it is off nobody knows that a tone was heard, also where «Bitte nicht stören» lets the notice through. */
+    fun audible(context: Context) = context.getSystemService(AudioManager::class.java).run { !isStreamMute(AudioManager.STREAM_ALARM) && getStreamVolume(AudioManager.STREAM_ALARM) > 0 }
+
     /** The notice makes itself heard now, as far as Android says. */
-    fun noticeLoud(context: Context) = mayShow(context) && off(context) == null && channelLoud(context) && !silenced(context) &&
+    fun noticeLoud(context: Context) = audible(context) && mayShow(context) && off(context) == null && channelLoud(context) && !silenced(context) &&
         (passes(context) || context.getSystemService(NotificationManager::class.java).currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL)
 
     /** The areas are watched with the app closed. */
@@ -118,6 +122,7 @@ class CrewPhone : Plugin() {
         synchronized(this) { open = true }
         // awake and in the app, where the alarm stands
         CrewAlarms.opened(context)
+        CrewRing.volumeLater(context)
     }
     override fun handleOnStop() { synchronized(this) { open = false; hush() } }
 
@@ -133,7 +138,7 @@ class CrewPhone : Plugin() {
         .put("deviceId", CrewStore.device(context)).put("registered", CrewSync.registered(context))
         // without a member no channel is made, so nothing is looked at
         .put("checks", if (CrewStore.active(context)) CrewChecks.all(context) else JSONObject().put("notifications", false).put("loud", false).put("battery", false).put("location", false))
-        .put("xiaomi", Xiaomi.here).put("sound", CrewStore.sound(context)).put("muted", CrewStore.muted(context)).put("mutedUntil", CrewStore.mutedUntil(context) ?: JSONObject.NULL).put("build", BuildConfig.VERSION_CODE)
+        .put("xiaomi", Xiaomi.here).put("samsung", Maker.samsung).put("sound", CrewStore.sound(context)).put("muted", CrewStore.muted(context)).put("mutedUntil", CrewStore.mutedUntil(context) ?: JSONObject.NULL).put("build", BuildConfig.VERSION_CODE)
         .put("area", JSObject().put("on", CrewStore.areas(context) != null).put("inside", CrewStore.inside(context) ?: JSONObject.NULL).put("version", CrewStore.areaVersion(context) ?: JSONObject.NULL))
         .put("waiting", CrewStore.words(context).count { it.key.startsWith("answer:") }))
 
@@ -176,6 +181,7 @@ class CrewPhone : Plugin() {
                 !CrewChecks.locationOn(context) -> page(call, null, Settings.ACTION_LOCATION_SOURCE_SETTINGS)
                 else -> answerState(call)
             }
+            "maker" -> open(call, Maker.lists() + details())
             else -> call.reject("what is missing")
         }
     }
@@ -215,7 +221,7 @@ class CrewPhone : Plugin() {
     @PluginMethod fun alarms(call: PluginCall) = call.resolve(JSObject().put("alarms", JSArray(CrewStore.alarms(context).map {
         JSObject().put("id", it.id).put("rev", it.rev).put("kind", it.kind).put("title", it.title).put("address", it.address).put("text", it.text)
             .put("group", it.group).put("lat", it.lat ?: JSONObject.NULL).put("lng", it.lng ?: JSONObject.NULL)
-            .put("received_at", CrewStore.iso(it.receivedAt)).put("rang", it.rang).put("answer", it.answer).put("refused", it.refused)
+            .put("received_at", CrewStore.iso(it.receivedAt)).put("rang", it.rang).put("answer", it.answer).put("answer_test", if (it.real) false else null).put("refused", it.refused)
     })))
 
     /** The page shows this alarm. */
@@ -229,7 +235,7 @@ class CrewPhone : Plugin() {
         val answer = call.getString("answer")
         if (id.isNullOrEmpty() || answer != CrewStore.COMING && answer != CrewStore.NOT_COMING) return call.reject("Not an answer")
         // the phone's own moment: only that is by the station's time and after the press before
-        val at = CrewAlarms.answer(context, id, answer!!) ?: return call.reject("No member")
+        val at = CrewAlarms.answer(context, id, answer!!, heard = call.getBoolean("test"), rev = call.data.optLong("rev", -1).takeIf { it >= 0 }) ?: return call.reject("No member")
         CrewSync.now(context) {
             val outcome = CrewSync.outcome(id, at)
             call.resolve(JSObject().put("sent", outcome == CrewSync.Said.SENT).put("refused", outcome == CrewSync.Said.REFUSED))

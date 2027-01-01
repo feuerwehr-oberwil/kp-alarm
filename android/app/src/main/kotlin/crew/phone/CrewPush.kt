@@ -51,7 +51,8 @@ data class CrewPush(val id: String, val rev: Long, val kind: String, val at: Lon
     }
     /** The first ring of a call: 1, 11, 21 … The numbers behind it are its repeats. */
     val calls get() = r != null && r % 10 == 1L
-    /** The alarm was only a test so far: it rings, and what the member did with the test says nothing about this. */
+    /** The alarm was only a test so far: it rings, and what the member did with the test says nothing about this. An answer that was
+     *  [CrewAlarm.stays] is kept. */
     fun turnsReal(known: CrewAlarm?) = known?.test == true && kind !in listOf("test", "update", ENDED) && names(known)
     /** It says what the alarm is. Test or not goes by the ring, not by the words: the higher `r`; with the same `r` or none an alarm is one,
      *  whatever its `rev`. */
@@ -87,7 +88,7 @@ data class CrewPush(val id: String, val rev: Long, val kind: String, val at: Lon
     /** The alarm as the phone keeps it. */
     fun alarm(context: Context, known: CrewAlarm?, now: Long): CrewAlarm {
         val what = if (kind == ENDED) ENDED else if (kind == "test" || kind == "update" && known?.kind == "test") "test" else "alarm"
-        val before = known?.let { if (turnsReal(it)) it.copy(answer = null, refused = false, unsent = false, opened = false) else it } ?: CrewAlarm(id, rev, what, "", receivedAt = now)
+        val before = known?.let { if (!turnsReal(it)) it else if (it.stays) it.copy(opened = false) else it.copy(answer = null, refused = false, unsent = false, opened = false) } ?: CrewAlarm(id, rev, what, "", receivedAt = now)
         val named = if (known == null || names(known)) before.copy(kind = what, call = r.takeUnless { kind == ENDED || kind == "update" } ?: before.call) else before
         // overtaken: the newer text stays
         if (known != null && !newer(known)) return named

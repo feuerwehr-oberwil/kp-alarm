@@ -233,19 +233,32 @@ final class CrewBoxTests: XCTestCase {
         XCTAssertTrue(box.answer("../x/1", "coming", at: now, clock: nil))
         let first = try XCTUnwrap(box.waiting(now: now).first)
         XCTAssertEqual([first.method, first.path], ["PUT", "/api/crew/alarms/%2E%2E%2Fx%2F1/answer"])
-        XCTAssertEqual(String(decoding: first.body, as: UTF8.self), #"{"answer":"coming","at":"2026-12-29T11:00:00.125Z"}"#)
+        XCTAssertEqual(String(decoding: first.body, as: UTF8.self), #"{"answer":"coming","at":"2026-12-29T11:00:00.125Z","press":"\#(first.press)"}"#)
 
         // changed while the first one is on its way: the late word about it does not settle the new one
         // …also when the clock went back an hour, and the station still gets a later time
         box.answer("../x/1", "not_coming", at: now.addingTimeInterval(-3600), clock: nil)
         box.settle(first.name, press: first.press)
         let second = try XCTUnwrap(box.waiting(now: now).first)
-        XCTAssertEqual(String(decoding: second.body, as: UTF8.self), #"{"answer":"not_coming","at":"2026-12-29T11:00:00.126Z"}"#)
+        XCTAssertEqual(String(decoding: second.body, as: UTF8.self), #"{"answer":"not_coming","at":"2026-12-29T11:00:00.126Z","press":"\#(second.press)"}"#)
         XCTAssertEqual(box.answer("../x/1")?.sent, false)
         box.settle(second.name, press: second.press)
         XCTAssertEqual(box.answer("../x/1")?.sent, true)
         XCTAssertEqual(box.unsent().count, 0)
         XCTAssertEqual(box.answer("../x/1")?.answer, "not_coming", "the page still shows it")
+        // the words that it was given to, by the page's word; an earlier version kept none
+        box.answer("../x/1", "coming", at: now, rev: 7, test: true, clock: nil)
+        XCTAssertTrue(String(decoding: try XCTUnwrap(box.waiting(now: now).first).body, as: UTF8.self).hasSuffix(#""rev":7,"test":true}"#))
+    }
+
+    /// The corrected words can come before the real call.
+    func testHeardForATestWithCorrectedWordsIsStillAnAnswerToTheTest() throws {
+        let words = try XCTUnwrap(CrewPush(["v": "1", "id": "a", "rev": "30", "k": "update", "ts": "1798542000"]))
+        let test = CrewAlarm(id: "a", rev: 10, kind: .test, text: .init(title: "Probe"), receivedAt: now)
+        box.save(CrewAlarm.after(words, .init(title: "Neu"), known: test, now: now))
+        box.answer("a", "coming", at: now, clock: nil)
+        XCTAssertEqual(box.answer("a")?.rev, 30)
+        XCTAssertEqual(box.answer("a")?.test, true)
     }
 
     func testRefusedAnswerIsNotSentAndNotTriedAgain() throws {
@@ -280,20 +293,24 @@ final class CrewBoxTests: XCTestCase {
 
     func testPressGetsTheStationsTimeOnceItIsKnown() throws {
         let start = Date(), ahead = CrewClock(station: start.addingTimeInterval(-3600), phone: start)
+        /// The name that the station knows the press by.
+        func name() throws -> String? { (try JSONSerialization.jsonObject(with: try XCTUnwrap(box.waiting().first).body) as? [String: Any])?["press"] as? String }
         box.answer("a", "coming", at: start, clock: nil)
-        let raw = try XCTUnwrap(box.answer("a"))
+        let raw = try XCTUnwrap(box.answer("a")), named = try XCTUnwrap(try name())
         box.correct(nil)
         XCTAssertEqual(box.answer("a")?.at, raw.at, "still unknown")
         box.correct(ahead)
         let exact = try XCTUnwrap(box.answer("a"))
         XCTAssertEqual(exact.at.timeIntervalSince(start), -3600, accuracy: 1)
         XCTAssertNotEqual(exact.press, raw.press, "what iOS holds with the old time is stale")
+        XCTAssertEqual(try name(), named, "for the station it is the same press")
         box.correct(ahead)
         XCTAssertEqual(box.answer("a")?.at, exact.at, "once")
         // a later press, made after a restart of the phone: not known again, and still newer when it is
         box.answer("a", "not_coming", at: start.addingTimeInterval(-9000), clock: nil)
         box.correct(ahead)
         XCTAssertGreaterThan(try XCTUnwrap(box.answer("a")).at, exact.at)
+        XCTAssertNotEqual(try name(), named)
         XCTAssertLessThan(try XCTUnwrap(box.answer("a")).at.timeIntervalSince(start), -3590)
     }
 

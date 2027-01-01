@@ -233,6 +233,9 @@ class Device(Base):
     #: the last silent question of the server, and the first one since the phone's last word (crew/watch.py)
     last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     asked_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: Since when Google takes no push for it: its token is dead, or the silent question failed. None = it took the last
+    #: question, or the phone has a new token since
+    refused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: since when the server looks whether this person's phone goes silent
     watched_since: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
@@ -284,6 +287,8 @@ class Alarm(Base):
     closed_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
     #: it rang, and the database refused what it said
     failed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    #: the revision with which a test became real, 0 = it never was one (sending/rules.py)
+    real_rev: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
 
 
 class Comparison(Base):
@@ -313,8 +318,12 @@ class AlarmPerson(Base):
     answer: Mapped[str | None] = mapped_column(String(16), nullable=True)
     #: when they pressed it (crew/press.py)
     answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: The revision that they had before them then. 0 = an older app did not say: it holds back no ring with news.
+    answered_rev: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     #: crew/press.py · Early
     early: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    #: the last presses that became an answer (crew/press.py · name)
+    presses: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
 
 
 class Receipt(Base):

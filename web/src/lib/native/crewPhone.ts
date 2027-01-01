@@ -9,6 +9,9 @@ export type CrewCheck = 'notifications' | 'loud' | 'battery' | 'location'
 /** Only on one platform. `time_sensitive` (iPhone): a focus lets the alarm through. `unused` (Android): the system does
  *  not put the app to sleep when nobody opens it for months. */
 export type CrewExtraCheck = 'time_sensitive' | 'unused'
+/** What no app can read: the set-up asks for it, and only the test alarm proves it. `watch`: an Apple Watch takes the alarm from
+ *  a locked iPhone. The others are the maker's own list of apps that may run while nobody uses them. */
+export type CrewUnknown = 'watch' | 'samsung' | 'xiaomi'
 
 /** What the phone knows about itself. */
 export interface CrewPhoneState {
@@ -20,6 +23,8 @@ export interface CrewPhoneState {
   checks: Record<CrewCheck, boolean> & Partial<Record<CrewExtraCheck, boolean>>
   /** a Xiaomi phone: it has switches of its own, and the set-up names them */
   xiaomi?: boolean
+  /** the same for a Samsung */
+  samsung?: boolean
   /** id of the chosen sound (`sounds()`) */
   sound: string
   /** `inside` null = not known yet; the answer for ANY of the areas. `version`: the one that `setAreas` gave */
@@ -52,9 +57,14 @@ export interface CrewPhoneAlarm {
   rang: boolean
   /** absent = nothing answered on this phone */
   answer?: CrewAnswer
+  /** false = given to the real alarm, whatever `kind` this phone has; absent in an older app */
+  answer_test?: boolean
   /** the station does not take that answer, and nobody tries again */
   refused?: boolean
 }
+
+/** What the page showed when the member answered: the words, and whether as a test. */
+export interface AnswerTo { rev: number; test: boolean }
 
 export interface CrewPhonePlugin {
   state(): Promise<CrewPhoneState>
@@ -62,7 +72,7 @@ export interface CrewPhonePlugin {
    *  Never asks the member anything. The phone also does it by itself when its push token changes. */
   register(): Promise<void>
   /** The system's question, or the settings page after a refusal. Resolves with the state after it. */
-  ask(o: { what: CrewCheck | CrewExtraCheck }): Promise<CrewPhoneState>
+  ask(o: { what: CrewCheck | CrewExtraCheck | /** the list of a Samsung or a Xiaomi */ 'maker' }): Promise<CrewPhoneState>
   /** Everything this phone received and still keeps, newest first. */
   alarms(): Promise<{ alarms: CrewPhoneAlarm[] }>
   /** The page shows this alarm: its ring ends, and a repeat of it stays silent. ⚠️ Only from the alarm's own screen: an alarm that
@@ -71,7 +81,7 @@ export interface CrewPhonePlugin {
   /** Through the phone's queue, like the buttons on the lock screen, and it stops the ringing.
    *  `sent` false = kept, and tried again until the station has it, unless it `refused`. The phone
    *  stamps the answer itself, by the station's clock; an `at` counts for nothing. */
-  answer(o: { alarmId: string; answer: CrewAnswer; at?: string }): Promise<{ sent: boolean; refused?: boolean }>
+  answer(o: { alarmId: string; answer: CrewAnswer; at?: string } & Partial<AnswerTo>): Promise<{ sent: boolean; refused?: boolean }>
   sounds(): Promise<{ sounds: { id: string; name: string }[] }>
   /** At the alarm's volume, until its end or `stopSound`. Playing another one ends the first. */
   playSound(o: { id: string }): Promise<void>

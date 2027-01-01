@@ -10,9 +10,11 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.os.UserManager
@@ -34,6 +36,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -43,10 +46,20 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowAlarmManager
+import org.robolectric.shadows.ShadowAudioManager
 import org.robolectric.shadows.ShadowBuild
 import org.robolectric.shadows.ShadowMediaPlayer
 import org.robolectric.util.ReflectionHelpers
+
+/** Drops a volume without an error while the app [may] not change it. */
+@Implements(AudioManager::class) class StrictAudio : ShadowAudioManager() {
+    @Implementation override fun setStreamVolume(streamType: Int, index: Int, flags: Int) { if (may()) super.setStreamVolume(streamType, index, flags) }
+    companion object { var may: () -> Boolean = { true } }
+}
 
 @RunWith(RobolectricTestRunner::class)
 class CrewTest {
@@ -241,6 +254,81 @@ class CrewTest {
         assertNull(alarm()!!.answer)
         assertTrue(CrewStore.words(context).none { it.key == "answer:a" })
         assertNull("it does not say that it is a test", CrewAlarms.ringNote(context, CrewStore.ringing(context)!!).extras.getString(Notification.EXTRA_SUB_TEXT))
+    }
+
+    @Test fun `an answer to the real alarm outlives the push that says it is real`() {
+        reply = { CrewReply(0) }
+        receive(push("test"))
+        // the page knows it from the station, and there is no network since
+        CrewAlarms.answer(context, "a", CrewStore.NOT_COMING, heard = false, rev = 99)
+        receive(push(rev = 99, r = 11))
+        assertEquals("it rings all the same", "a", ringing())
+        assertEquals(CrewStore.NOT_COMING, alarm()!!.answer)
+        val kept = CrewStore.words(context).single { it.key == "answer:a" }.body
+        assertEquals(99L to false, kept.getLong("rev") to kept.getBoolean("test"))
+    }
+
+    @Test fun `an answer to the real alarm outlives both pushes that come after it`() {
+        reply = { CrewReply(0) }
+        // the page knows the alarm from the station before any push is here
+        CrewAlarms.answer(context, "a", CrewStore.NOT_COMING, heard = false, rev = 99)
+        receive(push("test"))
+        receive(push(rev = 99, r = 11))
+        assertEquals("it rings all the same", "a", ringing())
+        assertEquals(CrewStore.NOT_COMING, CrewStore.words(context).single { it.key == "answer:a" }.body.getString("answer"))
+    }
+
+    /** Android can end the app between two writes. */
+    @Test fun `an answer and what it was given to are kept in one step`() {
+        reply = { CrewReply(0) }
+        receive(push("test"))
+        val kept = mutableListOf<Pair<Boolean, Boolean>>()
+        val look = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> kept += CrewStore.waits(context, "a") to (alarm()!!.stays) }
+        prefs().registerOnSharedPreferenceChangeListener(look)
+        CrewAlarms.answer(context, "a", CrewStore.NOT_COMING, heard = false, rev = 99)
+        shadowOf(Looper.getMainLooper()).idle()
+        prefs().unregisterOnSharedPreferenceChangeListener(look)
+        assertEquals(true to true, kept.first())
+    }
+
+    @Test fun `an answer that the station refused holds back no repeat of the real alarm`() {
+        reply = { CrewReply(0) }
+        receive(push("test"))
+        CrewAlarms.answer(context, "a", CrewStore.NOT_COMING, heard = false, rev = 99)
+        CrewAlarms.settled(context, "a", CrewStore.NOT_COMING, true)
+        receive(push(rev = 99, r = 11))
+        assertNull(alarm()!!.answer)
+    }
+
+    @Test fun `an answer names the words it was given to`() {
+        fun goesOut(count: Int): JSONObject { CrewSync.now(context); waitFor { answers("a").size == count }; return answers("a").last() }
+        receive(push("test"))
+        CrewAlarms.answer(context, "a", CrewStore.COMING)
+        val first = goesOut(1).also { assertEquals(100L to true, it.getLong("rev") to it.getBoolean("test")) }.getString("press")
+        receive(push(rev = 201, r = 11))
+        CrewAlarms.answer(context, "a", CrewStore.COMING)
+        goesOut(2).let { assertEquals(201L to false, it.getLong("rev") to it.getBoolean("test")); assertNotEquals(first, it.getString("press")) }
+        // the page can be ahead of this phone
+        CrewAlarms.answer(context, "a", CrewStore.NOT_COMING, rev = 305)
+        assertEquals(305L, goesOut(3).getLong("rev"))
+        // the newer words are there, and the notice still showed the older ones
+        val old = CrewAlarms.ringNote(context, CrewStore.ringing(context) ?: CrewRinging("t", "a", 201, 11, now, now + 60_000, 0))
+        val pressed = shadowOf(old.actions.single { it.title == "Komme" }.actionIntent).savedIntent
+        CrewStore.keep(context, alarm()!!.copy(rev = 401))
+        CrewReceiver().onReceive(context, pressed)
+        assertEquals(201L, goesOut(4).getLong("rev"))
+        // one that an earlier version of the app kept says nothing
+        CrewStore.say(context, "answer:a", JSONObject().put("answer", "coming").put("at", CrewStore.iso(now)))
+        goesOut(5).let { assertFalse(it.has("rev") || it.has("test") || it.has("press")) }
+    }
+
+    @Test fun `«Gehört» for a test with corrected words is still an answer to the test`() {
+        reply = { CrewReply(0) }
+        receive(push("test"))
+        receive(push("update", rev = 300))
+        CrewAlarms.answer(context, "a", CrewStore.COMING)
+        val kept = CrewStore.words(context).single { it.key == "answer:a" }.body
+        assertEquals(300L to true, kept.getLong("rev") to kept.getBoolean("test"))
     }
 
     @Test fun `«Gehört» pressed when the test became real says nothing, and the ring goes on`() {
@@ -994,6 +1082,99 @@ class CrewTest {
         assertNull(CrewStore.volume(context))
     }
 
+    private fun raised(audio: AudioManager) = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM) * 7 / 10
+    /** Android 17: a volume changes only for a page on the screen or a running ring service. Any other try ends without an error. */
+    @Test @Config(shadows = [StrictAudio::class]) fun `the service raises the volume itself, and puts it back before it ends`() {
+        val audio = context.getSystemService(AudioManager::class.java)
+        StrictAudio.may = { true }
+        audio.setStreamVolume(AudioManager.STREAM_ALARM, 1, 0)
+        StrictAudio.may = { false }
+        receive(push())
+        assertEquals(1, audio.getStreamVolume(AudioManager.STREAM_ALARM))
+        val service = Robolectric.buildService(CrewRing::class.java, Intent().putExtra(CrewAlarms.TOKEN, CrewStore.ringing(context)!!.token)).create()
+        // Android sees the service a moment after its start
+        var seen = false
+        StrictAudio.may = { seen && shadowOf(service.get()).run { lastForegroundNotification != null && !isStoppedBySelf } }
+        service.startCommand(0, 1)
+        seen = true
+        pass(500)
+        assertEquals(raised(audio), audio.getStreamVolume(AudioManager.STREAM_ALARM))
+        assertEquals(1, CrewStore.volume(context))
+        CrewAlarms.answer(context, "a", CrewStore.COMING)
+        assertEquals(1, audio.getStreamVolume(AudioManager.STREAM_ALARM))
+        assertNull(CrewStore.volume(context))
+        service.destroy()
+    }
+
+    @Test @Config(shadows = [StrictAudio::class]) fun `a ring that ends while its volume goes up leaves the phone as it was`() {
+        val audio = context.getSystemService(AudioManager::class.java)
+        StrictAudio.may = { true }
+        audio.setStreamVolume(AudioManager.STREAM_ALARM, 1, 0)
+        receive(push())
+        val answer = Thread { CrewAlarms.answer(context, "a", CrewStore.COMING) }
+        StrictAudio.may = { if (answer.state == Thread.State.NEW) { answer.start(); answer.join(500) }; true }
+        val service = Robolectric.buildService(CrewRing::class.java, Intent().putExtra(CrewAlarms.TOKEN, CrewStore.ringing(context)!!.token)).create().startCommand(0, 1)
+        answer.join()
+        pass(500)
+        assertEquals(1, audio.getStreamVolume(AudioManager.STREAM_ALARM))
+        assertNull(CrewStore.volume(context))
+        service.destroy()
+    }
+
+    @Test @Config(shadows = [StrictAudio::class]) fun `after Android ended the app, the service comes once more for the volume alone`() {
+        val audio = context.getSystemService(AudioManager::class.java)
+        StrictAudio.may = { true }
+        audio.setStreamVolume(AudioManager.STREAM_ALARM, raised(audio), 0)
+        StrictAudio.may = { false }
+        CrewStore.volume(context, 1)
+        CrewStore.ring(context, CrewRinging("t", "a", 1, 1, now, SystemClock.elapsedRealtime() - 1, CrewStore.boot(context)))
+        CrewAlarms.tick(context, "t")
+        assertEquals("it is not forgotten", 1, CrewStore.volume(context))
+        val start = shadowOf(context).nextStartedService
+        val service = Robolectric.buildService(CrewRing::class.java, start).create()
+        // Android sees the service a moment after its start
+        var seen = false
+        StrictAudio.may = { seen && shadowOf(service.get()).run { lastForegroundNotification != null && !isStoppedBySelf } }
+        service.startCommand(0, 1)
+        seen = true
+        pass(500)
+        val note = shadowOf(service.get()).lastForegroundNotification
+        assertNull("the screen stays dark", note.fullScreenIntent)
+        assertEquals(CrewAlarms.NOTICES, note.channelId)
+        assertEquals(1, audio.getStreamVolume(AudioManager.STREAM_ALARM))
+        assertNull(CrewStore.volume(context))
+        assertTrue(shadowOf(service.get()).isStoppedBySelf)
+        service.destroy()
+    }
+
+    @Test @Config(shadows = [StrictAudio::class]) fun `a volume that the member raised before the service came stays`() {
+        val audio = context.getSystemService(AudioManager::class.java)
+        StrictAudio.may = { false }
+        CrewStore.volume(context, 1)
+        CrewRing.volumeBack(context)
+        StrictAudio.may = { true }
+        audio.setStreamVolume(AudioManager.STREAM_ALARM, raised(audio) + 2, 0)
+        val service = Robolectric.buildService(CrewRing::class.java, shadowOf(context).nextStartedService).create().startCommand(0, 1)
+        assertEquals(raised(audio) + 2, audio.getStreamVolume(AudioManager.STREAM_ALARM))
+        assertNull(CrewStore.volume(context))
+        assertTrue(shadowOf(service.get()).isStoppedBySelf)
+        service.destroy()
+    }
+
+    @Test @Config(shadows = [StrictAudio::class]) fun `the page puts back what no service could, unless the member chose another volume since`() {
+        val audio = context.getSystemService(AudioManager::class.java)
+        StrictAudio.may = { true }
+        for ((found, after) in listOf(raised(audio) to 1, 3 to 3)) {
+            audio.setStreamVolume(AudioManager.STREAM_ALARM, found, 0)
+            CrewStore.volume(context, 1)
+            // its time is over, and the timer that ends it is late
+            CrewStore.ring(context, CrewRinging("t", "a", 1, 1, now, SystemClock.elapsedRealtime() - 1, CrewStore.boot(context)))
+            CrewRing.volumeLater(context)
+            assertEquals(after, audio.getStreamVolume(AudioManager.STREAM_ALARM))
+            assertNull(CrewStore.volume(context))
+        }
+    }
+
     @Test fun `the words and buttons of one member never go out in the name of the next`() {
         receive(push())
         val old = CrewAlarms.ringNote(context, CrewStore.ringing(context)!!)
@@ -1126,6 +1307,23 @@ class CrewTest {
         service.destroy()
         assertEquals(1, audio.getStreamVolume(AudioManager.STREAM_ALARM))
         for (id in CrewSounds.files.keys) { CrewSounds.player(context, id); assertEquals(id, id == "horn", files.last() == horn) }
+    }
+
+    /** A test alarm must not pass on a phone that stays silent. */
+    @Test fun `while the alarm volume is off nothing says that it rang`() {
+        val audio = context.getSystemService(AudioManager::class.java)
+        audio.adjustStreamVolume(AudioManager.STREAM_ALARM, AudioManager.ADJUST_MUTE, 0)
+        for ((id, exact) in listOf("a" to true, "b" to false)) {
+            ShadowAlarmManager.setCanScheduleExactAlarms(exact)
+            receive(push(id = id))
+            val service = if (exact) play() else null
+            pass(3_000)
+            assertFalse("with the service: $exact", CrewStore.alarm(context, id)!!.rang)
+            CrewAlarms.quiet(context)
+            waitFor { receipts().any { it.getString("alarm_id") == id } }
+            assertTrue(receipts().none { it.getBoolean("rang") })
+            service?.destroy()
+        }
     }
 
     @Test fun `without exact alarms the service may not run from Android 14 on, and the notice rings alone`() {
@@ -1298,9 +1496,9 @@ class CrewTest {
         assertFalse(CrewSync.round(context))
         reply = { fine() }
         assertTrue(CrewSync.round(context))
-        assertEquals("sent again it is the same press", 1, answers("a").map { it.getString("at") }.distinct().size)
+        assertEquals("sent again it is the same press", 1, answers("a").map { it.getString("at") to it.getString("press") }.distinct().size)
         assertTrue(answers("a").last().getString("at") < CrewStore.iso(now - 3500_000))
-        assertEquals(setOf("answer", "at"), answers("a").last().keys().asSequence().toSet())
+        assertEquals(setOf("answer", "at", "press"), answers("a").last().keys().asSequence().toSet())
         // the time goes back by a minute: only the same alarm has to be later than its press before
         CrewStore.serverTime(context, now - 3660_000)
         clock = { now - 3660_000 }
@@ -1504,6 +1702,13 @@ class CrewTest {
         assertFalse(Xiaomi.overLock(context))
         ops.setMode(10020, Process.myUid(), context.packageName, AppOpsManager.MODE_ALLOWED)
         assertTrue(Xiaomi.overLock(context))
+    }
+
+    @Test fun `the way to the maker's own list of apps that may run`() {
+        for ((maker, to) in listOf("samsung" to "com.samsung.android.lool", "Xiaomi" to "com.miui.securitycenter", "Google" to null)) {
+            ShadowBuild.setManufacturer(maker)
+            assertEquals(maker, to, Maker.lists().firstOrNull()?.let { it.component?.packageName ?: it.`package` })
+        }
     }
 
     // --- «Im Dorf»: a square of about 1.1 km with a hole, and a small one far away

@@ -50,7 +50,8 @@ final class NotifyService: UNNotificationServiceExtension {
             change { $0.title = words.title; $0.body = words.body; $0.userInfo[CrewAlarm.member] = box.member; $0.userInfo[CrewAlarm.page] = text.page }
             return finish()
         }
-        let held = box.lock()
+        // ⚠️ before the wait for another push: that wait must not make this one too old to ring
+        let now = shared.clock?.now(), held = box.lock()
         lock.lock()
         self.held = held
         lock.unlock()
@@ -60,7 +61,7 @@ final class NotifyService: UNNotificationServiceExtension {
         change { $0.title = words.title; $0.body = words.body; $0.userInfo[CrewAlarm.member] = box.member }
         // kept first: from then on «Gehört» on the notice of the test says nothing (CrewPhone · keep)
         if push.turnsReal(known) { box.save(alarm); box.forgetOpened(push.id, answer: true) }
-        let rings = push.rings(known, answered: box.answer(push.id) != nil, opened: box.opened(push.id), muted: muted, now: shared.clock?.now())
+        let rings = push.rings(known, answered: box.answer(push.id) != nil, opened: box.opened(push.id), muted: muted, now: now)
         if rings { tone(setup.sound) } else { quiet() }
         if rings, push.calls { box.forgetOpened(push.id, answer: false) }
         box.save(alarm)

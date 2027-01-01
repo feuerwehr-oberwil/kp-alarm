@@ -7,11 +7,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app import ringing
-from app.models import Alarm, DoorState
+from app.models import Alarm, Device, DoorState
 from app.sending import book
+from app.sending.rules import Directory
 from app.sending.tables import SendAlarm, SendPush
 from tests.google import decrypt
 from tests.support import (
@@ -120,6 +121,28 @@ async def test_a_pin_or_a_better_address_is_silent(send, google):
     await send(fire(lat=47.6, lng=7.6), key=OTHER_SOURCE_KEY)
     assert [decrypt(m["data"])["address"] for m in google.messages] == ["Beispielweg 1, Musterdorf"] * 2
     assert google.took() == [("anna", "update"), ("beat", "update")]
+
+
+async def test_a_source_corrects_its_own_title_and_text_silently(send, google):
+    """The phones must not say «Brand klein» above the new address. What a source leaves out stays."""
+    await send(fire(text=""))
+    await send(fire("RIC-1", title="Pager", text="Vom Pager"), key=OTHER_SOURCE_KEY)
+    google.messages.clear()
+    await send(fire(title="Brand gross", text="Dachstock"))  # the text is the other one's
+    await send(fire(title="", text=""))
+    got = [decrypt(m["data"]) for m in google.messages]
+    assert [(m["title"], m["text"]) for m in got] == [("Brand gross", "Vom Pager")] * 2
+    assert google.took() == [("anna", "update"), ("beat", "update")]
+    await send(fire("RIC-1", title="PAGER 2", text="Vom Pager, neu"), key=OTHER_SOURCE_KEY)
+    got = [decrypt(m["data"]) for m in google.messages]
+    assert [(m["title"], m["text"]) for m in got] == [("Brand gross", "Vom Pager, neu")] * 2
+
+
+async def test_an_older_title_that_comes_late_changes_nothing(send, google):
+    await send(fire(title="Brand gross", seq=2))
+    google.took()
+    await send(fire(title="Brand klein", seq=1))
+    assert google.took() == []
 
 
 async def test_a_number_used_again_is_another_alarm(send, google, village, client, db, monkeypatch):
@@ -246,6 +269,24 @@ async def test_an_alarm_for_test_groups_only_is_a_test_until_a_real_code_comes(s
     assert len(google.took()) == 4
 
 
+async def test_a_tester_whose_push_was_refused_hears_the_real_one(send, google):
+    google.answers = {"dora": [(400, {})]}
+    await send(fire("RIC-T"))
+    assert google.took() == []
+    await send(fire("RIC-T", "RIC-1"))
+    assert google.rings() == [("anna", 1), ("beat", 1), ("dora", 11)]
+
+
+async def test_a_tester_whose_real_call_was_refused_is_tried_again(send, google):
+    """The test that came before does not count as the alarm."""
+    await send(fire("RIC-T"))
+    google.answers = {"dora": [(400, {})]}
+    await send(fire("RIC-T", "RIC-1"))
+    google.messages.clear()
+    await send(fire("RIC-T", "RIC-1"))
+    assert google.rings() == [("dora", 11)]
+
+
 async def test_an_empty_test_group_is_still_a_test(send, google, db):
     await set_groups(db, [group("t1", codes=["RIC-T"], kind="test"), group("g1", codes=["RIC-1"])])
     got = await send(fire("RIC-T"))
@@ -253,6 +294,11 @@ async def test_an_empty_test_group_is_still_a_test(send, google, db):
     # an empty alarm group rings everybody
     await send(fire(), "A-2")
     assert len(google.took()) == 4
+
+
+async def test_a_field_that_the_server_does_not_know_refuses_no_alarm(send, google):
+    await send(fire("RIC-1", newer={"field": 7}))
+    assert google.rings() == [("anna", 1), ("beat", 1)]
 
 
 async def test_a_long_text_does_not_stop_an_alarm(send, google):
@@ -439,3 +485,64 @@ async def test_a_later_group_changes_no_reason_of_who_was_called(send, village, 
     body = {"provider": "other", "ids": ["o-1", "o-2"]}
     r = await client.post("/api/intake/alarms/A-1/compare", json=body, headers=bearer(SOURCE_KEY))
     assert r.json()["ids"] == {"o-1": "rings", "o-2": "rings"}
+
+
+async def _state(client, key: str = SOURCE_KEY) -> tuple[int, Any, Any]:
+    r = await client.get("/api/intake/state", headers=bearer(key))
+    return r.status_code, r.json().get("mode"), r.json().get("reason")
+
+
+async def test_a_source_proves_its_way_without_an_alarm(client, google, village, db, monkeypatch):
+    process = ringing.sender()
+    assert await _state(client) == (200, "live", "old_list")  # a server that just started
+    await process._fcm.warm()
+    await process._read()
+    assert await _state(client) == (200, "live", "")
+    held = (await client.get("/api/intake/state", headers=bearer(SOURCE_KEY))).json()
+    assert held == {"mode": "live", "reason": "", "phones": 4, "phones_read_s": 0, "signed_in": True}
+    assert await _state(client, "wrong") == (401, None, None)
+    with monkeypatch.context() as m:
+        m.setattr(process, "directory", Directory((), {}, ()))
+        assert await _state(client) == (200, "live", "no_phone")
+    assert google.took() == [] and await db.scalar(select(func.count()).select_from(SendAlarm)) == 0
+    assert await db.scalar(select(DoorState)) is None  # the page must not say that an alarm came
+    configure(monkeypatch, push_mode="off")
+    ringing.use(google.process())
+    assert await _state(client) == (200, "off", "off")
+
+
+@pytest.mark.parametrize("reason", ["no_sign_in", "old_list"])
+async def test_what_the_state_finds_old_stops_no_alarm(client, google, village, monkeypatch, reason):
+    """An alarm signs in and reads the phones itself."""
+    process = ringing.sender()
+    await process._fcm.warm()
+    await process._read()
+    if reason == "no_sign_in":
+        process._fcm._expires = 0.0
+    else:
+        process._read_at -= 3600
+    assert await _state(client) == (200, "live", reason)
+    r = await client.put("/api/intake/alarms/A-1", json=fire(), headers=bearer(SOURCE_KEY))
+    await google.settled()
+    assert r.status_code == 200 and sorted(google.took()) == [("anna", "alarm"), ("beat", "alarm")]
+    assert await _state(client) == (200, "live", "")
+
+
+async def test_the_state_says_when_google_refused_every_phone(client, google, village, db, monkeypatch):
+    process = ringing.sender()
+    await process._fcm.warm()
+    await process._read()
+    google.answers = {"anna": [(403, {})], "beat": [(403, {})]}
+    await client.put("/api/intake/alarms/A-1", json=fire(), headers=bearer(SOURCE_KEY))
+    await google.settled()
+    assert await _state(client) == (200, "live", "refused")
+    # one phone that Google takes says that it takes ours
+    google.answers = {"anna": [(403, {})]}
+    await client.put("/api/intake/alarms/A-2", json=fire(), headers=bearer(SOURCE_KEY))
+    await google.settled()
+    assert await _state(client) == (200, "live", "")
+    # the silent question of the day found the same of all phones
+    await db.execute(update(Device).values(refused_at=func.now()))
+    await db.commit()
+    await process._read()
+    assert await _state(client) == (200, "live", "refused")

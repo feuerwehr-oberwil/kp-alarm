@@ -146,7 +146,7 @@ class CrewScreen : Activity() {
     private fun answer(answer: String) {
         val alarm = alarm ?: return
         changes = null
-        if (CrewAlarms.answer(this, alarm.id, answer, member, heard = alarm.test) != null) CrewSync.now(this)
+        if (CrewAlarms.answer(this, alarm.id, answer, member, heard = alarm.test, rev = alarm.rev) != null) CrewSync.now(this)
     }
 
     private fun app() {

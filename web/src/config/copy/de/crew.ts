@@ -61,6 +61,7 @@ export const crewCopy = {
       next: 'Weiter',
       step: 'Schritt {n} von {total}',
       allow: 'Erlauben',
+      openSettings: 'Einstellungen öffnen',
       later: 'Später',
       done: 'Fertig',
       withoutTest: 'Ohne Test beenden',
@@ -78,6 +79,12 @@ export const crewCopy = {
         // meets the automatic status.
         location: { title: 'Von selbst verfügbar', text: 'Die App prüft den Standort dieses Telefons, auch wenn sie geschlossen ist oder nicht benutzt wird. So merkt sie, ob du in deinem Gebiet bist, und «Wer ist da» stimmt, ohne dass du daran denkst.', why: 'Gespeichert wird nur: im Gebiet ja oder nein. Dein Standort bleibt auf dem Telefon.' },
       },
+      // what the phone cannot tell (phoneReady.ts · unknownOf)
+      unknown: {
+        watch: { title: 'Trägst du eine Apple Watch?', text: 'Dann kommt der Alarm auf die Uhr, und das gesperrte iPhone bleibt still. Öffne die App «Watch», tippe auf «Mitteilungen» und schalte unter «iPhone-Mitteilungen spiegeln von» «{app}» aus.', why: 'Ohne Apple Watch: Tippe auf «Weiter».' },
+        samsung: { title: 'Auf Samsung: nie in den Stand-by', text: 'Tippe auf das Plus und wähle «{app}». Die Liste heisst «Apps nie automatisch in Stand-by». Du findest sie auch unter «Akku» › «Grenzen der Hintergrundnutzung».', why: 'Samsung legt Apps schlafen, die du lange nicht öffnest. Eine schlafende App klingelt nicht.' },
+        xiaomi: { title: 'Auf Xiaomi: Autostart einschalten', text: 'Schalte in der Liste «{app}» ein. Du findest sie auch in den Einstellungen unter «Apps» › «Autostart».', why: 'Ohne Autostart kann Xiaomi die App beenden. Dann klingelt es vielleicht nicht.' },
+      },
     },
     test: {
       title: 'Testalarm',
@@ -86,6 +93,10 @@ export const crewCopy = {
       iphoneText: 'Er klingelt nur auf diesem Telefon, nach 10 Sekunden. Halte ihn gedrückt und tippe auf «Gehört».',
       start: 'Testalarm starten',
       coming: 'Gleich klingelt es. Sperre jetzt den Bildschirm.',
+      lockText: 'Starte den Test, sperre das Telefon und leg es hin. Nach 10 Sekunden klingelt es, nur auf diesem Telefon.',
+      lockIphone: 'Halte den Alarm gedrückt und tippe auf «Gehört».',
+      lockNow: 'Sperre das Telefon jetzt und leg es hin. Gleich klingelt es.',
+      notLocked: 'Der Testalarm ist angekommen, aber das Telefon war nicht gesperrt. Starte ihn nochmals und sperre es gleich danach.',
       arrived: 'Der Testalarm ist angekommen und hat geklingelt.',
       iphoneArrived: 'Der Testalarm ist angekommen.',
       arrivedSilent: 'Der Testalarm ist angekommen, aber ohne Ton.',

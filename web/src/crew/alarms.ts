@@ -1,10 +1,11 @@
 // One alarm out of its two sources: what the phone received (there at once, without the station) and
 // what the station says (who comes, and what another phone of this member answered).
-import type { CrewAnswer, CrewPhoneAlarm } from '../lib/native/crewPhone'
+import type { AnswerTo, CrewAnswer, CrewPhoneAlarm } from '../lib/native/crewPhone'
 import type { AlarmGroup, ServerAlarm } from './types'
 
 /** An answer given in a browser that the station has not taken yet. The phone app has a queue of its own. */
-export interface PendingAnswer { alarmId: string; answer: CrewAnswer; at: string }
+/** What the member had before them: the words, and whether as a test. An entry of an older page has neither. */
+export interface PendingAnswer extends Partial<AnswerTo> { alarmId: string; answer: CrewAnswer; at: string }
 
 export interface CrewAlarm {
   id: string
@@ -87,18 +88,21 @@ export function mergeAlarms(station: StationWord, phone: readonly CrewPhoneAlarm
     const ahead = !!p && (!s || p.rev > s.rev)
     const text = ahead ? p : s
     if (!text) return null
-    const given = pending.find((a) => a.alarmId === text.id)?.answer
+    // an alarm never turns into a test: whoever says it is real, the station or the phone, knows more
+    const test = s?.kind !== 'alarm' && p?.kind !== 'alarm' && (s ?? p)?.kind === 'test'
+    // ⚠️ «Gehört» for the test is no answer to the real alarm, whoever still has it
+    const given = pending.find((a) => a.alarmId === text.id && (test || !a.test))?.answer
     const no = !given && (!!p?.refused || refused.includes(text.id))
-    const own = no ? undefined : p?.answer
-    const kept = given ?? (waiting && own !== s?.my_answer ? own : undefined)
-    const test = s?.kind === 'test' || p?.kind === 'test'
+    const own = no || (!test && p?.kind === 'test' && p.answer_test !== false) ? undefined : p?.answer
+    const theirs = !test && s?.kind === 'test' ? null : s?.my_answer
+    const kept = given ?? (waiting && own !== theirs ? own : undefined)
     // the last word counts so long when the station is out of reach since
     const from = s && (station.open.has(s.id) || (s.mine === false && s.open)) ? station.at : ahead ? Date.parse(p.received_at) : null
-    const answer = kept ?? s?.my_answer ?? own ?? null, latest = Math.max(s?.rev ?? 0, p?.rev ?? 0)
+    const answer = kept ?? theirs ?? own ?? null, latest = Math.max(s?.rev ?? 0, p?.rev ?? 0)
     // an alarm of another station or of a practice: its answer waits for ever
     const unknown = !s && !!p && !station.open.has(p.id) && station.at > Date.parse(p.received_at) + ON_ITS_WAY_MS
     // ⚠️ the station's own word: the phone may not have said yet that its answer still waits
-    const canPutAway = !!answer && (s?.my_answer === answer || unknown)
+    const canPutAway = !!answer && (theirs === answer || unknown)
     const seen = putAway[text.id]
     return {
       id: text.id,

@@ -21,6 +21,10 @@ Name, app id and repository name come from `brand.json`, the sounds from `sounds
 `push/cases.json` has the cases; both phones run them in their tests, and `push/push_vector.json` is the encrypted push that
 the server and both phones agree on (`node push/make.mjs` writes it).
 
+The ring raises a low alarm volume and puts it back at its end. From Android 17 on only a page on the screen or a running ring service
+may do that, and any other try ends without an error. So the service does both itself. After Android ended the app, the service comes once more for the volume
+alone, or else the next look at the app puts it back. A notice that rings without the service plays at the member's own volume there.
+
 Once a day, after a restart, after an update and when the server asks (`check`), the phone tells the server whether it would ring.
 
 ## Build
@@ -82,6 +86,9 @@ They also take a server on your own machine as the station: `adb reverse tcp:810
 
 Loudness, «Do not disturb» of the makers, delivery through Google after hours of rest, battery apps of Samsung and Xiaomi, and the
 border of an area: Android watches a circle 150 m wider than the area and wakes the app only there.
+
+No app can read whether it stands on Samsung's list «Apps nie automatisch in Stand-by» or has Xiaomi's «Autostart». The set-up opens those pages
+(`Maker.kt`), and its test alarm on the locked phone is the proof.
 
 Xiaomi differs in two ways, and the app can change neither. Between a restart and the first unlock no push reaches it, also with
 «Autostart» on, so nothing rings there. And an updated app does not start by itself: its next push or round tells the station the new build.

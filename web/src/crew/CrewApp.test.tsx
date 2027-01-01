@@ -11,12 +11,12 @@ import { setInvite, setSignInMark } from './start'
 
 const CHECKS = vi.hoisted(() => ({ notifications: true, loud: true, battery: true, location: true }))
 /** what this phone received and allows, and what the page called on it */
-const phone = vi.hoisted(() => ({ heard: {} as Record<string, (data: unknown) => void>, alarms: [] as unknown[], checks: {}, watched: false, version: undefined as string | null | undefined, place: true, areas: [] as unknown[], waiting: 0, asked: [] as string[], opened: vi.fn(async (_: { alarmId: string }) => undefined), slow: undefined as Promise<void> | undefined }))
+const phone = vi.hoisted(() => ({ heard: {} as Record<string, (data: unknown) => void>, alarms: [] as unknown[], checks: {}, watched: false, version: undefined as string | null | undefined, place: true, maker: {}, areas: [] as unknown[], waiting: 0, asked: [] as string[], opened: vi.fn(async (_: { alarmId: string }) => undefined), slow: undefined as Promise<void> | undefined }))
 const api = vi.hoisted(() => ({ version: 'v' as string | null, messages: vi.fn(), alarms: vi.fn(async (): Promise<unknown[]> => []), officer: false, away: false, status: vi.fn(), signIn: vi.fn(), testAlarm: vi.fn(), homeArea: vi.fn(), orderForm: vi.fn(), order: vi.fn(), availability: vi.fn() }))
 vi.mock('../lib/native/crewPhone', async (original) => {
   // `slow`: it read what it says before the wait
   const state = async () => { const now = read(); await phone.slow; return now }
-  const read = () => ({ deviceId: 'd', registered: true, checks: { ...phone.checks, location: phone.place }, sound: 'pager', area: { on: phone.watched, inside: null, version: phone.version }, waiting: phone.waiting, muted: false })
+  const read = () => ({ deviceId: 'd', registered: true, checks: { ...phone.checks, location: phone.place }, sound: 'pager', area: { on: phone.watched, inside: null, version: phone.version }, waiting: phone.waiting, muted: false, ...phone.maker })
   return {
     ...await original<typeof import('../lib/native/crewPhone')>(),
     crewPhone: () => ({
@@ -45,7 +45,7 @@ const home = () => screen.findByRole('heading', { name: 'Hallo Eva' })
 
 beforeEach(async () => {
   api.alarms.mockResolvedValue([])
-  Object.assign(phone, { alarms: [], checks: CHECKS, watched: true, version: undefined, place: true, areas: [], waiting: 0, asked: [], slow: undefined })
+  Object.assign(phone, { alarms: [], checks: CHECKS, watched: true, version: undefined, place: true, maker: {}, areas: [], waiting: 0, asked: [], slow: undefined })
   Object.assign(api, { version: 'v', officer: false, away: false })
   api.status.mockReset().mockResolvedValue({ available: true, source: 'manual', since: null, until: null, absences: [] })
   api.messages.mockResolvedValue([message('Kurs')])
@@ -205,6 +205,57 @@ it.each([
   fireEvent.click(screen.getByRole('button', { name: button }))
   await screen.findByRole('heading', { name: 'Testalarm' })
   expect(phone).toMatchObject({ asked, watched: true })
+})
+
+/** The set-up, past its step for the battery. */
+const pastBattery = async () => {
+  render(<CrewApp />)
+  await home()
+  phone.checks = { ...CHECKS, battery: false }
+  act(() => phone.heard.state({}))
+  fireEvent.click(await screen.findByRole('button', { name: 'Beheben' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Später' }))
+}
+
+it('the set-up opens the list of a Samsung, and the member says when it is done', async () => {
+  phone.maker = { samsung: true }
+  await pastBattery()
+  await screen.findByRole('heading', { name: 'Auf Samsung: nie in den Stand-by' })
+  expect(screen.queryByRole('button', { name: 'Weiter' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Einstellungen öffnen' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Weiter' }))
+  await screen.findByRole('heading', { name: 'Testalarm' })
+  expect(phone.asked).toEqual(['maker'])
+})
+
+it('the test at the end of the set-up counts only on a locked phone', async () => {
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  await pastBattery()
+  const arrives = (id: string) => { phone.alarms = [received(id, { kind: 'test', answer: 'coming' }), ...phone.alarms]; act(() => phone.heard.state({})) }
+  fireEvent.click(await screen.findByRole('button', { name: 'Testalarm starten' }))
+  await screen.findByText(/^Sperre das Telefon jetzt/)
+  arrives('open')
+  await screen.findByText(/war nicht gesperrt/)
+  const turns = (out: boolean) => { hidden.mockReturnValue(out); fireEvent(document, new Event('visibilitychange')) }
+  // locked for a moment, and open again long before the alarm
+  fireEvent.click(screen.getByRole('button', { name: 'Testalarm starten' }))
+  await screen.findByText(/^Sperre das Telefon jetzt/)
+  vi.useFakeTimers()
+  turns(true)
+  turns(false)
+  act(() => { vi.advanceTimersByTime(6_000) })
+  vi.useRealTimers()
+  arrives('open again')
+  await screen.findByText(/war nicht gesperrt/)
+  // the alarm opens the locked phone, or the member does to see it
+  fireEvent.click(screen.getByRole('button', { name: 'Testalarm starten' }))
+  await screen.findByText(/^Sperre das Telefon jetzt/)
+  turns(true)
+  turns(false)
+  arrives('locked')
+  await screen.findByText(/angekommen und hat geklingelt/)
+  screen.getByRole('button', { name: 'Fertig' })
+  hidden.mockRestore()
 })
 
 it('the settings say what the place check does before the system asks, and ask nothing after a no', async () => {
