@@ -61,11 +61,14 @@ it('never offers more than two weeks, and «morgen» at night is the same day', 
   expect(all[1]).toBe(new Date(2030, 0, 10, 8).getTime())
 })
 
-it('offers an iPhone no «Erlauben» for what only Apple allows', () => {
+it('offers an iPhone no «Erlauben» for what only Apple allows, and asks for the Apple Watch, which no app can read', () => {
   vi.mocked(onIphone).mockReturnValue(true)
   render(<CrewContext.Provider value={crew().crew}><Setup onDone={() => undefined} /></CrewContext.Provider>)
   expect(screen.getByRole('heading').textContent).toBe('Klingelt nur, wenn der Ton an ist')
   expect(screen.queryByRole('button', { name: 'Erlauben' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Weiter' }))
+  expect(screen.getByRole('heading').textContent).toBe('Trägst du eine Apple Watch?')
+  expect(screen.queryByRole('button', { name: 'Einstellungen öffnen' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Weiter' }))
   expect(screen.getByRole('heading').textContent).toBe('Testalarm')
 })

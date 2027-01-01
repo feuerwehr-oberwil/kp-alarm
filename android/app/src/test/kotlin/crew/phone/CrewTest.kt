@@ -1574,6 +1574,13 @@ class CrewTest {
         assertTrue(Xiaomi.overLock(context))
     }
 
+    @Test fun `the way to the maker's own list of apps that may run`() {
+        for ((maker, to) in listOf("samsung" to "com.samsung.android.lool", "Xiaomi" to "com.miui.securitycenter", "Google" to null)) {
+            ShadowBuild.setManufacturer(maker)
+            assertEquals(maker, to, Maker.lists().firstOrNull()?.let { it.component?.packageName ?: it.`package` })
+        }
+    }
+
     // --- «Im Dorf»: a square of about 1.1 km with a hole, and a small one far away
 
     private val square = "[[[[7.0,47.0],[7.015,47.0],[7.015,47.01],[7.0,47.01],[7.0,47.0]],[[7.006,47.004],[7.009,47.004],[7.009,47.006],[7.006,47.006]]],[[[8.0,47.0],[8.004,47.0],[8.004,47.003],[8.0,47.003]]]]"

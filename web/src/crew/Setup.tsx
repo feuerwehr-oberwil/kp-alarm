@@ -1,13 +1,15 @@
-// After the sign-in: one step for each thing the phone must allow, then a test alarm. A step that is
-// in order already is not shown. «Später» goes on; «Meine Seite» keeps saying what is missing.
+// After the sign-in: one step for each thing the phone must allow, one for what it cannot tell (Apple Watch, the lists of Samsung
+// and Xiaomi), then a test alarm on the locked phone. A step that is in order already is not shown. «Später» goes on; «Meine Seite»
+// keeps saying what is missing.
 import { useState } from 'react'
 import { Button } from '../components/Button'
+import { brand } from '../config/brand'
 import { crewText } from '../config/copy'
 import { cx } from '../lib/cx'
 import { fillTemplate } from '../lib/format'
 import { Icon } from '../lib/icons'
 import { onIphone, type CrewCheck, type CrewExtraCheck } from '../lib/native/crewPhone'
-import { checksOf } from './phoneReady'
+import { checksOf, unknownOf } from './phoneReady'
 import { attempt, useCrew } from './context'
 import { useTestAlarm } from './TestAlarm'
 import { readArea } from './myArea'
@@ -20,16 +22,21 @@ export function Setup({ onDone }: { onDone: () => void }) {
   // a new sign-in deleted the area while the permission stayed, so the place counts only with an area
   const [steps] = useState(() => {
     const now = state.phone
-    return now ? checksOf(now, onIphone()).filter((c) => !now.checks[c.id] || (c.id === 'location' && !now.area.on)) : []
+    if (!now) return []
+    const missing = checksOf(now, onIphone()).filter((c) => !now.checks[c.id] || (c.id === 'location' && !now.area.on))
+    // the place comes last: without it the phone rings all the same
+    return [...missing.filter((c) => c.id !== 'location'), ...unknownOf(now, onIphone()), ...missing.filter((c) => c.id === 'location')]
   })
   const [at, setAt] = useState(0)
-  const [before] = useState(() => new Set(state.alarms.map((a) => a.id)))
-  const tested = state.alarms.some((a) => a.test && a.received && !before.has(a.id))
+  /** the maker's list was open: the phone cannot tell what the member did there */
+  const [opened, setOpened] = useState(false)
   const area = useFetched(() => readArea(api, state.me?.home_area_version ?? null))
-  const test = useTestAlarm(state.phone?.deviceId)
+  const test = useTestAlarm(state.phone?.deviceId, true)
   const C = crewText()
   if (!phone || !state.phone) return null
-  const step = steps[at]
+  const now = steps[at]
+  const unknown = now?.unknown ? now : null
+  const step = now?.unknown ? null : now
   const total = steps.length + 1
   // nothing to allow there, so no button that says so
   const withSound = step?.id === 'loud' && onIphone()
@@ -48,6 +55,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
     })
     if (ok && (noArea || store.get().phone?.checks[what])) setAt((n) => n + 1)
   }
+  const openList = async () => { if (await attempt(() => phone.ask({ what: 'maker' }))) setOpened(true) }
   return (
     <main className={cx(s.door, s.setup)}>
       <div className={s.progress} role="progressbar" aria-label={C.setup.progress} aria-valuemin={1} aria-valuemax={total} aria-valuenow={at + 1} aria-valuetext={fillTemplate(C.setup.step, { n: at + 1, total })}>
@@ -55,11 +63,17 @@ export function Setup({ onDone }: { onDone: () => void }) {
       </div>
       <p className="eyebrow">{fillTemplate(C.setup.step, { n: at + 1, total })}</p>
       <div key={at} className={s.setupBody}>
-        <div className={cx(s.hero, withSound && s.heroWarn)}><span><Icon id={step?.icon ?? 'bell'} /></span></div>
+        <div className={cx(s.hero, withSound && s.heroWarn)}><span><Icon id={now?.icon ?? 'bell'} /></span></div>
         {withSound ? (
           <>
             <h1 className={s.pageTitle}>{C.phone.withSoundTitle}</h1>
             <p className={s.lead}>{C.phone.withSoundText}</p>
+          </>
+        ) : unknown ? (
+          <>
+            <h1 className={s.pageTitle}>{C.setup.unknown[unknown.id].title}</h1>
+            <p className={s.lead}>{fillTemplate(C.setup.unknown[unknown.id].text, { app: brand.name })}</p>
+            <p className={s.why}>{C.setup.unknown[unknown.id].why}</p>
           </>
         ) : step ? (
           <>
@@ -77,7 +91,12 @@ export function Setup({ onDone }: { onDone: () => void }) {
         )}
       </div>
       <div className={s.foot}>
-        {withSound ? <Button variant="primary" size="lg" block onClick={() => setAt(at + 1)}>{C.setup.next}</Button> : step ? (
+        {withSound ? <Button variant="primary" size="lg" block onClick={() => setAt(at + 1)}>{C.setup.next}</Button> : unknown ? (
+          <>
+            {unknown.id !== 'watch' && <Button variant={opened ? 'secondary' : 'primary'} size="lg" block onClick={() => void openList()}>{C.setup.openSettings}</Button>}
+            <Button variant={opened || unknown.id === 'watch' ? 'primary' : 'secondary'} size="lg" block onClick={() => setAt(at + 1)}>{opened || unknown.id === 'watch' ? C.setup.next : C.setup.later}</Button>
+          </>
+        ) : step ? (
           <>
             <Button variant="primary" size="lg" block onClick={() => void allow(step.id)}>{allowed ? C.phone.unmute : C.setup.allow}</Button>
             <Button size="lg" block onClick={() => setAt(at + 1)}>{C.setup.later}</Button>
@@ -85,7 +104,7 @@ export function Setup({ onDone }: { onDone: () => void }) {
         ) : (
           <>
             {test.button}
-            <Button size="lg" block variant={tested ? 'primary' : 'secondary'} onClick={onDone}>{tested ? C.setup.done : C.setup.withoutTest}</Button>
+            <Button size="lg" block variant={test.proven ? 'primary' : 'secondary'} onClick={onDone}>{test.heard ? C.setup.done : C.setup.withoutTest}</Button>
           </>
         )}
       </div>

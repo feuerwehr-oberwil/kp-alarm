@@ -1,14 +1,18 @@
 // Whether this phone would ring, and if not, why – the pill on «Meine Seite» and the card under it.
 import type { IconId } from '../lib/icons'
-import type { CrewCheck, CrewExtraCheck, CrewPhoneState } from '../lib/native/crewPhone'
+import type { CrewCheck, CrewExtraCheck, CrewPhoneState, CrewUnknown } from '../lib/native/crewPhone'
 import type { CrewState } from './store'
 
 /** What the phone must allow, in the order the set-up asks for it. */
-const CHECKS: { id: CrewCheck | CrewExtraCheck; icon: IconId }[] = [
+const CHECKS: { id: CrewCheck | CrewExtraCheck; icon: IconId; unknown?: false }[] = [
   { id: 'notifications', icon: 'bell' }, { id: 'loud', icon: 'speaker' }, { id: 'time_sensitive', icon: 'clock' }, { id: 'battery', icon: 'battery' }, { id: 'unused', icon: 'device' }, { id: 'location', icon: 'locate' },
 ]
 /** Those that this phone has: an iPhone has no switch for the background, and an older app does not know every one. */
 export const checksOf = (phone: CrewPhoneState, iphone: boolean) => CHECKS.filter(({ id }) => phone.checks[id] !== undefined && !(iphone && id === 'battery'))
+
+/** What the set-up must ask, because this phone cannot tell it. */
+export const unknownOf = (phone: CrewPhoneState, iphone: boolean): { id: CrewUnknown; icon: IconId; unknown: true }[] =>
+  iphone ? [{ id: 'watch', icon: 'clock', unknown: true }] : phone.samsung ? [{ id: 'samsung', icon: 'battery', unknown: true }] : phone.xiaomi ? [{ id: 'xiaomi', icon: 'battery', unknown: true }] : []
 
 export type PhoneReady =
   | { is: 'rings' }

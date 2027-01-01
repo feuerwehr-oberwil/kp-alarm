@@ -87,5 +87,8 @@ They also take a server on your own machine as the station: `adb reverse tcp:810
 Loudness, «Do not disturb» of the makers, delivery through Google after hours of rest, battery apps of Samsung and Xiaomi, and the
 border of an area: Android watches a circle 150 m wider than the area and wakes the app only there.
 
+No app can read whether it stands on Samsung's list «Apps nie automatisch in Stand-by» or has Xiaomi's «Autostart». The set-up opens those pages
+(`Maker.kt`), and its test alarm on the locked phone is the proof.
+
 Xiaomi differs in two ways, and the app can change neither. Between a restart and the first unlock no push reaches it, also with
 «Autostart» on, so nothing rings there. And an updated app does not start by itself: its next push or round tells the station the new build.

@@ -134,7 +134,7 @@ class CrewPhone : Plugin() {
         .put("deviceId", CrewStore.device(context)).put("registered", CrewSync.registered(context))
         // without a member no channel is made, so nothing is looked at
         .put("checks", if (CrewStore.active(context)) CrewChecks.all(context) else JSONObject().put("notifications", false).put("loud", false).put("battery", false).put("location", false))
-        .put("xiaomi", Xiaomi.here).put("sound", CrewStore.sound(context)).put("muted", CrewStore.muted(context)).put("mutedUntil", CrewStore.mutedUntil(context) ?: JSONObject.NULL).put("build", BuildConfig.VERSION_CODE)
+        .put("xiaomi", Xiaomi.here).put("samsung", Maker.samsung).put("sound", CrewStore.sound(context)).put("muted", CrewStore.muted(context)).put("mutedUntil", CrewStore.mutedUntil(context) ?: JSONObject.NULL).put("build", BuildConfig.VERSION_CODE)
         .put("area", JSObject().put("on", CrewStore.areas(context) != null).put("inside", CrewStore.inside(context) ?: JSONObject.NULL).put("version", CrewStore.areaVersion(context) ?: JSONObject.NULL))
         .put("waiting", CrewStore.words(context).count { it.key.startsWith("answer:") }))
 
@@ -177,6 +177,7 @@ class CrewPhone : Plugin() {
                 !CrewChecks.locationOn(context) -> page(call, null, Settings.ACTION_LOCATION_SOURCE_SETTINGS)
                 else -> answerState(call)
             }
+            "maker" -> open(call, Maker.lists() + details())
             else -> call.reject("what is missing")
         }
     }
