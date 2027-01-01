@@ -43,6 +43,8 @@
     <string name="crew_channel_text">Klingelt bei einem Alarm der Feuerwehr – auch wenn das Telefon stumm ist.</string>
     <string name="crew_channel_screen">Alarm auf dem Bildschirm</string>
     <string name="crew_notices">Mitteilungen</string>
+    <!-- nur für einen Moment, nach einem Alarm -->
+    <string name="crew_volume_back">Lautstärke wie vorher</string>
     <string name="crew_sound_pager">Pager</string>
     <string name="crew_sound_siren">Sirene</string>
     <string name="crew_sound_horn">Horn</string>

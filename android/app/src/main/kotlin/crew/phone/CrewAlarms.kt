@@ -163,7 +163,6 @@ object CrewAlarms {
         // still open from the alarm before: Android does not start it again, and its buttons must answer this one
         CrewScreen.rings(dark)
         channels(context)
-        CrewRing.raise(context)
         timers(context, ring)
         start(context, ring)
     }
@@ -213,6 +212,7 @@ object CrewAlarms {
     @Synchronized fun aloud(context: Context, ring: CrewRinging) {
         val loud = CrewStore.ringing(context)?.takeIf { it.token == ring.token }?.copy(loud = true) ?: return
         CrewStore.ring(context, loud)
+        CrewRing.raise(context)
         post(context, loud)
         if (CrewChecks.noticeLoud(context)) sounded(context, loud)
     }
@@ -246,8 +246,9 @@ object CrewAlarms {
         // it never sounded for sure
         if (!ring.heard && stored(context, ring) != null) CrewSync.receipt(context, ring, false)
         if (stays) show(context, shown(context, ring))
-        CrewRing.end(ring.token)
+        // ⚠️ before the service ends: from Android 17 on only a running one may change the volume
         CrewRing.volumeBack(context)
+        CrewRing.end(ring.token)
         NotificationManagerCompat.from(context).cancel(RING_ID)
         CrewScreen.renew()
     }
@@ -357,6 +358,13 @@ object CrewAlarms {
             // Android 12 holds a service's notice back for 10 s
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build().apply { if (ring.loud) flags = flags or Notification.FLAG_INSISTENT }
+    }
+
+    /** For the moment in which the service puts the volume back: silent, and the screen stays as it is. */
+    fun volumeNote(context: Context): Notification {
+        channels(context)
+        return NotificationCompat.Builder(context, NOTICES).setSmallIcon(R.drawable.ic_stat_alarm).setColor(ContextCompat.getColor(context, R.color.alarm))
+            .setContentTitle(context.getString(R.string.crew_volume_back)).setSilent(true).build()
     }
 
     /** The member's answer in words; [waits]: the station does not have it yet. */
@@ -495,13 +503,21 @@ class CrewRing : Service() {
     /** when it last began to sound: at its start, and after each pause */
     private var since = 0L
     private var heard = false
+    /** so long it tries to raise the volume: Android can see the service a moment late. 0 = done */
+    private var raiseUntil = 0L
     /** its own sound does not work: the notice has it */
     private var handed = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.hasExtra(VOLUME) == true && ring == null) {
+            runCatching { foreground(CrewAlarms.volumeNote(this)) }
+            putBack(this)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         val now = CrewStore.ringing(this)
         // Android ends an app whose service shows no notice at all, also when that ring is over by now
-        val shows = runCatching { foreground(now ?: CrewRinging("", "", 0, null, System.currentTimeMillis(), 0, 0)) }.isSuccess
+        val shows = runCatching { foreground(CrewAlarms.ringNote(this, now ?: CrewRinging("", "", 0, null, System.currentTimeMillis(), 0, 0))) }.isSuccess
         if (now == null || now.token != intent?.getStringExtra(CrewAlarms.TOKEN)) {
             // a newer start keeps the service
             stopSelf(startId)
@@ -518,6 +534,7 @@ class CrewRing : Service() {
         ring = now
         start = startId
         since = SystemClock.elapsedRealtime()
+        raiseUntil = since + RAISE_MS
         heard = false
         // Android ended the app after the notice had taken over
         handed = now.loud
@@ -528,7 +545,7 @@ class CrewRing : Service() {
         return START_NOT_STICKY
     }
 
-    private fun foreground(ring: CrewRinging) = ServiceCompat.startForeground(this, RING_ID, CrewAlarms.ringNote(this, ring),
+    private fun foreground(note: Notification) = ServiceCompat.startForeground(this, RING_ID, note,
         if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED else 0)
 
     /** Its sound plays, all the time: a phone call or another setting can end it, and it comes back. */
@@ -538,6 +555,7 @@ class CrewRing : Service() {
         if (CrewStore.ring(this)?.token != ring.token) return over(ring.token)
         val time = SystemClock.elapsedRealtime()
         if (time >= ring.over) return CrewAlarms.quiet(this, ring.token)
+        if (time <= raiseUntil && raise(this)) raiseUntil = 0
         // a notice that makes the sound itself goes on without a pause
         if (!ring.sounds(time) && !handed) {
             since = time
@@ -598,6 +616,9 @@ class CrewRing : Service() {
         private const val RING_ID = 81
         private const val HEAR_MS = 1_000L
         private const val STEP_MS = 250L
+        private const val RAISE_MS = 2_000L
+        /** extra of a start for the volume alone */
+        private const val VOLUME = "crew.phone.crew.volume"
         private val BUZZ = longArrayOf(0, 800, 400)
         @Volatile private var current: CrewRing? = null
 
@@ -607,19 +628,40 @@ class CrewRing : Service() {
         fun has(token: String) = current?.ring?.token == token
         fun end(token: String) { current?.run { if (Looper.myLooper() == main.looper) over(token) else main.post { over(token) } } }
 
-        /** A clock that somebody turned down must not turn down the fire alarm. Afterwards it is as before. */
-        fun raise(context: Context) {
+        /**
+         * A clock that somebody turned down must not turn down the fire alarm. Afterwards it is as before. Whether it is loud now.
+         * ⚠️ From Android 17 on a volume changes only while the page is on the screen or this service runs; any other try ends
+         * without an error.
+         */
+        fun raise(context: Context): Boolean {
             val audio = context.getSystemService(AudioManager::class.java)
-            val least = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM) * 7 / 10
             val now = audio.getStreamVolume(AudioManager.STREAM_ALARM)
-            if (now >= least) return
-            if (CrewStore.volume(context) == null) CrewStore.volume(context, now)
-            runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, least, 0) }
+            if (now >= loud(audio)) return true
+            // on the disk first: Android may end the app at any moment
+            CrewStore.volume(context, now)
+            set(audio, loud(audio))
+            return (audio.getStreamVolume(AudioManager.STREAM_ALARM) > now).also { if (!it) CrewStore.volume(context, null) }
         }
-        /** The volume from before the ring, also when Android ended the app that raised it. */
+        /** The volume from before the ring. Android ended the app that raised it: then the service comes for this alone. */
         fun volumeBack(context: Context) {
-            val before = CrewStore.volume(context) ?: return
-            if (runCatching { context.getSystemService(AudioManager::class.java).setStreamVolume(AudioManager.STREAM_ALARM, before, 0) }.isSuccess) CrewStore.volume(context, null)
+            if (!putBack(context) && may(context)) runCatching { ContextCompat.startForegroundService(context, Intent(context, CrewRing::class.java).putExtra(VOLUME, true)) }
         }
+        /** The page is on the screen: what no service could put back. A volume that the member chose since stays. */
+        fun volumeLater(context: Context) {
+            synchronized(CrewAlarms) {
+                val audio = context.getSystemService(AudioManager::class.java)
+                if (CrewStore.ring(context) != null) return
+                if (audio.getStreamVolume(AudioManager.STREAM_ALARM) == loud(audio)) putBack(context) else CrewStore.volume(context, null)
+            }
+        }
+        /** Whether nothing is left to put back. */
+        private fun putBack(context: Context): Boolean {
+            val before = CrewStore.volume(context) ?: return true
+            val audio = context.getSystemService(AudioManager::class.java)
+            set(audio, before)
+            return (audio.getStreamVolume(AudioManager.STREAM_ALARM) == before).also { if (it) CrewStore.volume(context, null) }
+        }
+        private fun loud(audio: AudioManager) = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM) * 7 / 10
+        private fun set(audio: AudioManager, volume: Int) { runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, volume, 0) } }
     }
 }

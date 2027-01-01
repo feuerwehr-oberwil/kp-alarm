@@ -118,6 +118,7 @@ class CrewPhone : Plugin() {
         synchronized(this) { open = true }
         // awake and in the app, where the alarm stands
         CrewAlarms.opened(context)
+        CrewRing.volumeLater(context)
     }
     override fun handleOnStop() { synchronized(this) { open = false; hush() } }
 

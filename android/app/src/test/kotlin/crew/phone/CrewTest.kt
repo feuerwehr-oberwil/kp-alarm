@@ -43,10 +43,20 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowAlarmManager
+import org.robolectric.shadows.ShadowAudioManager
 import org.robolectric.shadows.ShadowBuild
 import org.robolectric.shadows.ShadowMediaPlayer
 import org.robolectric.util.ReflectionHelpers
+
+/** Drops a volume without an error while the app [may] not change it. */
+@Implements(AudioManager::class) class StrictAudio : ShadowAudioManager() {
+    @Implementation override fun setStreamVolume(streamType: Int, index: Int, flags: Int) { if (may()) super.setStreamVolume(streamType, index, flags) }
+    companion object { var may: () -> Boolean = { true } }
+}
 
 @RunWith(RobolectricTestRunner::class)
 class CrewTest {
@@ -992,6 +1002,64 @@ class CrewTest {
         CrewReceiver().onReceive(context, Intent(CrewAlarms.QUIET).putExtra(CrewAlarms.TOKEN, "t"))
         assertEquals(1, audio.getStreamVolume(AudioManager.STREAM_ALARM))
         assertNull(CrewStore.volume(context))
+    }
+
+    private fun raised(audio: AudioManager) = audio.getStreamMaxVolume(AudioManager.STREAM_ALARM) * 7 / 10
+    /** Android 17: a volume changes only for a page on the screen or a running ring service. Any other try ends without an error. */
+    @Test @Config(shadows = [StrictAudio::class]) fun `the service raises the volume itself, and puts it back before it ends`() {
+        val audio = context.getSystemService(AudioManager::class.java)
+        StrictAudio.may = { true }
+        audio.setStreamVolume(AudioManager.STREAM_ALARM, 1, 0)
+        StrictAudio.may = { false }
+        receive(push())
+        assertEquals(1, audio.getStreamVolume(AudioManager.STREAM_ALARM))
+        val service = Robolectric.buildService(CrewRing::class.java, Intent().putExtra(CrewAlarms.TOKEN, CrewStore.ringing(context)!!.token)).create()
+        // Android sees the service a moment after its start
+        var seen = false
+        StrictAudio.may = { seen && shadowOf(service.get()).run { lastForegroundNotification != null && !isStoppedBySelf } }
+        service.startCommand(0, 1)
+        seen = true
+        pass(500)
+        assertEquals(raised(audio), audio.getStreamVolume(AudioManager.STREAM_ALARM))
+        assertEquals(1, CrewStore.volume(context))
+        CrewAlarms.answer(context, "a", CrewStore.COMING)
+        assertEquals(1, audio.getStreamVolume(AudioManager.STREAM_ALARM))
+        assertNull(CrewStore.volume(context))
+        service.destroy()
+    }
+
+    @Test @Config(shadows = [StrictAudio::class]) fun `after Android ended the app, the service comes once more for the volume alone`() {
+        val audio = context.getSystemService(AudioManager::class.java)
+        StrictAudio.may = { true }
+        audio.setStreamVolume(AudioManager.STREAM_ALARM, raised(audio), 0)
+        StrictAudio.may = { false }
+        CrewStore.volume(context, 1)
+        CrewStore.ring(context, CrewRinging("t", "a", 1, 1, now, SystemClock.elapsedRealtime() - 1, CrewStore.boot(context)))
+        CrewAlarms.tick(context, "t")
+        assertEquals("it is not forgotten", 1, CrewStore.volume(context))
+        val start = shadowOf(context).nextStartedService
+        val service = Robolectric.buildService(CrewRing::class.java, start).create()
+        StrictAudio.may = { shadowOf(service.get()).run { lastForegroundNotification != null && !isStoppedBySelf } }
+        service.startCommand(0, 1)
+        val note = shadowOf(service.get()).lastForegroundNotification
+        assertNull("the screen stays dark", note.fullScreenIntent)
+        assertEquals(CrewAlarms.NOTICES, note.channelId)
+        assertEquals(1, audio.getStreamVolume(AudioManager.STREAM_ALARM))
+        assertNull(CrewStore.volume(context))
+        assertTrue(shadowOf(service.get()).isStoppedBySelf)
+        service.destroy()
+    }
+
+    @Test @Config(shadows = [StrictAudio::class]) fun `the page puts back what no service could, unless the member chose another volume since`() {
+        val audio = context.getSystemService(AudioManager::class.java)
+        StrictAudio.may = { true }
+        for ((found, after) in listOf(raised(audio) to 1, 3 to 3)) {
+            audio.setStreamVolume(AudioManager.STREAM_ALARM, found, 0)
+            CrewStore.volume(context, 1)
+            CrewRing.volumeLater(context)
+            assertEquals(after, audio.getStreamVolume(AudioManager.STREAM_ALARM))
+            assertNull(CrewStore.volume(context))
+        }
     }
 
     @Test fun `the words and buttons of one member never go out in the name of the next`() {

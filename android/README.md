@@ -21,6 +21,10 @@ Name, app id and repository name come from `brand.json`, the sounds from `sounds
 `push/cases.json` has the cases; both phones run them in their tests, and `push/push_vector.json` is the encrypted push that
 the server and both phones agree on (`node push/make.mjs` writes it).
 
+The ring raises a low alarm volume and puts it back at its end. From Android 17 on only a page on the screen or a running ring service
+may do that, and any other try ends without an error. So the service does both itself. After Android ended the app, the service comes once more for the volume
+alone, or else the next look at the app puts it back. A notice that rings without the service plays at the member's own volume there.
+
 Once a day, after a restart, after an update and when the server asks (`check`), the phone tells the server whether it would ring.
 
 ## Build
