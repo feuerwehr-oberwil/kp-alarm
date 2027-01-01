@@ -292,8 +292,6 @@ class Book:
             why.append(f"{said} – alle {'informiert' if one.kind == rules.MESSAGE else 'alarmiert'}")
         one.everybody = one.everybody or everybody
         people = directory.everybody() if everybody else frozenset[str]()
-        if event["at"] - one.opened_at <= rules.TTL_S and one.closed_at is None:
-            people |= one.unreached()
         pushes = one.call(
             directory,
             event["id"],
@@ -305,6 +303,7 @@ class Book:
             now,
             opened_again=opened_again,
             memory=event.get("memory", False),
+            again=one.unreached(directory, now) if one.closed_at is None else {},
         )
         if off_list:
             pushes += one.off_list(event["id"], sorted(off_list - set(one.ringing)), event["at"])

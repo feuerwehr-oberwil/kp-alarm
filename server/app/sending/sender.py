@@ -17,7 +17,7 @@ import logging
 import time
 from collections.abc import AsyncGenerator, Coroutine, Sequence
 from contextlib import asynccontextmanager, nullcontext, suppress
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 from uuid import uuid4
 
@@ -676,7 +676,7 @@ class Sender:
     async def _push_to(self, order: Order, push: rules.Push, deadline: float, planned: bool) -> None:
         """One push to its end. A shutdown leaves it pending, for the next process."""
         result: tuple[str, int | None]
-        tried = _Tried()
+        tried = _Tried(since=time.monotonic())
         try:
             await self._after_the_alarm(push, deadline)
             at_once = push.first and push.kind != rules.MESSAGE
@@ -786,7 +786,11 @@ class Sender:
                 stopped = rules.PENDING
             elif time.time() - push.at > rules.TTL_S:
                 stopped = rules.EXPIRED
-            elif now and self.directory and not now.wants(push, self.directory):
+            elif (
+                now
+                and self.directory
+                and not now.wants(push, self.directory, tried.times > 0 and self._read_at > tried.since)
+            ):
                 stopped = rules.SUPERSEDED
             elif used is None:
                 stopped = rules.FAILED
@@ -901,10 +905,12 @@ class _Places:
             heapq.heappop(self._waiting)
 
 
+@dataclass
 class _Tried:
-    """How often Google was asked to send a push."""
+    """How often Google was asked to send a push, and since when (monotonic)."""
 
-    times = 0
+    since: float
+    times: int = 0
 
 
 def _event(name: str, **args: Any) -> Event:

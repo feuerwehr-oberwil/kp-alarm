@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from app import ringing
 from app.models import Alarm, DoorState
 from app.sending import book
+from app.sending.rules import Directory
 from app.sending.tables import SendAlarm, SendPush
 from tests.google import decrypt
 from tests.support import (
@@ -491,6 +492,13 @@ async def test_a_source_proves_its_way_without_an_alarm(client, google, village,
     await ringing.sender()._read()
     assert await state() == (200, "live")
     assert await state("wrong") == (401, None)
+    # what rang yesterday says nothing about now
+    with monkeypatch.context() as m:
+        m.setattr(ringing.sender()._fcm, "_expires", 0.0)
+        assert await state() == (503, None)
+    with monkeypatch.context() as m:
+        m.setattr(ringing.sender(), "directory", Directory((), {}, ()))
+        assert await state() == (503, None)
     assert google.took() == [] and await db.scalar(select(func.count()).select_from(SendAlarm)) == 0
     assert await db.scalar(select(DoorState)) is None  # the page must not say that an alarm came
     configure(monkeypatch, push_mode="off")

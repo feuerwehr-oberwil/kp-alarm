@@ -25,7 +25,7 @@ from app.sending import sender as sending
 from app.sending.rules import TTL_S
 from app.sending.store import Store, away
 from app.sending.tables import SendAlarm, SendPush
-from tests.google import GONE
+from tests.google import GONE, decrypt
 from tests.support import (
     PROVIDER,
     SOURCE_KEY,
@@ -350,6 +350,12 @@ async def test_a_phone_that_registers_too_late_stays_silent(client, google, db, 
     assert not await ringing.sender().store.is_due("live")  # and nothing waits any more
 
 
+async def _says(db, who, alarm_id: str) -> int:
+    phone = await sign_in(db, who)
+    said = {"answer": "coming", "at": datetime.now(UTC).isoformat()}
+    return (await phone.put(f"/api/crew/alarms/{alarm_id}/answer", json=said)).status_code
+
+
 async def _registers(db, name: str, token: str | None) -> None:
     await db.execute(update(Device).where(Device.id == f"phone-{name}").values(push_token=token))
     await db.commit()
@@ -376,6 +382,120 @@ async def test_a_phone_without_an_address_rings_when_it_registers_in_time(client
     assert google.rings() == [("new", 1)]
     again = (await put(client)).json()
     assert google.took() == [] and (again["phones"], again["without_phone"]) == (2, 0)
+
+
+async def test_a_repeat_gives_a_refused_phone_no_more_time(client, google, db, monkeypatch):
+    """The ten minutes belong to the call. Only a new code is a new one."""
+    start = time.time()
+    google.answers = {"beat": [(400, {})] * 99}
+    for seconds in (0, TTL_S - 60):
+        monkeypatch.setattr("time.time", lambda s=seconds: start + s)
+        await put(client)
+        await google.settled()
+    await _take_at(google, monkeypatch, start, TTL_S - 20)
+    left = len(google.answers["beat"])
+    for seconds in (TTL_S + 20, TTL_S + 60):
+        await _take_at(google, monkeypatch, start, seconds)
+    assert len(google.answers["beat"]) == left
+    google.answers.clear()
+    google.messages.clear()
+    await put(client, "RIC-1")
+    await google.settled()
+    assert google.took() == []
+    await put(client, "RIC-1", "RIC-2")  # it calls Beat too
+    await google.settled()
+    assert sorted(google.took()) == [("beat", "alarm"), ("carla", "alarm")]
+
+
+async def test_a_repeat_rings_nobody_who_answered(client, google, village, db):
+    """Beat answered on one phone. The other one was refused."""
+    await give_phone(db, village["beat"], "second", proto=2)
+    google.answers = {"second": [(400, {})]}
+    alarm = (await put(client)).json()
+    await google.settled()
+    google.messages.clear()
+    assert await _says(db, village["beat"], alarm["alarm_id"]) == 200
+    await put(client)
+    await google.settled()
+    assert google.took() == []
+
+
+@pytest.mark.parametrize("status", [503, "timeout"])
+async def test_a_first_ring_that_is_tried_again_asks_who_answered(client, google, village, db, monkeypatch, status):
+    """Google has trouble for some seconds, and Beat answers on the other phone meanwhile."""
+    monkeypatch.setattr(sending, "FRESH_S", 0)
+    start = time.time()
+    await give_phone(db, village["beat"], "second", proto=2)
+    google.answers = {"second": [(503, {})] * (2 if status == 503 else 99)}
+    if status == "timeout":
+        monkeypatch.setattr(sending, "SEND_LIMIT_S", 0.3)
+    alarm = (await put(client)).json()
+    await until(lambda: len(google.messages) == 2)
+    if status == "timeout":
+        await google.settled()
+    assert await _says(db, village["beat"], alarm["alarm_id"]) == 200
+    google.answers.clear()
+    await google.settled()
+    await _take_at(google, monkeypatch, start, 90)
+    assert ("second", "alarm") not in google.took()
+
+
+async def test_an_answer_to_the_test_stops_no_retry_of_the_real_alarm(client, google, village, db, monkeypatch):
+    await put(client, "RIC-T")
+    await google.settled()
+    alarm_id = (await put(client, "RIC-T")).json()["alarm_id"]
+    assert await _says(db, village["dora"], alarm_id) == 200
+    google.messages.clear()
+    google.answers = {"dora": [(503, {})]}
+    await put(client, "RIC-T", "RIC-1")
+    await google.settled()
+    assert ("dora", 11) in google.rings()
+
+
+async def test_a_tester_without_an_address_rings_late_for_the_real_alarm(client, google, db, monkeypatch):
+    await _registers(db, "dora", None)
+    start = time.time()
+    await put(client, "RIC-T")
+    await google.settled()
+    monkeypatch.setattr("time.time", lambda: start + 300)
+    await put(client, "RIC-T", "RIC-1")
+    await google.settled()
+    google.messages.clear()
+    await _registers(db, "dora", "token-new")
+    for seconds in (TTL_S + 60, TTL_S + 70):  # the ten minutes of the real call
+        await _take_at(google, monkeypatch, start, seconds)
+    assert google.took() == [("new", "alarm")]
+
+
+async def test_a_missing_phone_has_the_time_of_its_newest_call(client, google, village, db, monkeypatch):
+    """Beat is called with a further group, minutes after the first one."""
+    await _registers(db, "beat", None)
+    start = time.time()
+    await put(client, "RIC-1")
+    await google.settled()
+    monkeypatch.setattr("time.time", lambda: start + 300)
+    await put(client, "RIC-1", "RIC-2")
+    await google.settled()
+    google.messages.clear()
+    await _registers(db, "beat", "token-new")
+    await _take_at(google, monkeypatch, start, TTL_S + 60)
+    assert google.took() == [("new", "alarm")]
+
+
+async def test_a_late_phone_gets_the_stand_down_too(client, google, db, monkeypatch):
+    """A source says it as a message of its own: it names no alarm, so that one stays open and rings."""
+    await _registers(db, "anna", None)
+    start = time.time()
+    await put(client)
+    monkeypatch.setattr("time.time", lambda: start + 60)
+    body = fire(title="Einsatzabbruch", kind="message")
+    await client.put("/api/intake/alarms/news-1", json=body, headers=bearer(SOURCE_KEY))
+    await google.settled()
+    google.messages.clear()
+    await _registers(db, "anna", "token-new")
+    for seconds in (240, 250):
+        await _take_at(google, monkeypatch, start, seconds)
+    assert sorted(google.took()) == [("new", "alarm"), ("new", "message")]
 
 
 @pytest.mark.parametrize("why", ["too old", "ended", "answered", "off", "other group", "test of one phone"])
@@ -454,6 +574,23 @@ async def test_a_refused_correction_reaches_the_phone_later(client, google, db, 
     assert google.took() == [("anna", "update")]
     await _take_at(google, monkeypatch, start, 40)
     assert google.took() == [("beat", "update")]
+
+
+async def test_the_newest_correction_reaches_a_phone_with_a_new_address(client, google, db, monkeypatch):
+    start = time.time()
+    await put(client)
+    await google.settled()
+    google.messages.clear()
+    google.answers = {"beat": [GONE]}
+    for title in ("Brand mittel", "Brand gross"):
+        await put(client, title=title)
+        await google.settled()
+    google.messages.clear()
+    await _registers(db, "beat", "token-new")
+    for seconds in (40, 50):
+        await _take_at(google, monkeypatch, start, seconds)
+    assert [decrypt(m["data"])["title"] for m in google.messages] == ["Brand gross"]
+    assert google.took() == [("new", "update")]
 
 
 @pytest.mark.parametrize("why", ["ended", "answered"])

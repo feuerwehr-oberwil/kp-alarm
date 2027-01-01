@@ -100,10 +100,11 @@ class IntakeStateOut(BaseModel):
 
 @router.get("/state", response_model=IntakeStateOut)
 async def get_state(_source: Source, sending: Sending) -> IntakeStateOut:
-    """Does nothing. 200 = the address and the key are right, and an alarm of this source would ring now. So a source can
-    prove its way between two alarms."""
-    if sending.mode == "off" or not sending.ready():
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Sending is off or not ready")
+    """Does nothing. 200 = the address and the key are right, and an alarm of this source would ring now: the phones were
+    read lately, Google signs us in, and in `live` somebody has a phone that rings. So a source can prove its way between
+    two alarms."""
+    if why := "sending is off" if sending.mode == "off" else sending.hindered():
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, f"No alarm would ring: {why}")
     return IntakeStateOut(mode=sending.mode)
 
 

@@ -356,11 +356,13 @@ class Incident:
         away: frozenset[str] = frozenset(),
         opened_again: bool = False,
         memory: bool = False,
+        again: dict[str, float] | None = None,
     ) -> list[Push]:
         """Ring `groups` and `people`, and the phones `device_ids` (a test of one phone, also for somebody
         whom the station does not ring). ⚠️ `away`: whom to leave out of `groups`, by the choice of who orders it by hand;
         it never takes anybody out of `people`. `codes`: the names that the source has for them. `opened_again`: the alarm
-        was over, so who has it hears that it goes on. `memory`: decided without the database."""
+        was over, so who has it hears that it goes on. `memory`: decided without the database. `again`: whom an earlier call did not reach, and
+        when that was (`unreached`): their time goes on from there."""
         first = not self.called or bool(set(codes) - set(self.called))
         self.called += [c for c in codes if c not in self.called]
         if first:
@@ -377,18 +379,21 @@ class Incident:
         self.left_out = sorted(left_out.union(self.left_out))
         ring = {p for p in everybody - left_out if directory.rings(p)}
         newest = self.newest()
+        again = {p: when for p, when in (again or {}).items() if directory.rings(p)}
         if first and self.kind == ALARM:
             # Whoever was called for the test hears that it is real, also when that push failed.
             ring |= {p.person_id for p in self.pushes.values() if p.kind == TEST and directory.rings(p.person_id)}
+        again = {p: when for p, when in again.items() if p not in ring}
         phones: list[Phone] = [
             (d.person_id, d.device_id)
             for d in directory.devices
-            if (d.device_id in device_ids or d.person_id in ring) and (d.person_id, d.device_id) not in newest
+            if (d.device_id in device_ids or d.person_id in ring or d.person_id in again)
+            and (d.person_id, d.device_id) not in newest
         ]
         owners = {d.person_id for d in directory.devices}
-        named = {p.person_id for p in self.pushes.values() if p.outcome == NO_PHONE}
-        without: list[Phone] = [(p, None) for p in sorted(ring - owners - named)]
-        self._may_see(ring)
+        # Each call says it anew: a phone that registers late has the time of the newest one.
+        without: list[Phone] = [(p, None) for p in sorted(ring - owners)]
+        self._may_see(ring | again.keys())
         self._may_see({d.person_id for d in directory.devices if d.device_id in device_ids})
         edited = bool(self.content) and content != self.content
         # A phone that shows the end of an alarm keeps showing it.
@@ -402,10 +407,17 @@ class Incident:
             self._next_rev(now)
         if opened_again:
             self.opened_rev = self.rev
-        if self.kind == ALARM and ring:
+        if self.kind != TEST and (ring or again):
             self.look_at = now + PHONE_WAITS_S
+        r = self._ring_numbers(phones)
         return [
-            *self._add(self.kind, phones, event, at, r=self._ring_numbers(phones), directory=directory),
+            *self._add(self.kind, [x for x in phones if x[0] not in again], event, at, r=r, directory=directory),
+            *(
+                push
+                for x in phones
+                if x[0] in again
+                for push in self._add(self.kind, [x], event, again[x[0]], r=r, directory=directory)
+            ),
             *self._add(UPDATE, updates, event, at, r=updates, directory=directory),
             *self._add(self.kind, without, event, at, NO_PHONE),
         ]
@@ -469,13 +481,21 @@ class Incident:
         self.hindered = before | {p: why for p, why in directory.hindered.items() if p not in stays}
         self.listed = sorted(directory.people.keys() | set(self.listed))
 
-    def unreached(self) -> frozenset[str]:
-        """People with a phone whose push failed: the next word of the source tries them again."""
+    def unreached(self, directory: Directory, now: float) -> dict[str, float]:
+        """People with a phone whose push failed, and when they were called: the next word of the source tries them again,
+        in the time of that call. Not who answered."""
         newest = self.newest()
-        failed = [p for p in self.pushes.values() if p.device_id and p.outcome in (FAILED, TIMEOUT, DEAD_TOKEN)]
-        return frozenset(
-            p.person_id for p in failed if p.kind == self.kind and (p.person_id, p.device_id) not in newest
-        )
+        called: dict[str, float] = {}
+        for p in self.pushes.values():
+            failed = p.device_id and p.first and p.kind == self.kind and p.outcome in (FAILED, TIMEOUT, DEAD_TOKEN)
+            if (
+                failed
+                and now - p.at <= TTL_S
+                and (p.person_id, p.device_id) not in newest
+                and self._wanted(p, directory)
+            ):
+                called[p.person_id] = max(p.at, called.get(p.person_id, 0))
+        return called
 
     def _may_see(self, people: set[str]) -> None:
         self.ringing = sorted(people.union(self.ringing))
@@ -497,7 +517,8 @@ class Incident:
 
     def take(self, directory: Directory, now: float, owner: str = "") -> list[Push]:
         """The pushes that no process sends any more, to be sent with the content of now: only those of `owner`,
-        when it is given. The time limit counts from their event, for each one of its own."""
+        when it is given (from memory, whose answers can be old ones). The time limit counts from their event, for each
+        one of its own."""
         phones: set[Phone] = {(d.person_id, d.device_id) for d in directory.devices}
         back = self._back(directory, phones, now, owner)
         for push in self.pushes.values():
@@ -526,7 +547,7 @@ class Incident:
             else:
                 has = phone in holders if push.kind == ENDED else last is push
             counts = has and followed.get(phone, 0) <= push.rev if push.kind in FOLLOWS else has
-            counts = counts and self.wants(push, directory)
+            counts = counts and self.wants(push, directory, tried=not owner)
             push.unsure = push.unsure or push.key not in back  # its process can have sent it before it went
             if now - push.at > TTL_S:
                 push.outcome = EXPIRED
@@ -540,8 +561,8 @@ class Incident:
         return taken
 
     def second_tries(self) -> list[Push]:
-        """What goes out again at its `until`: the rings whose phone can register again (`Push.awaits_phone`), and the
-        rings and corrections that Google refused, for a refusal can end."""
+        """What goes out again at its `until`: the rings and corrections whose phone can register again
+        (`Push.awaits_phone`), or that Google refused, for a refusal can end."""
         if self.closed_at is not None:
             return []
         return [
@@ -549,9 +570,8 @@ class Incident:
             for p in self.pushes.values()
             if p.device_id
             and p.until <= p.at + TTL_S
-            and (
-                (p.first and p.kind == self.kind and (p.awaits_phone or p.refused)) or (p.kind == UPDATE and p.refused)
-            )
+            and ((p.first and p.kind == self.kind) or p.kind == UPDATE)
+            and (p.awaits_phone or p.refused)
         ]
 
     def _back(self, directory: Directory, phones: set[Phone], now: float, owner: str) -> set[PushKey]:
@@ -562,9 +582,8 @@ class Incident:
             phone = (push.person_id, push.device_id)
             if push.until > now or (owner and push.owner != owner):
                 continue
-            wanted = self.kind == TEST or self._waits_for(push.person_id, directory)
             # A correction is for a phone that has the alarm; whether it still says something new is for `take`.
-            wanted = push.kind == UPDATE or (wanted and phone not in newest)
+            wanted = push.kind == UPDATE or (phone not in newest and self._wanted(push, directory))
             if wanted and phone in phones and now - push.at <= TTL_S:
                 push.outcome = PENDING
                 back.add(push.key)
@@ -574,13 +593,13 @@ class Incident:
 
     def late(self, directory: Directory, now: float) -> list[Push]:
         """First rings for the phones of called people that did not exist, or had no address, when the alarm came. Each
-        belongs to the call that it missed, with the TTL_S of that."""
+        belongs to the call that it missed, with the TTL_S of that. A message too: it can say that an alarm is off."""
         if self.look_at is None or self.look_at > now:
             return []
         calls: dict[str, Push] = {}  # person -> the newest call
         called: set[Phone] = set()
         for p in self.pushes.values():
-            if p.first and p.kind == ALARM and p.outcome != NOT_ON_LIST:
+            if p.first and p.kind == self.kind and p.outcome != NOT_ON_LIST:
                 called.add((p.person_id, p.device_id))
                 if p.person_id not in calls or p.at > calls[p.person_id].at:
                     calls[p.person_id] = p
@@ -594,16 +613,24 @@ class Incident:
             if d.person_id in open_ and phone not in called and self._waits_for(d.person_id, directory):
                 call = open_[d.person_id]
                 new += self._add(
-                    ALARM, [phone], call.event, call.at, r=self._ring_numbers([phone]), directory=directory
+                    self.kind, [phone], call.event, call.at, r=self._ring_numbers([phone]), directory=directory
                 )
         return new
 
-    def wants(self, push: Push, directory: Directory) -> bool:
+    def wants(self, push: Push, directory: Directory, tried: bool = False) -> bool:
         """Whether this push still has a sense, asked again before each try. A phone that shows the end of an
-        alarm keeps showing it, and nobody rings again who answered or whom the station does not ring any more."""
+        alarm keeps showing it, and nobody rings again who answered or whom the station does not ring any more. `tried`: a
+        first ring that was tried before. ⚠️ Only with a `directory` from after that try: an older one can have the
+        «Gehört» of the test that this alarm was, and nobody would ring for the real one."""
         if push.kind == ENDED or self.closed_at is not None:
             return push.kind == ENDED and self.closed_at is not None
-        return not push.again or self._waits_for(push.person_id, directory)
+        if push.again or (tried and push.first):
+            return self._wanted(push, directory)
+        return True
+
+    def _wanted(self, push: Push, directory: Directory) -> bool:
+        """A member can test a phone all the same."""
+        return push.kind == TEST or self._waits_for(push.person_id, directory)
 
     def _waits_for(self, person_id: str, directory: Directory) -> bool:
         return directory.rings(person_id) and person_id not in directory.answered.get(self.alarm_id, ())

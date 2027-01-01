@@ -44,8 +44,9 @@ curl -X PUT https://alarm.example.org/api/intake/alarms/2041 -H "Authorization: 
 - Codes of test groups only make a `test`: it rings, and the pages say that it is no real one. Any other code makes the
   same alarm a real one, and the testers ring again.
 - Characters that Postgres does not take are removed.
-- `GET /api/intake/state` does nothing. 200 = the address and the key are right, and an alarm of this source would be
-  taken now. Ask it every few minutes: a wrong key then shows before the next alarm.
+- `GET /api/intake/state` does nothing. 200 = the address and the key are right, and an alarm of this source would
+  ring now: the phones were read lately, Google signs the server in, and in `live` somebody has a phone that rings. The `mode`
+  is `live` or `shadow`. Ask it every few minutes: a wrong key then shows before the next alarm.
 
 An officer ends an alarm that they got or ordered with `POST /api/crew/alarms/{alarm_id}/end`, an admin any alarm with
 `POST /api/admin/alarms/{alarm_id}/end`. The body `{"rev"}` names the alarm as the person saw it, so a call that is sent
@@ -216,7 +217,9 @@ never rings after the switch to `live`.
 
 A phone that the push service did not take is tried again until its call or correction is 10 minutes old, every half minute after a
 refusal (HTTP 400, 403). In this time an alarm also rings a phone that registers late: one whose address was gone, and a
-new one of somebody whom the alarm called. Not when its member answered or the alarm is over.
+new one of somebody whom the alarm called. Not when its member answered or the alarm is over. A repeat of the source gives no
+more time; a further code that calls the same person does. A message is sent late in the same way, so a stand-down that a source
+says as a message reaches a phone that got the alarm late. ⚠️ It names no alarm: that one stays open, and rings.
 
 ## Refusals
 
