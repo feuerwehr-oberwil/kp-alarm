@@ -287,6 +287,8 @@ class Alarm(Base):
     closed_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
     #: it rang, and the database refused what it said
     failed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    #: the revision with which a test became real, 0 = it never was one (sending/rules.py)
+    real_rev: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
 
 
 class Comparison(Base):
@@ -316,6 +318,8 @@ class AlarmPerson(Base):
     answer: Mapped[str | None] = mapped_column(String(16), nullable=True)
     #: when they pressed it (crew/press.py)
     answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: The revision that they had before them then. 0 = an older app did not say: it holds back no ring with news.
+    answered_rev: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     #: crew/press.py · Early
     early: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
 

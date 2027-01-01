@@ -278,13 +278,13 @@ object CrewAlarms {
 
     /**
      * The member's word, from the page or the lock screen. It ends the ring and goes to the station. [member]: the sign-in that
-     * the button was made for. [heard]: it said «Gehört», which is no word about an alarm that is no test any more. The `at` it is
-     * known by here, null = nothing happened.
+     * the button was made for. [heard]: it said «Gehört», which is no word about an alarm that is no test any more. [rev]: what the page
+     * showed, null = what this phone has. The `at` it is known by here, null = nothing happened.
      */
-    @Synchronized fun answer(context: Context, id: String, answer: String, member: String = CrewStore.device(context), heard: Boolean = false): String? {
+    @Synchronized fun answer(context: Context, id: String, answer: String, member: String = CrewStore.device(context), heard: Boolean = false, rev: Long? = null): String? {
         if (!CrewStore.active(context) || member != CrewStore.device(context)) return null
         if (heard && CrewStore.alarm(context, id)?.test == false) return null
-        val press = CrewStore.press(context, answer)
+        val press = CrewStore.press(context, answer, rev ?: CrewStore.alarm(context, id)?.rev)
         // ⚠️ on the disk before anything else: this start of the app may be over at any moment
         CrewStore.say(context, "answer:$id", press)
         val alarm = CrewStore.alarm(context, id)?.copy(answer = answer, refused = false, unsent = false)

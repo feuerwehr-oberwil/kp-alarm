@@ -295,6 +295,8 @@ class AnswerIn(BaseModel):
     answer: Answer
     #: when it was pressed; the newest wins
     at: AwareDatetime
+    #: The revision that the phone showed then. An older app leaves it out.
+    rev: int | None = Field(default=None, ge=0, lt=2**63)
 
 
 class ReceiptIn(BaseModel):

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from dataclasses import asdict
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Path, status
@@ -13,6 +14,7 @@ from ..comparison import Reason
 from ..db import Db, sessions
 from ..keys import bearer, matches
 from ..ringing import Sending
+from ..sending.sender import Hindrance
 from ..settings import settings
 from ..texts import CleanModel
 
@@ -59,6 +61,10 @@ class IntakeIn(CleanModel):
     #: Grows with each change that this source makes to the incident. Content with a lower one than before is late and
     #: changes nothing; its codes still ring.
     seq: int | None = Field(default=None, ge=0, lt=2**63)
+    #: Only of a ``message``: it says that nobody is needed any more at the alarm with this address, written exactly as
+    #: the alarm had it. When just one open alarm of this source has this address and the same ``codes``, no phone rings
+    #: late or again for it. It stays open; in doubt it rings.
+    calls_off: Annotated[str, _cut(300)] = ""
 
     @model_validator(mode="after")
     def _whole_pin(self) -> "IntakeIn":
@@ -94,18 +100,25 @@ _no_database = HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The database 
 
 
 class IntakeStateOut(BaseModel):
-    #: in ``shadow`` no phone rings
-    mode: Literal["shadow", "live"]
+    #: in ``shadow`` no phone rings, and ``off`` takes no alarm
+    mode: Literal["off", "shadow", "live"]
+    #: What is wrong here by what this server knows, "" = nothing. ``old_list``: the phones were not read for minutes;
+    #: ``not_stored``: an alarm waits for the database; ``no_sign_in``: no valid sign-in at Google; ``no_phone``: nobody has
+    #: one that rings; ``refused``: Google took the last alarm, or the last silent question, for no phone. ⚠️ Only ``off``
+    #: says that an alarm is not taken: with the others it is, and it can ring.
+    reason: Hindrance
+    #: what this server holds for an alarm while its database is away: phones (null = none read yet), the age of that list,
+    #: and a valid sign-in at Google
+    phones: int | None
+    phones_read_s: int | None
+    signed_in: bool
 
 
 @router.get("/state", response_model=IntakeStateOut)
 async def get_state(_source: Source, sending: Sending) -> IntakeStateOut:
-    """Does nothing. 200 = the address and the key are right, and an alarm of this source would ring now: the phones were
-    read lately, Google signs us in, and in `live` somebody has a phone that rings. So a source can prove its way between
-    two alarms."""
-    if why := "sending is off" if sending.mode == "off" else sending.hindered():
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, f"No alarm would ring: {why}")
-    return IntakeStateOut(mode=sending.mode)
+    """Does nothing. 200 = the address and the key are right, and this is the ``mode``. Whether phones ring only an alarm
+    shows: ``reason`` says what is known to be wrong."""
+    return IntakeStateOut(mode=sending.mode, **asdict(sending.state()))
 
 
 @router.put("/alarms/{number}", response_model=IntakeOut)
@@ -130,6 +143,7 @@ async def put_alarm(
         body.dispatched_at.timestamp(),
         occurrence=body.occurrence,
         seq=body.seq,
+        calls_off=body.calls_off,
     )
     if reply.refused:
         raise _no_database

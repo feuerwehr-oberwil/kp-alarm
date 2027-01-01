@@ -75,8 +75,8 @@ export interface CrewPhonePlugin {
   opened(o: { alarmId: string }): Promise<void>
   /** Through the phone's queue, like the buttons on the lock screen, and it stops the ringing.
    *  `sent` false = kept, and tried again until the station has it, unless it `refused`. The phone
-   *  stamps the answer itself, by the station's clock; an `at` counts for nothing. */
-  answer(o: { alarmId: string; answer: CrewAnswer; at?: string }): Promise<{ sent: boolean; refused?: boolean }>
+   *  stamps the answer itself, by the station's clock; an `at` counts for nothing. `rev`: what the page showed. */
+  answer(o: { alarmId: string; answer: CrewAnswer; rev?: number; at?: string }): Promise<{ sent: boolean; refused?: boolean }>
   sounds(): Promise<{ sounds: { id: string; name: string }[] }>
   /** At the alarm's volume, until its end or `stopSound`. Playing another one ends the first. */
   playSound(o: { id: string }): Promise<void>

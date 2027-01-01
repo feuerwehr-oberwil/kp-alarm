@@ -235,7 +235,7 @@ class CrewPhone : Plugin() {
         val answer = call.getString("answer")
         if (id.isNullOrEmpty() || answer != CrewStore.COMING && answer != CrewStore.NOT_COMING) return call.reject("Not an answer")
         // the phone's own moment: only that is by the station's time and after the press before
-        val at = CrewAlarms.answer(context, id, answer!!) ?: return call.reject("No member")
+        val at = CrewAlarms.answer(context, id, answer!!, rev = call.data.optLong("rev", -1).takeIf { it >= 0 }) ?: return call.reject("No member")
         CrewSync.now(context) {
             val outcome = CrewSync.outcome(id, at)
             call.resolve(JSObject().put("sent", outcome == CrewSync.Said.SENT).put("refused", outcome == CrewSync.Said.REFUSED))

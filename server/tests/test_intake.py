@@ -7,10 +7,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app import ringing
-from app.models import Alarm, DoorState
+from app.models import Alarm, Device, DoorState
 from app.sending import book
 from app.sending.rules import Directory
 from app.sending.tables import SendAlarm, SendPush
@@ -482,25 +482,62 @@ async def test_a_later_group_changes_no_reason_of_who_was_called(send, village, 
     assert r.json()["ids"] == {"o-1": "rings", "o-2": "rings"}
 
 
-async def test_a_source_proves_its_way_without_an_alarm(client, google, village, db, monkeypatch):
-    async def state(key: str = SOURCE_KEY) -> tuple[int, Any]:
-        r = await client.get("/api/intake/state", headers=bearer(key))
-        return r.status_code, r.json().get("mode")
+async def _state(client, key: str = SOURCE_KEY) -> tuple[int, Any, Any]:
+    r = await client.get("/api/intake/state", headers=bearer(key))
+    return r.status_code, r.json().get("mode"), r.json().get("reason")
 
-    assert await state() == (503, None)  # a server that just started could ring nobody yet
-    await ringing.sender()._fcm.warm()
-    await ringing.sender()._read()
-    assert await state() == (200, "live")
-    assert await state("wrong") == (401, None)
-    # what rang yesterday says nothing about now
+
+async def test_a_source_proves_its_way_without_an_alarm(client, google, village, db, monkeypatch):
+    process = ringing.sender()
+    assert await _state(client) == (200, "live", "old_list")  # a server that just started
+    await process._fcm.warm()
+    await process._read()
+    assert await _state(client) == (200, "live", "")
+    held = (await client.get("/api/intake/state", headers=bearer(SOURCE_KEY))).json()
+    assert held == {"mode": "live", "reason": "", "phones": 4, "phones_read_s": 0, "signed_in": True}
+    assert await _state(client, "wrong") == (401, None, None)
     with monkeypatch.context() as m:
-        m.setattr(ringing.sender()._fcm, "_expires", 0.0)
-        assert await state() == (503, None)
-    with monkeypatch.context() as m:
-        m.setattr(ringing.sender(), "directory", Directory((), {}, ()))
-        assert await state() == (503, None)
+        m.setattr(process, "directory", Directory((), {}, ()))
+        assert await _state(client) == (200, "live", "no_phone")
     assert google.took() == [] and await db.scalar(select(func.count()).select_from(SendAlarm)) == 0
     assert await db.scalar(select(DoorState)) is None  # the page must not say that an alarm came
     configure(monkeypatch, push_mode="off")
     ringing.use(google.process())
-    assert await state() == (503, None)
+    assert await _state(client) == (200, "off", "off")
+
+
+@pytest.mark.parametrize("reason", ["no_sign_in", "old_list"])
+async def test_what_the_state_finds_old_stops_no_alarm(client, google, village, monkeypatch, reason):
+    """An alarm signs in and reads the phones itself."""
+    process = ringing.sender()
+    await process._fcm.warm()
+    await process._read()
+    if reason == "no_sign_in":
+        process._fcm._expires = 0.0
+    else:
+        process._read_at -= 3600
+    assert await _state(client) == (200, "live", reason)
+    r = await client.put("/api/intake/alarms/A-1", json=fire(), headers=bearer(SOURCE_KEY))
+    await google.settled()
+    assert r.status_code == 200 and sorted(google.took()) == [("anna", "alarm"), ("beat", "alarm")]
+    assert await _state(client) == (200, "live", "")
+
+
+async def test_the_state_says_when_google_refused_every_phone(client, google, village, db, monkeypatch):
+    process = ringing.sender()
+    await process._fcm.warm()
+    await process._read()
+    google.answers = {"anna": [(403, {})], "beat": [(403, {})]}
+    await client.put("/api/intake/alarms/A-1", json=fire(), headers=bearer(SOURCE_KEY))
+    await google.settled()
+    assert await _state(client) == (200, "live", "refused")
+    # one phone that Google takes says that it takes ours
+    google.answers = {"anna": [(403, {})]}
+    await client.put("/api/intake/alarms/A-2", json=fire(), headers=bearer(SOURCE_KEY))
+    await google.settled()
+    assert await _state(client) == (200, "live", "")
+    # the silent question of the day found the same of all phones
+    await db.execute(update(Device).values(refused_at=func.now()))
+    await db.commit()
+    await process._read()
+    assert await _state(client) == (200, "live", "refused")

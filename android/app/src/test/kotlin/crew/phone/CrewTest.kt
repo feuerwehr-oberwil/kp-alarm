@@ -253,6 +253,22 @@ class CrewTest {
         assertNull("it does not say that it is a test", CrewAlarms.ringNote(context, CrewStore.ringing(context)!!).extras.getString(Notification.EXTRA_SUB_TEXT))
     }
 
+    @Test fun `an answer names the words it was given to`() {
+        fun goesOut(count: Int): JSONObject { CrewSync.now(context); waitFor { answers("a").size == count }; return answers("a").last() }
+        receive(push("test"))
+        CrewAlarms.answer(context, "a", CrewStore.COMING)
+        assertEquals(100L, goesOut(1).getLong("rev"))
+        receive(push(rev = 201, r = 11))
+        CrewAlarms.answer(context, "a", CrewStore.COMING)
+        assertEquals(201L, goesOut(2).getLong("rev"))
+        // the page can be ahead of this phone
+        CrewAlarms.answer(context, "a", CrewStore.NOT_COMING, rev = 305)
+        assertEquals(305L, goesOut(3).getLong("rev"))
+        // one that an earlier version of the app kept says nothing
+        CrewStore.say(context, "answer:a", JSONObject().put("answer", "coming").put("at", CrewStore.iso(now)))
+        assertFalse(goesOut(4).has("rev"))
+    }
+
     @Test fun `«Gehört» pressed when the test became real says nothing, and the ring goes on`() {
         reply = { CrewReply(0) }
         receive(push("test"))

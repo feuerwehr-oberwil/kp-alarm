@@ -25,6 +25,12 @@ describe('an alarm out of phone and station', () => {
     expect(mergeAlarms(says(server()), [phone({ rev: 7, address: 'neuer' })], [], false)[0].address).toBe('neuer')
   })
 
+  it('says which words an answer is to: while one side still shows the test, the answer is to the test', () => {
+    const shown = (s: Partial<ServerAlarm>, p: Partial<CrewPhoneAlarm>) => mergeAlarms(says(server(s)), [phone(p)], [], false)[0]
+    expect(shown({ rev: 9 }, { rev: 6, kind: 'test' })).toMatchObject({ test: true, shown: 6 })
+    expect(shown({ rev: 9 }, { rev: 10 })).toMatchObject({ test: false, shown: 10 })
+  })
+
   it('is over when the newest word says so, and stays open against an older stand-down', () => {
     expect(mergeAlarms(says(server()), [phone({ rev: 6, kind: 'ended' })], [], false)[0].closed).toBe(true)
     expect(mergeAlarms(says(server({ rev: 7 })), [phone({ rev: 6, kind: 'ended' })], [], false)[0].closed).toBe(false)

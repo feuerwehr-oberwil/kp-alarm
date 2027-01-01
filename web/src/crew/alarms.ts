@@ -4,7 +4,8 @@ import type { CrewAnswer, CrewPhoneAlarm } from '../lib/native/crewPhone'
 import type { AlarmGroup, ServerAlarm } from './types'
 
 /** An answer given in a browser that the station has not taken yet. The phone app has a queue of its own. */
-export interface PendingAnswer { alarmId: string; answer: CrewAnswer; at: string }
+/** `rev`: the words that the member had before them; an entry of an older page has none */
+export interface PendingAnswer { alarmId: string; answer: CrewAnswer; at: string; rev?: number }
 
 export interface CrewAlarm {
   id: string
@@ -27,6 +28,8 @@ export interface CrewAlarm {
   answer: CrewAnswer | null
   /** of the newest word about it, from the station or a push */
   latest: number
+  /** of what stands here, for an answer to it: while it says «Test», the newest word that says so */
+  shown: number
   /** the station has the answer that stands here, or does not know the alarm */
   canPutAway: boolean
   /** the member put it away from «Meine Seite», and it did not change since */
@@ -113,6 +116,7 @@ export function mergeAlarms(station: StationWord, phone: readonly CrewPhoneAlarm
       mine: s?.mine ?? true,
       answer,
       latest,
+      shown: test ? Math.max(s?.kind === 'test' ? s.rev : 0, p?.kind === 'test' ? p.rev : 0) : latest,
       canPutAway,
       away: canPutAway && !!seen && seen.answer === answer && seen.latest >= latest,
       unsent: !!kept,

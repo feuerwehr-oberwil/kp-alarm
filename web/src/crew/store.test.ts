@@ -298,6 +298,14 @@ describe('what the member\'s part knows', () => {
     expect(store.get()).toMatchObject({ out: true, alarms: [] })
   })
 
+  it('says to the station which words the answer was given to', async () => {
+    const answer = vi.fn(async () => alarm({ my_answer: 'coming' }))
+    const store = createCrewStore(station({ answer, alarms: open }), null)
+    await store.refresh()
+    await store.answer('a', 'coming', 7)
+    expect(answer).toHaveBeenCalledWith('a', expect.objectContaining({ answer: 'coming', rev: 7 }))
+  })
+
   it('never sends a waiting answer as the member who signed in after, in this tab or another', async () => {
     const answer = vi.fn(async (): Promise<ServerAlarm> => { throw new ApiError(0, '') })
     const api = station({ answer, alarms: open })

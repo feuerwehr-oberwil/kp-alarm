@@ -124,11 +124,11 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// The member's word, from the page and from the lock screen; `r` = the ring it is about, `member` = the sign-in a notice was shown for,
-    /// `heard` = the button said «Gehört», which is no word about an alarm that is no test any more. It waits for nothing.
+    /// `heard` = the button said «Gehört», which is no word about an alarm that is no test any more, `rev` = what the page showed. It waits for nothing.
     /// False when it is not kept; else `kept` follows.
-    static func keep(_ alarm: String, _ answer: String, r: Int, at: Date, member: String, heard: Bool = false) -> Bool {
+    static func keep(_ alarm: String, _ answer: String, r: Int, at: Date, member: String, heard: Bool = false, rev: Int? = nil) -> Bool {
         let box = CrewBox(Self.box.folder, member: member)
-        guard box.active, !heard || box.alarm(alarm).map({ $0.kind == .test }) ?? true, box.answer(alarm, answer, at: at, clock: box.clock) else { return false }
+        guard box.active, !heard || box.alarm(alarm).map({ $0.kind == .test }) ?? true, box.answer(alarm, answer, at: at, rev: rev, clock: box.clock) else { return false }
         CrewNotices.say(alarm, r, box)
         return true
     }
@@ -379,7 +379,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
         // a page that never heard of a ring means all of them
         let box = Self.box.mine, r = box.alarm(alarm)?.newest ?? .max
         // the phone's own moment: only that is by the station's time and after the press before
-        guard Self.keep(alarm, answer, r: r, at: Date(), member: box.member) else { return call.reject("Not kept", "failed") }
+        guard Self.keep(alarm, answer, r: r, at: Date(), member: box.member, rev: call.getInt("rev")) else { return call.reject("Not kept", "failed") }
         Task { @MainActor in
             await Self.kept(alarm, answer, r: r)
             guard let now = box.answer(alarm) else { return call.reject("Not kept", "failed") }

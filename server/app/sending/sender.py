@@ -18,7 +18,7 @@ import time
 from collections.abc import AsyncGenerator, Coroutine, Sequence
 from contextlib import asynccontextmanager, nullcontext, suppress
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 import httpx
@@ -80,6 +80,20 @@ LOOP_LIMIT_S = 180
 SHUTDOWN_S = 5
 # Then it writes the results and sends the notices that wait, all within this.
 LAST_WORDS_S = 4
+
+
+Hindrance = Literal["", "off", "old_list", "not_stored", "no_sign_in", "no_phone", "refused"]
+
+
+@dataclass(frozen=True)
+class State:
+    """`reason`: why an alarm of now might not ring as it should. The rest is what this process holds for an alarm without
+    the database: the phones (None = never read), how old that list is, and a sign-in at Google that is valid now."""
+
+    reason: Hindrance
+    phones: int | None
+    phones_read_s: int | None
+    signed_in: bool
 
 
 class Sender:
@@ -231,18 +245,42 @@ class Sender:
         """An alarm would ring, also when the database goes away now: the phones were read, and Google knows us."""
         return self.directory is not None and (self._fcm is None or self._fcm.signed_in)
 
-    def hindered(self) -> str:
-        """Why an alarm of now would not go out as it should, for the ping to the watch outside; "" when it would."""
+    def hindered(self) -> Hindrance:
+        """What is wrong with the next alarm by what this process knows, for the ping to the watch outside; "" = nothing.
+        ⚠️ No proof that it would not ring: an alarm reads the phones and signs in itself."""
         if time.monotonic() - self._read_at > LOOP_LIMIT_S:
-            return "the phones were not read lately"
+            return "old_list"
         if self._unwritten:
-            return "an alarm is not stored"
+            return "not_stored"
         if self._fcm and not self._fcm.token_valid:
-            return "Google does not sign us in"
+            return "no_sign_in"
         phones = self.directory
         if self.mode == "live" and not (phones and phones.would_ring(phones.everybody())):
-            return "nobody has a phone that rings"
+            return "no_phone"
         return ""
+
+    def state(self) -> State:
+        """What this process can say between two alarms, without the database."""
+        refused = self.mode == "live" and self._google_refused()
+        age = time.monotonic() - self._read_at
+        return State(
+            reason="off" if self.mode == "off" else self.hindered() or ("refused" if refused else ""),
+            phones=len(self.directory.devices) if self.directory else None,
+            phones_read_s=int(age) if self.directory else None,
+            signed_in=self._fcm is not None and self._fcm.token_valid,
+        )
+
+    def _google_refused(self) -> bool:
+        """Google took the last alarm for no phone at all, or the last silent question of every phone. A new alarm can
+        find that this is over."""
+        phones = {d.device_id for d in self.directory.devices} if self.directory else set()
+        if self.directory and phones and phones <= self.directory.refused:
+            return True
+        for one in sorted(self.book.open.values(), key=lambda o: o.opened_at, reverse=True):
+            answered = [p for p in one.pushes.values() if p.device_id and (p.refused or p.outcome == rules.SENT)]
+            if answered and one.kind == rules.ALARM and one.mode == self.mode:
+                return all(p.refused for p in answered)
+        return False
 
     async def _phone(self, person_id: str, device_id: str | None, since: float | None = None) -> rules.Device | None:
         """The phone as it is now – or by a read that began after `since` – and None when it is not this person's
@@ -495,9 +533,11 @@ class Sender:
         dispatched_at: float,
         occurrence: str | None = None,
         seq: int | None = None,
+        calls_off: str = "",
     ) -> Reply:
         """What a source says about an alarm. `occurrence`: its own id for it that never comes again. `seq`: grows
-        with each change that this source makes to the alarm. Returns when it is stored, before the pushes end. When the
+        with each change that this source makes to the alarm. `calls_off`: a message says that nobody is needed any more at
+        the alarm with this address. Returns when it is stored, before the pushes end. When the
         database does not answer the reply is `refused="store"`, and the phones ring from memory all the same:
         the source says it again, and then the database learns who has rung."""
         event = _event(
@@ -510,6 +550,7 @@ class Sender:
             dispatched_at=dispatched_at,
             occurrence=rules.occurrence_id(kind, occurrence) if occurrence else "",
             seq=seq,
+            calls_off=calls_off,
         )
         done, stored = await self._step(event)
         return next(r for r in done if isinstance(r, Reply)) if stored else Reply(refused="store")
@@ -676,7 +717,7 @@ class Sender:
     async def _push_to(self, order: Order, push: rules.Push, deadline: float, planned: bool) -> None:
         """One push to its end. A shutdown leaves it pending, for the next process."""
         result: tuple[str, int | None]
-        tried = _Tried(since=time.monotonic())
+        tried = _Tried()
         try:
             await self._after_the_alarm(push, deadline)
             at_once = push.first and push.kind != rules.MESSAGE
@@ -786,11 +827,7 @@ class Sender:
                 stopped = rules.PENDING
             elif time.time() - push.at > rules.TTL_S:
                 stopped = rules.EXPIRED
-            elif (
-                now
-                and self.directory
-                and not now.wants(push, self.directory, tried.times > 0 and self._read_at > tried.since)
-            ):
+            elif now and self.directory and not now.wants(push, self.directory, tried.times > 0):
                 stopped = rules.SUPERSEDED
             elif used is None:
                 stopped = rules.FAILED
@@ -907,9 +944,8 @@ class _Places:
 
 @dataclass
 class _Tried:
-    """How often Google was asked to send a push, and since when (monotonic)."""
+    """How often Google was asked to send a push."""
 
-    since: float
     times: int = 0
 
 

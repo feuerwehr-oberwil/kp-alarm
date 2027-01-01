@@ -87,17 +87,18 @@ def as_device(phone: Phone) -> Device:
     )
 
 
-async def _answered(db: AsyncSession) -> dict[str, frozenset[str]]:
-    """Who has answered an alarm that can still ring: again on an iPhone, or on a phone that registers again."""
+async def _answered(db: AsyncSession) -> dict[str, dict[str, int]]:
+    """Who has answered an alarm that can still ring: again on an iPhone, or on a phone that registers again. With the
+    revision that they answered."""
     rows = await db.execute(
-        select(AlarmPerson.alarm_id, AlarmPerson.person_id)
+        select(AlarmPerson.alarm_id, AlarmPerson.person_id, AlarmPerson.answered_rev)
         .join(Alarm, Alarm.id == AlarmPerson.alarm_id)
         .where(Alarm.opened_at > datetime.now(UTC) - _CAN_RING, AlarmPerson.answer.is_not(None))
     )
-    who: dict[str, set[str]] = defaultdict(set)
-    for alarm_id, person_id in rows:
-        who[alarm_id].add(str(person_id))
-    return {alarm_id: frozenset(people_) for alarm_id, people_ in who.items()}
+    who: dict[str, dict[str, int]] = defaultdict(dict)
+    for alarm_id, person_id, rev in rows:
+        who[alarm_id][str(person_id)] = rev
+    return dict(who)
 
 
 async def tell(text: str, alarm_id: str = "") -> bool:
@@ -149,6 +150,7 @@ class ThisStation:
             devices=tuple(map(as_device, able)),
             hindered={str(p): why for p, rings in listed.items() if (why := _hindered(rings, theirs[p], able))},
             answered=await _answered(db),
+            refused=frozenset(d.id for d in able if d.refused_at),
         )
 
     async def keep(self, db: AsyncSession, copy: Copy) -> None:
@@ -161,7 +163,11 @@ class ThisStation:
             .group_by(Receipt.person_id)
         )
         rang = {str(person_id): r for person_id, r in rows}
-        said = select(AlarmPerson.person_id).where(AlarmPerson.alarm_id == alarm_id, AlarmPerson.answer.is_not(None))
+        said = (
+            select(AlarmPerson.person_id)
+            .join(Alarm, Alarm.id == AlarmPerson.alarm_id)
+            .where(Alarm.id == alarm_id, AlarmPerson.answer.is_not(None), AlarmPerson.answered_rev >= Alarm.real_rev)
+        )
         return rang | {str(person_id): _EVERY_RING for person_id in await db.scalars(said)}
 
     async def forget_token(self, db: AsyncSession, device_id: str, push_token: str) -> None:

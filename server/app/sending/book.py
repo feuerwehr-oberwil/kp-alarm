@@ -67,6 +67,7 @@ class Copy:
     closed_by: str = ""
     revs: tuple[int, ...] = ()  # every one that phones can have
     failed: bool = False  # it rang and the database refused it: this is all that it has
+    real_rev: int = 0  # `Incident.real_rev`
 
 
 @dataclass(frozen=True)
@@ -235,6 +236,7 @@ class Book:
             closed_at=one.closed_at,
             closed_by=one.closed_by,
             revs=tuple(sorted(revs)),
+            real_rev=one.real_rev,
         )
 
     def _on_intake(self, event: Event, directory: Directory, now: float) -> Done:
@@ -254,13 +256,15 @@ class Book:
         content = self._content(one, event)
         codes = list(dict.fromkeys(rules.code(c) for c in event["codes"])) or [""]
         new, rev, notes = [c for c in codes if c not in one.called], before, len(one.notes)
+        edited, was = bool(one.content) and content != one.content, one.kind
         if one.kind != rules.MESSAGE and new:
             tests = all(gs and all(g.kind == "test" for g in gs) for gs in map(directory.groups_of, new))
-            was = one.kind
             one.kind = rules.TEST if tests and (not one.called or was == rules.TEST) else rules.ALARM
-            if was == rules.TEST and one.kind == rules.ALARM:
-                # «Gehört» is no answer to the real one. The station forgets it too, but only after this step.
-                directory.answered.pop(one.alarm_id, None)
+        real = was == rules.TEST and one.kind == rules.ALARM
+        goes_on = bool(new) or edited or event["source"] != one.origin
+        news = edited or real or (goes_on and one.called_off)
+        if goes_on:
+            one.called_off = False
         opened_again = bool(new) and one.closed_at is not None
         if opened_again:
             one.closed_at, one.closed_by = None, ""
@@ -307,8 +311,18 @@ class Book:
             now,
             opened_again=opened_again,
             memory=event.get("memory", False),
-            again=one.unreached(directory, now) if one.closed_at is None else {},
+            again=one.unreached(directory, now, news) if one.closed_at is None else {},
         )
+        if real:
+            one.real_rev = one.rev
+        if real or edited:
+            # What rang from memory said the same with its own revision, and can be answered already. Words that only the
+            # memory has got no revision of their own: no answer is one to them yet.
+            same = sent and rang and sent.rev > before and sent.content == one.content
+            one.words_rev = sent.rev if sent and same else one.rev + (not new and event.get("memory", False))
+        one.rang_real(rang)
+        if event.get("calls_off") and one.kind == rules.MESSAGE and new:
+            self._call_off(event["calls_off"], one)
         if off_list:
             pushes += one.off_list(event["id"], sorted(off_list - set(one.ringing)), event["at"])
         for text in why:
@@ -318,6 +332,18 @@ class Book:
             pushes = one.adopt(directory, event["id"], pushes, rang, sent.content, now)
         orders = self._order(one, pushes, rev, now, sent=sent.rev if sent and rang else 0)
         return [*orders, *self._tell(one, notes, bool(new), now), Reply(self._intake_result(one))]
+
+    def _call_off(self, address: str, said: Incident) -> None:
+        """The message `said` calls off the alarm at `address`: nobody rings late or again for it. It stays open, and
+        whoever it has not reached gets the message. ⚠️ Only when it is sure which alarm is meant: exactly one open alarm
+        of the same source, with the same groups and the same address. In doubt it rings on."""
+        alarms = [
+            o for o in self.open.values() if o.kind == rules.ALARM and o.closed_at is None and o.mode == self.mode
+        ]
+        meant = [o for o in alarms if o.origin == said.origin and o.content.get("address") == address]
+        meant = [o for o in meant if set(o.called) == set(said.called)]
+        if len(meant) == 1:
+            meant[0].called_off = True
 
     def _tell(self, one: Incident, notes: int, decided: bool, now: float) -> list[Tell]:
         """Whether IT must hear of this alarm now: a further note since there were `notes`, or nobody was rung."""

@@ -3,6 +3,7 @@ database does not answer. And the alarms by hand, which only the database decide
 
 import asyncio
 import contextlib
+import copy
 import json
 import time
 import uuid
@@ -27,6 +28,7 @@ from app.sending.store import Store, away
 from app.sending.tables import SendAlarm, SendPush
 from tests.google import GONE, decrypt
 from tests.support import (
+    OTHER_SOURCE_KEY,
     PROVIDER,
     SOURCE_KEY,
     admin_browser,
@@ -350,9 +352,11 @@ async def test_a_phone_that_registers_too_late_stays_silent(client, google, db, 
     assert not await ringing.sender().store.is_due("live")  # and nothing waits any more
 
 
-async def _says(db, who, alarm_id: str) -> int:
+async def _says(db, who, alarm_id: str, rev: int | None = None, at: float | None = None) -> int:
+    """`rev`: the words that the phone showed; an older app says none."""
     phone = await sign_in(db, who)
-    said = {"answer": "coming", "at": datetime.now(UTC).isoformat()}
+    said = {"answer": "coming", "at": datetime.fromtimestamp(at or time.time(), UTC).isoformat()}
+    said |= {} if rev is None else {"rev": rev}
     return (await phone.put(f"/api/crew/alarms/{alarm_id}/answer", json=said)).status_code
 
 
@@ -452,27 +456,209 @@ async def test_an_answer_to_the_test_stops_no_retry_of_the_real_alarm(client, go
     assert ("dora", 11) in google.rings()
 
 
-def test_an_answer_to_the_test_is_over_in_the_step_that_makes_it_real():
-    """After an outage one step stores the real call and takes up its pushes. Its answers are from before."""
+@pytest.mark.parametrize("way", ["duplicate", "retry", "one call"])
+@pytest.mark.parametrize("app", ["new", "old", "old, clock ahead"])
+async def test_a_heard_of_the_test_that_arrives_late_is_no_answer(client, google, village, db, monkeypatch, way, app):
+    """Dora pressed it while her phone still showed the test. The real call has not reached her."""
+    monkeypatch.setattr(sending, "FRESH_S", 0)
+    start = time.time()
+    test = (await put(client, "RIC-T")).json()
+    await google.settled()
+    pressed = time.time()
+    google.messages.clear()
+    google.answers = {"dora": [(503, {})] * 2 if way == "one call" else [(403, {})]}
+    await put(client, "RIC-T", "RIC-1")
+    if way == "one call":
+        await until(lambda: len(google.answers["dora"]) == 1)
+    else:
+        await google.settled()
+    late = {"rev": test["rev"]} if app == "new" else {"at": pressed + (60 if "ahead" in app else 0)}
+    assert await _says(db, village["dora"], test["alarm_id"], **late) == (200 if "ahead" in app else 409)
+    if way == "duplicate":
+        await put(client, "RIC-T", "RIC-1")
+        await google.settled()
+    elif way == "retry":
+        await _take_at(google, monkeypatch, start, 40)
+    else:
+        await google.settled()
+    assert ("dora", 11) in google.rings()
+
+
+async def test_an_answer_to_a_real_call_that_the_server_does_not_know_yet_waits(client, google, village, db):
+    """It rang from memory. The phone asks again on a 404."""
+    test = (await put(client, "RIC-T")).json()
+    await google.settled()
+    assert await _says(db, village["dora"], test["alarm_id"], rev=test["rev"] + 1) == 404
+
+
+async def test_a_retry_reads_the_answer_again(client, google, village, db, monkeypatch):
+    """Google does not answer for some seconds. Beat answers the real alarm on the other phone after the second try."""
+    monkeypatch.setattr(sending, "FRESH_S", 0)
+    await give_phone(db, village["beat"], "second", proto=2)
+    google.answers = {"second": [(503, {})] * 3}
+    alarm = (await put(client)).json()
+    await until(lambda: len(google.answers["second"]) == 1)
+    assert await _says(db, village["beat"], alarm["alarm_id"], rev=alarm["rev"]) == 200
+    await google.settled()
+    assert ("second", "alarm") not in google.took()
+
+
+@pytest.mark.parametrize("app", ["new", "old"])
+@pytest.mark.parametrize("second", ["refused", "held back", "registers late"])
+async def test_news_after_the_answer_reach_the_second_phone(client, google, village, db, monkeypatch, second, app):
+    """Beat answered on the first phone, which then lost its address. The second one never rang; the street is corrected."""
+    start = time.time()
+    await give_phone(db, village["beat"], "second", proto=2)
+    google.answers = {} if second == "registers late" else {"second": [(403, {})]}
+    if second == "registers late":
+        await _registers(db, "second", None)
+    alarm = (await put(client)).json()
+    await google.settled()
+    assert await _says(db, village["beat"], alarm["alarm_id"], rev=alarm["rev"] if app == "new" else None) == 200
+    await _registers(db, "beat", None)
+    if second != "refused":
+        await _registers(db, "second", "token-second")
+        await _take_at(google, monkeypatch, start, 40)
+    google.messages.clear()
+    assert ("second", "alarm") not in google.took()
+    await put(client, address="Weg 2")
+    await google.settled()
+    await _take_at(google, monkeypatch, start, 50)
+    got = [(m["token"], decrypt(m["data"])["address"]) for m in google.messages if m["data"]["k"] == "alarm"]
+    assert got == [("token-second", "Weg 2")]
+    # and the first one hears it without a tone when it is back
+    google.messages.clear()
+    await _registers(db, "beat", "token-new")
+    for seconds in (60, 70):
+        await _take_at(google, monkeypatch, start, seconds)
+    assert google.took() == [("new", "update")]
+
+
+async def test_who_answered_the_newest_words_is_left_alone(client, google, village, db, monkeypatch):
+    start = time.time()
+    await give_phone(db, village["beat"], "second", proto=2)
+    google.answers = {"second": [(403, {})] * 2}
+    alarm = (await put(client)).json()
+    newer = (await put(client, address="Weg 2")).json()
+    await google.settled()
+    assert await _says(db, village["beat"], alarm["alarm_id"], rev=newer["rev"]) == 200
+    google.answers.clear()
+    google.messages.clear()
+    await put(client, address="Weg 2")
+    await _take_at(google, monkeypatch, start, 90)
+    assert google.took() == []
+
+
+OFF = "Einsatzabbruch"
+
+
+def called_off(client, *codes: str, number: str = "news-1", key: str = SOURCE_KEY, **over: Any):
+    """What a source says when the crew is not needed any more: a message of its own."""
+    body = fire(*codes or ("RIC-1",), title=OFF, address="", kind="message", **{"calls_off": "Weg 1"} | over)
+    return client.put(f"/api/intake/alarms/{number}", json=body, headers=bearer(key))
+
+
+async def _anna_is_late(client, google, db, monkeypatch, start: float) -> list[tuple[str, str]]:
+    """Her phone had no address at the alarm and registers now: what it gets."""
+    google.messages.clear()
+    await _registers(db, "anna", "token-new")
+    for seconds in (240, 250):
+        await _take_at(google, monkeypatch, start, seconds)
+    return sorted(k for k in google.took() if k[0] == "new")
+
+
+async def test_a_stand_down_holds_back_the_late_ring_and_closes_nothing(client, google, village, db, monkeypatch):
+    await _registers(db, "anna", None)
+    start = time.time()
+    google.answers = {"beat": [(403, {})]}
+    alarm = (await put(client, address="Weg 1")).json()
+    await google.settled()
+    monkeypatch.setattr("time.time", lambda: start + 20)
+    assert (await called_off(client)).status_code == 200
+    await google.settled()
+    assert await _anna_is_late(client, google, db, monkeypatch, start) == [("new", "message")]
+    assert ("beat", "alarm") not in google.took()
+    await put(client, address="Weg 1")  # a repeat says nothing new
+    await google.settled()
+    assert ("beat", "alarm") not in google.took()
+    one = await ringing.sender().decided(alarm["alarm_id"])
+    assert one.closed_at is None
+
+
+@pytest.mark.parametrize(
+    "doubt", ["other street", "no street", "other group", "one group of two", "two alarms", "other source"]
+)
+async def test_a_stand_down_in_doubt_holds_back_nothing(client, google, village, db, monkeypatch, doubt):
+    await _registers(db, "anna", None)
+    start = time.time()
+    await put(client, *("RIC-1", "RIC-2") if doubt == "one group of two" else ("RIC-1",), address="Weg 1")
+    if doubt == "two alarms":
+        body = fire("RIC-1", address="Weg 1")
+        await client.put("/api/intake/alarms/A-2", json=body, headers=bearer(SOURCE_KEY))
+    await google.settled()
+    monkeypatch.setattr("time.time", lambda: start + 60)
+    street = {"other street": "Weg 11", "no street": ""}.get(doubt, "Weg 1")
+    key = OTHER_SOURCE_KEY if doubt == "other source" else SOURCE_KEY
+    await called_off(client, "RIC-2" if doubt == "other group" else "RIC-1", calls_off=street, key=key)
+    await google.settled()
+    assert ("new", "alarm") in await _anna_is_late(client, google, db, monkeypatch, start)
+
+
+@pytest.mark.parametrize("news", ["address", "group", "another source"])
+async def test_an_alarm_that_goes_on_after_the_stand_down_rings_again(client, google, village, db, monkeypatch, news):
+    await _registers(db, "anna", None)
+    start = time.time()
+    await put(client, address="Weg 1")
+    await google.settled()
+    monkeypatch.setattr("time.time", lambda: start + 60)
+    await called_off(client)
+    codes = ("RIC-1", "RIC-2") if news == "group" else ("RIC-1",)
+    body = fire(*codes, address="Weg 2" if news == "address" else "Weg 1")
+    key = OTHER_SOURCE_KEY if news == "another source" else SOURCE_KEY
+    await client.put("/api/intake/alarms/A-1", json=body, headers=bearer(key))
+    await google.settled()
+    assert ("new", "alarm") in await _anna_is_late(client, google, db, monkeypatch, start)
+    # the same stand-down once more is no new one
+    await called_off(client)
+    one = await ringing.sender().decided("A-1")
+    assert not one.called_off
+
+
+def _tester() -> tuple[book.Book, rules.Directory, dict[str, Any], float]:
+    """A book where «t» is a test and «g» an alarm, both for Dora, and what the source says."""
     groups = tuple(
         rules.Group(c, c, frozenset({c}), k, frozenset({"dora"})) for c, k in (("t", "test"), ("g", "alarm"))
     )
     phone = rules.Device("phone-dora", "dora", "android", "token", "", True, {}, 2)
-    directory = rules.Directory(groups, {"dora": True}, (phone,), answered={"A~1": frozenset({"dora"})})
-    one, now = book.Book("this", "live"), time.time()
-    said = {
-        "source": "s",
-        "number": "A-1",
-        "kind": "alarm",
-        "content": CONTENT,
-        "dispatched_at": now,
-        "occurrence": "A~1",
-    }
+    now = time.time()
+    said = {"source": "s", "number": "A-1", "kind": "alarm", "content": CONTENT, "dispatched_at": now}
+    return book.Book("this", "live"), rules.Directory(groups, {"dora": True}, (phone,)), said, now
+
+
+def test_an_answer_to_the_test_is_over_in_the_step_that_makes_it_real():
+    """After an outage one step stores the real call and takes up its pushes. Its answers are from before."""
+    one, directory, said, now = _tester()
+    directory = replace(directory, answered={"A~1": {"dora": 0}})
+    said["occurrence"] = "A~1"
     one.apply(sending._event("intake", codes=["t"], **said), directory, now)
     one.apply(sending._event("intake", codes=["t", "g"], **said), directory, now)
     later = now + book.LEASE_S + 1
     (order,) = one.apply(sending._event("take", holds=[]), directory, later)
     assert [(p.kind, p.outcome) for p in order.pushes] == [("alarm", "pending")]
+
+
+def test_an_answer_counts_for_the_real_alarm_that_a_process_rang_from_memory():
+    """Its revision is lower than the one that the database gave to the same call of another process."""
+    one, directory, said, now = _tester()
+    test = one.apply(sending._event("intake", codes=["t"], **said), directory, now)[0]
+    memory = book.Book("other", "live", open=copy.deepcopy(one.open))
+    real = sending._event("intake", codes=["t", "g"], **said)
+    (rang, *_) = memory.apply(real | {"memory": True}, directory, now)
+    one.apply(sending._event("intake", codes=["t", "g"], **said), directory, now + 1)
+    assert test.rev < rang.rev < one.open[test.alarm_id].real_rev
+    ring = replace(rang.pushes[0], outcome=rules.SENT)
+    (order, *_) = one.apply(real | {"rang": [ring], "sent": rang.copy}, directory, now + 2)
+    assert order.copy.real_rev == rang.rev
 
 
 async def test_a_tester_without_an_address_rings_late_for_the_real_alarm(client, google, db, monkeypatch):

@@ -17,8 +17,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import execute_dml
 from ..models import Alarm, AlarmPerson, Identity, Person, Receipt
+from ..refusals import Refusal
 from ..sending.book import BY_HAND, Copy
 from ..sending.store import phones_sent, reachable
+from ..sending.tables import SendPush
 from ..settings import settings
 from ..station.next_group import next_group
 from . import availability, devices, people, press
@@ -68,6 +70,7 @@ async def keep(db: AsyncSession, copy: Copy) -> None:
         "ordered_by": copy.ordered_by or None,
         "closed_at": datetime.fromtimestamp(copy.closed_at, UTC) if copy.closed_at else None,
         "closed_by": copy.closed_by or None,
+        "real_rev": copy.real_rev,
     }
     await db.execute(
         insert(Alarm).values(id=copy.alarm_id, revs=[copy.rev], failed=copy.failed, **values).on_conflict_do_nothing()
@@ -80,7 +83,7 @@ async def keep(db: AsyncSession, copy: Copy) -> None:
             await db.execute(
                 update(AlarmPerson)
                 .where(AlarmPerson.alarm_id == alarm.id)
-                .values(answer=None, answered_at=None, early=[])
+                .values(answer=None, answered_at=None, answered_rev=0, early=[])
             )
         for name, value in values.items():
             setattr(alarm, name, value)
@@ -311,7 +314,8 @@ async def one_of_member(db: AsyncSession, member: Member, alarm_id: str) -> Alar
 
 
 async def answer(db: AsyncSession, member: Member, alarm_id: str, body: AnswerIn) -> None:
-    """Store this person's answer if it is the newest press (crew/press.py)."""
+    """Store this person's answer if it is the newest press (crew/press.py), and one to this alarm: «Gehört», pressed
+    while the phone still showed the test, is no answer to the real one, whenever it arrives."""
     visible = select(Alarm.id).where(Alarm.id == alarm_id, Alarm.mode == "live")
     row = (
         await db.execute(
@@ -323,10 +327,27 @@ async def answer(db: AsyncSession, member: Member, alarm_id: str, body: AnswerIn
     ).scalar_one_or_none()
     if row is None:
         raise not_found
+    # ⚠️ After the lock: the step that makes a test real can have held it, and changed both.
+    alarm = await db.get_one(Alarm, alarm_id, populate_existing=True)
+    if alarm.kind == "test" and body.rev is not None and body.rev > max(alarm.revs):
+        raise not_found  # it rang from memory, and can be real there
+    if alarm.real_rev and await _of_the_test(db, alarm, body):
+        raise Refusal(
+            status.HTTP_409_CONFLICT, "alarm_is_real", "Das war die Antwort auf den Test. Der Alarm ist jetzt echt."
+        )
     at, row.early = press.moment(row.early, body.answer, body.at, datetime.now(UTC))
     if press.wins(at, body.answer == "coming", row.answered_at, row.answer == "coming"):
-        row.answer, row.answered_at = body.answer, at
+        row.answer, row.answered_at, row.answered_rev = body.answer, at, body.rev or 0
     await db.flush()
+
+
+async def _of_the_test(db: AsyncSession, alarm: Alarm, body: AnswerIn) -> bool:
+    """Whether this was pressed for the test that the alarm was. An older app does not say what it showed, so only its time
+    speaks. ⚠️ That can be wrong: such an answer is shown, and holds back no ring."""
+    if body.rev is not None:
+        return body.rev < alarm.real_rev
+    real = select(func.min(SendPush.at)).where(SendPush.alarm_id == alarm.id, SendPush.kind == "alarm")
+    return (began := await db.scalar(real)) is not None and body.at < began
 
 
 async def receive(db: AsyncSession, member: Member, receipts: Sequence[ReceiptIn]) -> ReceiptsOut:

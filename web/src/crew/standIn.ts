@@ -24,7 +24,7 @@ export function installCrewPhone({ state: given, alarms: received, ios, station 
     answer: async (o) => {
       alarms = alarms.map((a) => (a.id === o.alarmId ? { ...a, answer: o.answer as CrewPhoneAlarm['answer'] } : a))
       const sent = await fetch(`/api/crew/alarms/${String(o.alarmId)}/answer`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: o.answer, at: new Date().toISOString() }),
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: o.answer, at: new Date().toISOString(), rev: o.rev }),
       }).then((r) => r.ok, () => false)
       state = { ...state, waiting: sent ? 0 : 1 }
       return { sent }
