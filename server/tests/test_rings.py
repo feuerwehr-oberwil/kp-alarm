@@ -307,6 +307,25 @@ async def test_a_repeat_that_a_stand_down_kept_back_is_not_used_up(client, googl
     assert google.rings() == TWO
 
 
+async def test_a_repeat_that_a_stand_down_kept_back_ends_with_its_call(client, google, iphone, monkeypatch):
+    monkeypatch.setattr(iphone, "_plan_rings", lambda: None)
+    start = time.time()
+    alarm = (await put(client, address="Weg 1")).json()
+    await google.settled()
+    google.answers = {"anna": [(503, {})] * 2}
+    monkeypatch.setattr("time.time", lambda: start + 36)
+    await iphone.take()
+    await until(lambda: len(google.answers["anna"]) == 1)
+    off = fire("RIC-1", title="Abbruch", address="", kind="message", calls_off="Weg 1")
+    await client.put("/api/intake/alarms/news-1", json=off, headers=bearer(SOURCE_KEY))
+    await google.settled()
+    for seconds in (rules.TTL_S - 1, rules.TTL_S + 10):
+        monkeypatch.setattr("time.time", lambda s=seconds: start + s)
+        await take(google)
+    one = await iphone.decided(alarm["alarm_id"])
+    assert one.called_off and [p.outcome for p in one.pushes.values() if p.again] == [rules.EXPIRED]
+
+
 async def test_an_answer_stops_a_ring_that_waits_for_google(client, google, iphone, village, db, monkeypatch):
     monkeypatch.setattr(sending, "FRESH_S", 0)
     alarm_id = (await put(client)).json()["alarm_id"]

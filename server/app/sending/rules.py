@@ -554,7 +554,7 @@ class Incident:
             free = push.outcome == PENDING and push.until <= now and (not owner or push.owner == owner)
             if free and push.again and not self.wants(push, directory):
                 push.outcome, push.unsure = SUPERSEDED, True
-            elif free and push.again and self.held(push, tried=True):
+            elif free and push.again and now - push.at <= TTL_S and self.held(push, tried=True):
                 push.until = now + UPDATE_WAITS_S
         newest, holders = self.newest(), self.holders()
         followed: dict[Phone, int] = {}  # the newest word after the alarm
