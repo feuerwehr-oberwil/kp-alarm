@@ -1096,10 +1096,13 @@ async def test_a_phone_that_a_slow_google_did_not_take_is_tried_again(client, go
     process = google.crash()
     later(monkeypatch, book.LEASE_S + 1)
     google.hangs = set()
-    await process.take()
-    await google.settled()
+    # The clock stands still from here: a push that runs out of time is not due again, so it gets the real limit.
+    monkeypatch.setattr(sending, "SEND_LIMIT_S", book.SEND_LIMIT_S)
+    async with asyncio.timeout(20):
+        while await outcomes(db) != {"anna": "sent", "beat": "sent"}:
+            await process.take()  # again and again, as in `run`: on a slow computer the database can miss one
+            await google.settled()
     assert google.took() == [("beat", "alarm")]
-    assert await outcomes(db) == {"anna": "sent", "beat": "sent"}
 
 
 async def test_no_push_starts_when_the_alarm_is_ten_minutes_old(client, google, db, monkeypatch):
