@@ -527,14 +527,19 @@ class Book:
 
 
 def _with_place(one: Incident, source: str, said: dict[str, Any]) -> dict[str, Any]:
-    """The content of an alarm after a source said `said` about it. The first title and text stay: two
-    sources write them differently, and each would undo the other. An address or a pin counts when there was
-    none, or when it comes from the source that gave the present one."""
+    """The content of an alarm after a source said `said` about it. Two sources write their words differently, and each
+    would undo the other: so a title, a text, an address or a pin counts when there was none, or when it comes from the
+    source that gave the present one. What a source leaves out stays."""
     old = one.content
     if not old:
         one.placed_by = source
+        one.worded_by = {name: source for name in ("title", "text") if said[name]}
         return said
-    content = {**old, "title": old["title"] or said["title"], "text": old["text"] or said["text"]}
+    content = dict(old)
+    for name in ("title", "text"):
+        # an alarm of an earlier version does not say who worded it
+        if said[name] and (not old[name] or one.worded_by.get(name, one.origin) == source):
+            content[name], one.worded_by[name] = said[name], source
     first_pin = said["lat"] is not None and old["lat"] is None
     first_address = bool(said["address"]) and not old["address"]
     if not (first_pin or first_address or source == one.placed_by):

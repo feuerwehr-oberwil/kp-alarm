@@ -237,6 +237,7 @@ class Incident:
     placed_by: str = ""  # the source whose address and pin count
     called: list[str] = field(default_factory=list)  # codes
     everybody: bool = False  # a code that rang everybody
+    worded_by: dict[str, str] = field(default_factory=dict)  # title, text -> the source that gave it
     unknown_codes: list[str] = field(default_factory=list)
     group_keys: dict[str, str] = field(default_factory=dict)  # group key -> name
     groups: dict[str, list[str]] = field(default_factory=dict)  # person -> group names

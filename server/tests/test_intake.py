@@ -122,6 +122,28 @@ async def test_a_pin_or_a_better_address_is_silent(send, google):
     assert google.took() == [("anna", "update"), ("beat", "update")]
 
 
+async def test_a_source_corrects_its_own_title_and_text_silently(send, google):
+    """The phones must not say «Brand klein» above the new address. What a source leaves out stays."""
+    await send(fire(text=""))
+    await send(fire("RIC-1", title="Pager", text="Vom Pager"), key=OTHER_SOURCE_KEY)
+    google.messages.clear()
+    await send(fire(title="Brand gross", text="Dachstock"))  # the text is the other one's
+    await send(fire(title="", text=""))
+    got = [decrypt(m["data"]) for m in google.messages]
+    assert [(m["title"], m["text"]) for m in got] == [("Brand gross", "Vom Pager")] * 2
+    assert google.took() == [("anna", "update"), ("beat", "update")]
+    await send(fire("RIC-1", title="PAGER 2", text="Vom Pager, neu"), key=OTHER_SOURCE_KEY)
+    got = [decrypt(m["data"]) for m in google.messages]
+    assert [(m["title"], m["text"]) for m in got] == [("Brand gross", "Vom Pager, neu")] * 2
+
+
+async def test_an_older_title_that_comes_late_changes_nothing(send, google):
+    await send(fire(title="Brand gross", seq=2))
+    google.took()
+    await send(fire(title="Brand klein", seq=1))
+    assert google.took() == []
+
+
 async def test_a_number_used_again_is_another_alarm(send, google, village, client, db, monkeypatch):
     """What a phone still had to say about the first one never counts for the second."""
     configure(monkeypatch, consumer_keys=consumer("board", "read"))
