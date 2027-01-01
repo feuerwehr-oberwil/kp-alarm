@@ -316,6 +316,67 @@ async def test_a_phone_that_registers_too_late_stays_silent(client, google, db, 
     assert not await ringing.sender().store.is_due("live")  # and nothing waits any more
 
 
+async def _registers(db, name: str, token: str | None) -> None:
+    await db.execute(update(Device).where(Device.id == f"phone-{name}").values(push_token=token))
+    await db.commit()
+
+
+async def _take_at(google, monkeypatch, start: float, seconds: float) -> None:
+    monkeypatch.setattr("time.time", lambda: start + seconds)
+    await ringing.sender().take()
+    await google.settled()
+
+
+async def test_a_phone_without_an_address_rings_when_it_registers_in_time(client, google, db, monkeypatch):
+    """The alarm before found its old address dead, or the member installs the app at this moment. Once."""
+    await _registers(db, "anna", None)
+    start = time.time()
+    alarm = (await put(client)).json()
+    await google.settled()
+    assert google.took() == [("beat", "alarm")] and alarm["without_phone"] == 1
+    await _take_at(google, monkeypatch, start, 30)
+    assert google.took() == []
+    await _registers(db, "anna", "token-new")
+    for seconds in (60, 70, TTL_S - 1):
+        await _take_at(google, monkeypatch, start, seconds)
+    assert google.rings() == [("new", 1)]
+    again = (await put(client)).json()
+    assert google.took() == [] and (again["phones"], again["without_phone"]) == (2, 0)
+
+
+@pytest.mark.parametrize("why", ["too old", "ended", "answered", "off", "other group", "test of one phone"])
+async def test_a_late_phone_stays_silent_when_nobody_waits_for_it(client, google, village, db, monkeypatch, why):
+    await _registers(db, "anna", None)
+    start = time.time()
+    if why == "test of one phone":
+        await give_phone(db, village["anna"], "second", proto=2)
+        await ringing.sender().dispatch("eine-1", None, "test", CONTENT, device_ids=["phone-second"])
+    else:
+        alarm = (await put(client, "RIC-2" if why == "other group" else "RIC-1")).json()
+    await google.settled()
+    google.messages.clear()
+    if why == "ended":
+        await ringing.sender().end(alarm["alarm_id"], "person:x", alarm["rev"])
+    if why == "answered":
+        phone = await sign_in(db, village["anna"])
+        said = {"answer": "not_coming", "at": datetime.now(UTC).isoformat()}
+        await phone.put(f"/api/crew/alarms/{alarm['alarm_id']}/answer", json=said)
+    village["anna"].rings = why != "off"
+    await _registers(db, "anna", "token-new")
+    for seconds in (TTL_S + 1, TTL_S + 20) if why == "too old" else (30, 40):
+        await _take_at(google, monkeypatch, start, seconds)
+    assert ("new", "alarm") not in google.took()
+
+
+async def test_nobody_looks_for_late_phones_after_ten_minutes(client, google, db, monkeypatch):
+    start = time.time()
+    await put(client)
+    await google.settled()
+    await check(google)
+    await _take_at(google, monkeypatch, start, TTL_S + 1)
+    assert not await ringing.sender().store.is_due("live")
+
+
 async def test_a_phone_that_changes_hands_gets_nothing_for_its_old_owner(client, google, village, db, monkeypatch):
     monkeypatch.setattr(sending, "FRESH_S", 0)
     process = ringing.sender()

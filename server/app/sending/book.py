@@ -493,6 +493,8 @@ class Book:
                 push.owner, push.until = self.owner, now + LEASE_S
         for one in [o for o in self.open.values() if o.mode == self.mode]:
             pushes = one.take(directory, now, self.owner if event.get("memory") else "")
+            if not event.get("memory"):  # its copy of the phones is an old one
+                pushes += one.late(directory, now)
             if pushes := [*pushes, *one.ring_again(directory, now)]:
                 done += self._order(one, pushes, one.rev, now, again=True)
             if one.check_at and one.check_at <= now:
@@ -567,7 +569,7 @@ def _check(one: Incident, now: float) -> None:
 
 def due_at(one: Incident) -> float | None:
     """When `take` has something to do for this alarm."""
-    times = [one.check_at] if one.check_at else []
+    times = [at for at in (one.check_at, one.look_at) if at]
     times += [p.until for p in one.pushes.values() if p.outcome == rules.PENDING]
     times += [p.until for p in one.waiting_for_phones()]
     times += [at for at, _push in one.next_rings()]

@@ -44,7 +44,8 @@ R_PROTO = 2
 # An update waits so long for the alarm that is on its way to the same phone, and then looks again.
 UPDATE_WAITS_S = 3
 
-# How often a phone that Google does not know any more is looked up again: it can bring a new address.
+# How often a phone that Google does not know any more is looked up again: it can bring a new address. So are the phones
+# that had none when the alarm came.
 PHONE_WAITS_S = 5
 
 # A stored change moves `rev` at least this far, a ring without the database by one: so stored words and an end always
@@ -258,6 +259,7 @@ class Incident:
     closed_by: str = ""
     opened_rev: int = 0  # the revision with which it opened again; an end by the word of an earlier one is late
     rings: int = 1  # how often an iPhone rings while its owner does not answer
+    look_at: float | None = None  # when to look for phones that registered after the alarm (`late`)
     pushes: dict[PushKey, Push] = field(default_factory=dict)
     other: dict[str, Any] = field(default_factory=dict)  # what a newer version wrote; it is handed on
 
@@ -396,6 +398,8 @@ class Incident:
             self._next_rev(now)
         if opened_again:
             self.opened_rev = self.rev
+        if self.kind == ALARM and ring:
+            self.look_at = now + PHONE_WAITS_S
         return [
             *self._add(self.kind, phones, event, at, r=self._ring_numbers(phones), directory=directory),
             *self._add(UPDATE, updates, event, at, r=updates, directory=directory),
@@ -405,7 +409,7 @@ class Incident:
     def end(self, directory: Directory, event: str, by: str, at: float, now: float) -> list[Push]:
         """The alarm is over: each phone that has it, or has it on its way, hears so without a tone. The rings that
         wait stop (`take`)."""
-        self.closed_at, self.closed_by = at, by
+        self.closed_at, self.closed_by, self.look_at = at, by, None
         self._next_rev(now)
         return self._say_end(directory, event, at, self.holders())
 
@@ -553,6 +557,32 @@ class Incident:
             else:
                 push.until = now + PHONE_WAITS_S
         return back
+
+    def late(self, directory: Directory, now: float) -> list[Push]:
+        """First rings for the phones of called people that did not exist, or had no address, when the alarm came. Each
+        belongs to the call that it missed, with the TTL_S of that."""
+        if self.look_at is None or self.look_at > now:
+            return []
+        calls: dict[str, Push] = {}  # person -> the newest call
+        called: set[Phone] = set()
+        for p in self.pushes.values():
+            if p.first and p.kind == ALARM and p.outcome != NOT_ON_LIST:
+                called.add((p.person_id, p.device_id))
+                if p.person_id not in calls or p.at > calls[p.person_id].at:
+                    calls[p.person_id] = p
+        open_ = {person: p for person, p in calls.items() if now - p.at <= TTL_S}
+        self.look_at = now + PHONE_WAITS_S if open_ and self.closed_at is None else None
+        if self.look_at is None:
+            return []
+        new: list[Push] = []
+        for d in directory.devices:
+            phone = (d.person_id, d.device_id)
+            if d.person_id in open_ and phone not in called and self._waits_for(d.person_id, directory):
+                call = open_[d.person_id]
+                new += self._add(
+                    ALARM, [phone], call.event, call.at, r=self._ring_numbers([phone]), directory=directory
+                )
+        return new
 
     def wants(self, push: Push, directory: Directory) -> bool:
         """Whether this push still has a sense, asked again before each try. A phone that shows the end of an
