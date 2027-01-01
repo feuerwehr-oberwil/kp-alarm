@@ -212,7 +212,7 @@ object CrewAlarms {
     @Synchronized fun aloud(context: Context, ring: CrewRinging) {
         val loud = CrewStore.ringing(context)?.takeIf { it.token == ring.token }?.copy(loud = true) ?: return
         CrewStore.ring(context, loud)
-        CrewRing.raise(context)
+        CrewRing.raise(context, ring.token)
         post(context, loud)
         if (CrewChecks.noticeLoud(context)) sounded(context, loud)
     }
@@ -511,8 +511,7 @@ class CrewRing : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.hasExtra(VOLUME) == true && ring == null) {
             runCatching { foreground(CrewAlarms.volumeNote(this)) }
-            putBack(this)
-            stopSelf(startId)
+            back(startId, SystemClock.elapsedRealtime() + RAISE_MS)
             return START_NOT_STICKY
         }
         val now = CrewStore.ringing(this)
@@ -545,6 +544,12 @@ class CrewRing : Service() {
         return START_NOT_STICKY
     }
 
+    /** Puts the volume back and ends. A ring that starts meanwhile takes the service over. */
+    private fun back(startId: Int, until: Long) {
+        if (synchronized(CrewAlarms) { putBack(this) } || SystemClock.elapsedRealtime() >= until) stopSelf(startId)
+        else main.postDelayed({ back(startId, until) }, STEP_MS)
+    }
+
     private fun foreground(note: Notification) = ServiceCompat.startForeground(this, RING_ID, note,
         if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED else 0)
 
@@ -555,7 +560,7 @@ class CrewRing : Service() {
         if (CrewStore.ring(this)?.token != ring.token) return over(ring.token)
         val time = SystemClock.elapsedRealtime()
         if (time >= ring.over) return CrewAlarms.quiet(this, ring.token)
-        if (time <= raiseUntil && raise(this)) raiseUntil = 0
+        if (time <= raiseUntil && raise(this, ring.token)) raiseUntil = 0
         // a notice that makes the sound itself goes on without a pause
         if (!ring.sounds(time) && !handed) {
             since = time
@@ -629,11 +634,13 @@ class CrewRing : Service() {
         fun end(token: String) { current?.run { if (Looper.myLooper() == main.looper) over(token) else main.post { over(token) } } }
 
         /**
-         * A clock that somebody turned down must not turn down the fire alarm. Afterwards it is as before. Whether it is loud now.
+         * A clock that somebody turned down must not turn down the fire alarm. Afterwards it is as before. Whether nothing is left to do:
+         * it is loud, or this ring ended meanwhile on another thread.
          * ⚠️ From Android 17 on a volume changes only while the page is on the screen or this service runs; any other try ends
          * without an error.
          */
-        fun raise(context: Context): Boolean {
+        fun raise(context: Context, token: String): Boolean = synchronized(CrewAlarms) {
+            if (CrewStore.ring(context)?.token != token) return true
             val audio = context.getSystemService(AudioManager::class.java)
             val now = audio.getStreamVolume(AudioManager.STREAM_ALARM)
             if (now >= loud(audio)) return true
@@ -650,7 +657,7 @@ class CrewRing : Service() {
         fun volumeLater(context: Context) {
             synchronized(CrewAlarms) {
                 val audio = context.getSystemService(AudioManager::class.java)
-                if (CrewStore.ring(context) != null) return
+                if (CrewStore.ringing(context) != null) return
                 if (audio.getStreamVolume(AudioManager.STREAM_ALARM) == loud(audio)) putBack(context) else CrewStore.volume(context, null)
             }
         }

@@ -1028,6 +1028,21 @@ class CrewTest {
         service.destroy()
     }
 
+    @Test @Config(shadows = [StrictAudio::class]) fun `a ring that ends while its volume goes up leaves the phone as it was`() {
+        val audio = context.getSystemService(AudioManager::class.java)
+        StrictAudio.may = { true }
+        audio.setStreamVolume(AudioManager.STREAM_ALARM, 1, 0)
+        receive(push())
+        val answer = Thread { CrewAlarms.answer(context, "a", CrewStore.COMING) }
+        StrictAudio.may = { if (answer.state == Thread.State.NEW) { answer.start(); answer.join(500) }; true }
+        val service = Robolectric.buildService(CrewRing::class.java, Intent().putExtra(CrewAlarms.TOKEN, CrewStore.ringing(context)!!.token)).create().startCommand(0, 1)
+        answer.join()
+        pass(500)
+        assertEquals(1, audio.getStreamVolume(AudioManager.STREAM_ALARM))
+        assertNull(CrewStore.volume(context))
+        service.destroy()
+    }
+
     @Test @Config(shadows = [StrictAudio::class]) fun `after Android ended the app, the service comes once more for the volume alone`() {
         val audio = context.getSystemService(AudioManager::class.java)
         StrictAudio.may = { true }
@@ -1039,8 +1054,12 @@ class CrewTest {
         assertEquals("it is not forgotten", 1, CrewStore.volume(context))
         val start = shadowOf(context).nextStartedService
         val service = Robolectric.buildService(CrewRing::class.java, start).create()
-        StrictAudio.may = { shadowOf(service.get()).run { lastForegroundNotification != null && !isStoppedBySelf } }
+        // Android sees the service a moment after its start
+        var seen = false
+        StrictAudio.may = { seen && shadowOf(service.get()).run { lastForegroundNotification != null && !isStoppedBySelf } }
         service.startCommand(0, 1)
+        seen = true
+        pass(500)
         val note = shadowOf(service.get()).lastForegroundNotification
         assertNull("the screen stays dark", note.fullScreenIntent)
         assertEquals(CrewAlarms.NOTICES, note.channelId)
@@ -1056,6 +1075,8 @@ class CrewTest {
         for ((found, after) in listOf(raised(audio) to 1, 3 to 3)) {
             audio.setStreamVolume(AudioManager.STREAM_ALARM, found, 0)
             CrewStore.volume(context, 1)
+            // its time is over, and the timer that ends it is late
+            CrewStore.ring(context, CrewRinging("t", "a", 1, 1, now, SystemClock.elapsedRealtime() - 1, CrewStore.boot(context)))
             CrewRing.volumeLater(context)
             assertEquals(after, audio.getStreamVolume(AudioManager.STREAM_ALARM))
             assertNull(CrewStore.volume(context))
