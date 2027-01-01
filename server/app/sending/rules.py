@@ -492,6 +492,11 @@ class Incident:
         when it is given. The time limit counts from their event, for each one of its own."""
         phones: set[Phone] = {(d.person_id, d.device_id) for d in directory.devices}
         back = self._back(directory, phones, now, owner)
+        for push in self.pushes.values():
+            # Before all others: an update that waits for this ring has to go out instead of it.
+            free = push.outcome == PENDING and push.until <= now and (not owner or push.owner == owner)
+            if free and push.again and not self.wants(push, directory):
+                push.outcome, push.unsure = SUPERSEDED, True
         newest, holders = self.newest(), self.holders()
         followed: dict[Phone, int] = {}  # the newest word after the alarm
         for push in self.pushes.values():

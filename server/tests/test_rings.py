@@ -159,6 +159,32 @@ async def test_an_iphone_rings_three_times_for_the_same_alarm(client, google, ip
     assert (await put(client)).json() == first
 
 
+async def test_who_answers_gets_the_new_address_without_the_ring(client, google, iphone, village, db, monkeypatch):
+    """A further ring would have brought it, and that one does not go out any more."""
+    alarm = (await put(client)).json()
+    await google.settled()
+    now = time.time()
+    monkeypatch.setattr("time.time", lambda: now + 36)
+    google.hangs = {"anna"}
+    await ringing.sender().take()
+    await put(client, address="Weg 2")
+    await until(lambda: any(p.kind == "update" for o in ringing.sender().book.open.values() for p in o.pushes.values()))
+    for seconds in (50, 64):  # each process is killed while it sends
+        process = google.crash()
+        monkeypatch.setattr("time.time", lambda s=seconds: now + s)
+        if seconds == 64:
+            await says(db, village["anna"], alarm["alarm_id"])
+            google.hangs = set()
+            google.messages.clear()
+        await process.take()
+        await asyncio.sleep(0.1)
+    for seconds in (70, 76):
+        monkeypatch.setattr("time.time", lambda s=seconds: now + s)
+        await take(google)
+    got = [(m["data"]["k"], decrypt(m["data"])["address"]) for m in google.messages if "anna" in m["token"]]
+    assert got == [("update", "Weg 2")]
+
+
 async def test_an_iphone_rings_again_by_itself(client, google, iphone, monkeypatch):
     """Nobody has to look: this process knows when."""
     monkeypatch.setattr(rules, "AGAIN_S", 0.3)
