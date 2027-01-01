@@ -315,8 +315,8 @@ async def one_of_member(db: AsyncSession, member: Member, alarm_id: str) -> Alar
 
 async def answer(db: AsyncSession, member: Member, alarm_id: str, body: AnswerIn) -> None:
     """Store this person's answer if it is the newest press (crew/press.py), and one to this alarm: «Gehört», pressed
-    while the phone still showed the test, is no answer to the real one, whenever it arrives. Each press counts once, and
-    none that arrives after the end."""
+    while the phone still showed the test, is no answer to the real one, whenever it arrives. Each press counts once. One
+    that arrives after the end still counts: the list of who came stays complete."""
     visible = select(Alarm.id).where(Alarm.id == alarm_id, Alarm.mode == "live")
     row = (
         await db.execute(
@@ -339,10 +339,6 @@ async def answer(db: AsyncSession, member: Member, alarm_id: str, body: AnswerIn
     pressed = press.name(body.press, body.answer, body.at)
     if pressed in row.presses:  # the phone did not hear that it is stored
         return
-    if alarm.closed_at is not None:
-        raise Refusal(
-            status.HTTP_409_CONFLICT, "alarm_is_over", "Der Alarm ist beendet. Deine Antwort zählt nicht mehr."
-        )
     at, row.early = press.moment(row.early, body.answer, body.at, datetime.now(UTC))
     if press.wins(at, body.answer == "coming", row.answered_at, row.answer == "coming"):
         row.answer, row.answered_at, row.answered_rev = body.answer, at, body.rev or 0

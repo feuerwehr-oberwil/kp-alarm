@@ -56,7 +56,7 @@ curl -X PUT https://alarm.example.org/api/intake/alarms/2041 -H "Authorization: 
 An officer ends an alarm that they got or ordered with `POST /api/crew/alarms/{alarm_id}/end`, an admin any alarm with
 `POST /api/admin/alarms/{alarm_id}/end`. The body `{"rev"}` names the alarm as the person saw it, so a call that is sent
 again never ends one that opened since. Phones that have it say so without a tone. The source's repeats and corrections do
-not open it again; a further code does. An answer that comes later is refused (`alarm_is_over`).
+not open it again; a further code does. An answer that comes later still counts.
 
 ### An alarm by hand
 
@@ -228,8 +228,8 @@ more time; a further code that calls the same person does. A message is sent lat
 An answer holds back only a ring that says nothing new. Each answer names the `rev` that the member had before them, and
 whether as a `test` (`PUT /api/crew/alarms/{id}/answer`). «Gehört» for a test that is real meanwhile is refused (`alarm_is_real`), whenever it
 arrives. After a new address, pin, title or text another phone of the member that never rang rings with it, although they
-answered before. `press` names the press, the same each time that the phone sends it: it counts once, and the repeat of one that is
-stored gets the alarm as it is, also after the end. A phone that rang hears it without a tone, also when it had no address for some minutes. An app that
+answered before. `press` names the press, the same each time that the phone sends it: it counts once, also after the end, and the repeat of one that is
+stored gets the alarm as it is. A phone that rang hears it without a tone, also when it had no address for some minutes. An app that
 does not name them can hold back less: its member is rung once more, never less.
 
 ## Refusals
@@ -251,7 +251,6 @@ Phones, `/api/crew/`:
 | --- | --- | --- |
 | `absence_over` | 422 | the absence is over already |
 | `absence_unknown` | 404 | no absence of this member |
-| `alarm_is_over` | 409 | the alarm was ended before this answer came |
 | `alarm_is_real` | 409 | «Gehört» for the test that this alarm was: the member has to answer the real one |
 | `alarm_reopened` | 409 | a further group opened the alarm again after the `rev` that this end names; it goes on |
 | `answer_closed` | 409 | the time to answer a question is over |

@@ -437,7 +437,7 @@
           "crew"
         ],
         "summary": "Put Answer",
-        "description": "The answer of a phone, also late. 404 can mean «not yet»: the push may arrive before the\nserver knows the alarm, so the phone keeps its answer and tries again. 409 ``alarm_is_over`` after the end, unless the\nserver has this press already.",
+        "description": "The answer of a phone, also late. 404 can mean «not yet»: the push may arrive before the\nserver knows the alarm, so the phone keeps its answer and tries again.",
         "operationId": "put_answer_api_crew_alarms__alarm_id__answer_put",
         "parameters": [
           {
@@ -507,7 +507,7 @@
           "crew"
         ],
         "summary": "End Alarm",
-        "description": "An officer ends an alarm that they got or ordered: phones say so without a tone, and nobody rings for it any more. A\nfurther group opens it again: then a repeat of this call answers 409 ``alarm_reopened``. An answer that comes later is refused.",
+        "description": "An officer ends an alarm that they got or ordered: phones say so without a tone, and nobody rings for it any more. A\nfurther group opens it again: then a repeat of this call answers 409 ``alarm_reopened``. An answer that comes later still counts.",
         "operationId": "end_alarm_api_crew_alarms__alarm_id__end_post",
         "parameters": [
           {

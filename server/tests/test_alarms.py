@@ -186,37 +186,25 @@ async def test_a_repeated_answer_from_a_clock_ahead_does_not_beat_a_newer_one(cr
     assert await _press(first) == "not_coming"  # the phone did not hear that it was stored
 
 
-async def test_a_press_counts_once(crew, client, db):
-    """A phone that did not hear the answer sends it again, with a better time. Meanwhile the other phone said no."""
+@pytest.mark.parametrize("ended", [False, True])
+async def test_a_press_counts_once(crew, client, db, ended):
+    """A phone that did not hear the answer sends it again, with a better time. Meanwhile the other phone said no. Also when
+    all of it arrives after the end."""
     anna = await sign_in(db, crew["anna"])
     await _put(db, crew["anna"])
+    if ended:
+        await db.execute(update(Alarm).values(closed_at=datetime.now(UTC)))
+        await db.commit()
     first = {"answer": "coming", "press": "press-1"}
 
-    async def _press(body: dict) -> str:
-        return (await anna.put("/api/crew/alarms/ruf-1/answer", json=body)).json()["my_answer"]
+    async def _press(body: dict) -> tuple[str, int]:
+        said = (await anna.put("/api/crew/alarms/ruf-1/answer", json=body)).json()
+        return said["my_answer"], said["counts"]["coming"]
 
-    assert await _press({**first, "at": _at(-3)}) == "coming"
-    assert await _press({"answer": "not_coming", "press": "press-2", "at": _at(-2)}) == "not_coming"
-    assert await _press({**first, "at": _at(-1)}) == "not_coming"
-
-
-@pytest.mark.parametrize("app", ["new", "older"])
-async def test_no_answer_counts_after_the_end(crew, client, db, app):
-    """One that the station has already is no news: then the phone only did not hear it."""
-    anna, beat = await sign_in(db, crew["anna"]), await sign_in(db, crew["beat"])
-    await _put(db, crew["anna"], crew["beat"])
-    path, names = "/api/crew/alarms/ruf-1/answer", app == "new"
-    early = {"answer": "coming", "at": _at(-2)} | ({"press": "press-1"} if names else {})
-    late = {"answer": "coming", "at": _at(-1)} | ({"press": "press-2"} if names else {})
-    assert (await anna.put(path, json=early)).status_code == 200
-    await db.execute(update(Alarm).values(closed_at=datetime.now(UTC)))
-    await db.commit()
-    again = await anna.put(path, json=early)
-    assert (again.status_code, again.json()["my_answer"]) == (200, "coming")
-    for phone in (beat, anna):
-        r = await phone.put(path, json=late | {"answer": "not_coming"})
-        assert (r.status_code, r.json()["detail"]["code"]) == (409, "alarm_is_over")
-    assert (await anna.get("/api/crew/alarms/ruf-1")).json()["counts"] == {"coming": 1, "not_coming": 0, "open": 1}
+    assert await _press({**first, "at": _at(-3)}) == ("coming", 1)
+    assert await _press({**first, "at": _at(-2.5)}) == ("coming", 1)
+    assert await _press({"answer": "not_coming", "press": "press-2", "at": _at(-2)}) == ("not_coming", 0)
+    assert await _press({**first, "at": _at(-1)}) == ("not_coming", 0)
 
 
 @pytest.mark.parametrize("order", [("coming", "not_coming"), ("not_coming", "coming")])
