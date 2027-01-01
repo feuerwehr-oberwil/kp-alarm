@@ -20,8 +20,8 @@ from sqlalchemy.exc import DBAPIError
 
 from app import main, ringing
 from app.admin import auth as admin_auth
-from app.models import Alarm, Device, Receipt
-from app.sending import book, rules
+from app.models import Alarm, AlarmPerson, Device, Receipt
+from app.sending import book, fcm, rules
 from app.sending import sender as sending
 from app.sending.rules import TTL_S
 from app.sending.store import Store, away
@@ -658,6 +658,194 @@ async def test_an_alarm_that_goes_on_after_the_stand_down_rings_again(client, go
     await called_off(client)
     one = await ringing.sender().decided("A-1")
     assert not one.called_off
+
+
+def _rang(google, *names: str) -> list[tuple[str, str]]:
+    """(phone, street) of each alarm since the last call, for these phones only."""
+    got = [(m["token"], decrypt(m["data"])["address"]) for m in google.messages if m["data"]["k"] == "alarm"]
+    google.messages.clear()
+    return sorted((t, street) for t, street in ((t.removeprefix("token-"), x) for t, x in got) if t in names)
+
+
+def other_alarm(client, *codes: str, number: str = "A-2", **over: Any):
+    """One more alarm of the same source, at the same address."""
+    body = fire(*codes or ("RIC-1",), **{"address": "Weg 1"} | over)
+    return client.put(f"/api/intake/alarms/{number}", json=body, headers=bearer(SOURCE_KEY))
+
+
+async def test_a_stand_down_that_grows_silences_no_second_alarm(client, google, village, db, monkeypatch):
+    """Two alarms at one address. Each SMS of the stand-down names one more group, so it fits first the one, then the other."""
+    await _registers(db, "anna", None)
+    start = time.time()
+    await put(client, "RIC-1", "RIC-2", address="Weg 1")
+    await other_alarm(client, "RIC-1")
+    await google.settled()
+    monkeypatch.setattr("time.time", lambda: start + 60)
+    await called_off(client, "RIC-1")
+    await called_off(client, "RIC-1", "RIC-2")
+    await google.settled()
+    late = await _anna_is_late(client, google, db, monkeypatch, start)
+    assert late.count(("new", "alarm")) == 2
+
+
+@pytest.mark.parametrize("late", ["registers", "refused", "waits for Google"])
+@pytest.mark.parametrize("way", ["one more group", "one more alarm"])
+async def test_a_stand_down_that_fits_no_more_lets_the_alarm_ring(client, google, village, db, monkeypatch, late, way):
+    """It fitted this alarm, and then it does not, or not only this one. What it kept back goes out."""
+    monkeypatch.setattr(sending, "FRESH_S", 0)
+    start = time.time()
+    google.answers = {"registers": {}, "refused": {"anna": [(403, {})]}, "waits for Google": {"anna": [(503, {})] * 3}}[
+        late
+    ]
+    if late == "registers":
+        await _registers(db, "anna", None)
+    await put(client, address="Weg 1")
+    if late == "waits for Google":
+        await until(lambda: len(google.answers["anna"]) == 2)
+    else:
+        await google.settled()
+    await called_off(client)
+    await google.settled()
+    google.messages.clear()
+    google.answers.clear()
+    if late == "registers":
+        await _registers(db, "anna", "token-anna")
+    for seconds in (40, 50):
+        await _take_at(google, monkeypatch, start, seconds)
+    assert _rang(google, "anna") == []  # held back so far
+    if way == "one more group":
+        await called_off(client, "RIC-1", "RIC-2")
+    else:
+        await other_alarm(client, "RIC-2")
+    for seconds in (70, 80, 90):
+        await _take_at(google, monkeypatch, start, seconds)
+    assert _rang(google, "anna") == [("anna", "Weg 1")]
+
+
+async def test_a_stand_down_for_an_alarm_that_is_over_silences_no_other_one(client, google, village, db, monkeypatch):
+    await _registers(db, "anna", None)
+    start = time.time()
+    first = (await put(client, address="Weg 1")).json()
+    await ringing.sender().end(first["alarm_id"], "person:x", first["rev"])
+    await other_alarm(client)
+    await google.settled()
+    await called_off(client)
+    assert ("new", "alarm") in await _anna_is_late(client, google, db, monkeypatch, start)
+
+
+@pytest.mark.parametrize("by", ["same source", "other source"])
+async def test_a_stand_down_with_an_old_street_silences_no_other_alarm(client, google, village, db, monkeypatch, by):
+    """The first alarm was there before its correction, or so said somebody else. The second one is there now."""
+    await _registers(db, "anna", None)
+    start = time.time()
+    await put(client, address="Weg 1" if by == "same source" else "Weg 2")
+    body = fire("RIC-1", address="Weg 2" if by == "same source" else "Weg 1")
+    key = SOURCE_KEY if by == "same source" else OTHER_SOURCE_KEY
+    await client.put("/api/intake/alarms/A-1", json=body, headers=bearer(key))
+    await other_alarm(client)
+    await google.settled()
+    monkeypatch.setattr("time.time", lambda: start + 60)
+    await called_off(client)
+    late = await _anna_is_late(client, google, db, monkeypatch, start)
+    assert late.count(("new", "alarm")) == 2
+
+
+async def test_a_correction_that_would_ring_waits_while_the_alarm_is_called_off(
+    client, google, village, db, monkeypatch
+):
+    """Nobody knows whether Beat's phone got the alarm. One that did not sounds for a correction."""
+    start = time.time()
+    google.answers = {"beat": [(500, {}), (400, {})]}
+    await put(client, address="Weg 1")
+    await google.settled()
+    await _registers(db, "beat", None)
+    await put(client, address="Weg 2")
+    await google.settled()
+    await called_off(client, calls_off="Weg 2")
+    await google.settled()
+    google.messages.clear()
+    await _registers(db, "beat", "token-new")
+    for seconds in (40, 50, 60):
+        await _take_at(google, monkeypatch, start, seconds)
+    assert {kind for name, kind in google.took() if name == "new"} <= {"message"}
+    await put(client, "RIC-1", "RIC-2", address="Weg 2")  # it goes on
+    for seconds in (70, 80):
+        await _take_at(google, monkeypatch, start, seconds)
+    assert ("new", "Weg 2") in _rang(google, "new")
+
+
+@pytest.mark.parametrize("what", ["ring", "correction"])
+async def test_a_further_try_says_the_words_of_now(client, google, village, monkeypatch, what):
+    """Google has trouble with Beat's phone for some seconds, and the street is corrected meanwhile."""
+    monkeypatch.setattr(fcm, "RETRY_FIRST_S", 0.3)
+    if what == "correction":
+        await put(client, address="Weg 1")
+        await google.settled()
+        google.messages.clear()
+    google.answers = {"beat": [(503, {})]}
+    await put(client, address="Weg 1" if what == "ring" else "Weg 2")
+    await until(lambda: not google.answers["beat"])
+    newest = (await put(client, address="Weg 3")).json()
+    await google.settled()
+    theirs = [m["data"] for m in google.messages if m["token"] == "token-beat"]
+    assert theirs[0]["k"] == ("alarm" if what == "ring" else "update")
+    assert {(decrypt(d)["address"], int(d["rev"])) for d in theirs} == {("Weg 3", newest["rev"])}
+
+
+async def test_a_quick_further_try_knows_a_fresh_answer(client, google, village, db, monkeypatch):
+    """The second phone's first try fails at once. Beat answers on the other one before the next, half a second later."""
+    monkeypatch.setattr(fcm, "RETRY_FIRST_S", 0.5)
+    await give_phone(db, village["beat"], "second", proto=2)
+    await ringing.sender()._read()
+    google.answers = {"second": [(503, {})]}
+    alarm = (await put(client)).json()
+    await until(lambda: not google.answers["second"])
+    assert await _says(db, village["beat"], alarm["alarm_id"], rev=alarm["rev"]) == 200
+    google.messages.clear()
+    await google.settled()
+    assert ("second", "alarm") not in google.took()
+
+
+async def _as_the_server_before_wrote_it(db, **data: Any) -> None:
+    """The rows of a server that knows no `real_rev` and no `words_rev`. `data`: what it wrote since."""
+    for row in (await db.scalars(select(SendAlarm))).all():
+        names = ("real_rev", "words_rev", "called_off", "written_rev")
+        row.data = {k: v for k, v in row.data.items() if k not in names} | data
+    await db.execute(update(Alarm).values(real_rev=0))
+    await db.execute(update(AlarmPerson).values(answered_rev=0))
+    await db.commit()
+
+
+@pytest.mark.parametrize("clock", ["right", "ahead"])
+async def test_a_test_that_the_server_before_made_real_still_reaches_the_phone(
+    client, google, village, db, monkeypatch, clock
+):
+    """The real push failed, and the new server starts. «Gehört» of an older app was pressed for the test and comes now."""
+    start = time.time()
+    test = (await put(client, "RIC-T")).json()
+    await google.settled()
+    pressed = time.time()
+    google.answers = {"dora": [(403, {})]}
+    await put(client, "RIC-T", "RIC-1")
+    await google.settled()
+    await _as_the_server_before_wrote_it(db)
+    await google.restart()
+    google.messages.clear()
+    said = await _says(db, village["dora"], test["alarm_id"], at=pressed + (60 if clock == "ahead" else 0))
+    assert said == (200 if clock == "ahead" else 409)
+    await _take_at(google, monkeypatch, start, 40)
+    assert ("dora", 11) in google.rings()
+
+
+async def test_an_alarm_that_an_older_server_changed_in_between_counts_as_new_words(client, google, village, db):
+    """During a deploy it can write after the new one, and hands on what it does not know."""
+    await put(client, "RIC-T")
+    await google.settled()
+    row = await db.scalar(select(SendAlarm))
+    changed = {"kind": "alarm", "rev": row.data["rev"] + 100}
+    one = book.from_state(row.data | changed)
+    assert (one.real_rev, one.words_rev) == (one.rev, one.rev)
+    assert book.from_state(one.state()) == one
 
 
 def _tester() -> tuple[book.Book, rules.Directory, dict[str, Any], float]:

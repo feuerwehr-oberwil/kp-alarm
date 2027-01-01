@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CrewPhoneAlarm } from '../lib/native/crewPhone'
-import { answered, asking, isOpen, mergeAlarms, type StationWord } from './alarms'
+import { answered, asking, isOpen, mergeAlarms, type PendingAnswer, type StationWord } from './alarms'
 import type { ServerAlarm } from './types'
 
 const T = Date.parse('2026-01-10T02:00:00Z')
@@ -30,6 +30,21 @@ describe('an alarm out of phone and station', () => {
     expect(shown({ rev: 9 }, { rev: 6, kind: 'test' })).toMatchObject({ test: false, latest: 9 })
     expect(shown({ rev: 6, kind: 'test' }, { rev: 9 })).toMatchObject({ test: false, latest: 9 })
     expect(shown({ rev: 6, kind: 'test' }, { rev: 5, kind: 'test' })).toMatchObject({ test: true, latest: 6 })
+  })
+
+  it('asks again once the test is real: «Gehört» was no answer to that', () => {
+    const now = (s: Partial<ServerAlarm>, p: Partial<CrewPhoneAlarm>, pending: PendingAnswer[] = [], waiting = false) => mergeAlarms(says(server(s)), [phone(p)], pending, waiting)[0]
+    const heard: PendingAnswer = { alarmId: 'a', answer: 'coming', at: iso(2), rev: 5, test: true }
+    for (const waiting of [false, true]) {
+      // the station made it real, and the real push did not come yet
+      expect(now({ rev: 9, my_answer: null }, { kind: 'test', answer: 'coming' }, [], waiting)).toMatchObject({ test: false, answer: null, unsent: false })
+      expect(now({ rev: 9, my_answer: null }, { kind: 'test', answer: 'coming' }, [heard], waiting)).toMatchObject({ answer: null, unsent: false })
+    }
+    // the push came, and the station's list is from before
+    expect(now({ kind: 'test', my_answer: 'coming' }, { rev: 9 })).toMatchObject({ test: false, answer: null })
+    // an answer to the real alarm stands, whatever the phone had for the test
+    expect(now({ rev: 9, my_answer: null }, { kind: 'test', answer: 'coming' }, [{ ...heard, rev: 9, test: false }], true)).toMatchObject({ answer: 'coming', unsent: true })
+    expect(now({ kind: 'test', my_answer: null }, { kind: 'test', answer: 'coming' })).toMatchObject({ test: true, answer: 'coming' })
   })
 
   it('is over when the newest word says so, and stays open against an older stand-down', () => {

@@ -88,19 +88,21 @@ export function mergeAlarms(station: StationWord, phone: readonly CrewPhoneAlarm
     const ahead = !!p && (!s || p.rev > s.rev)
     const text = ahead ? p : s
     if (!text) return null
-    const given = pending.find((a) => a.alarmId === text.id)?.answer
-    const no = !given && (!!p?.refused || refused.includes(text.id))
-    const own = no ? undefined : p?.answer
-    const kept = given ?? (waiting && own !== s?.my_answer ? own : undefined)
     // an alarm never turns into a test: whoever says it is real, the station or the phone, knows more
     const test = s?.kind !== 'alarm' && p?.kind !== 'alarm' && (s ?? p)?.kind === 'test'
+    // ⚠️ «Gehört» for the test is no answer to the real alarm, whoever still has it
+    const given = pending.find((a) => a.alarmId === text.id && (test || !a.test))?.answer
+    const no = !given && (!!p?.refused || refused.includes(text.id))
+    const own = no || (!test && p?.kind === 'test') ? undefined : p?.answer
+    const theirs = !test && s?.kind === 'test' ? null : s?.my_answer
+    const kept = given ?? (waiting && own !== theirs ? own : undefined)
     // the last word counts so long when the station is out of reach since
     const from = s && (station.open.has(s.id) || (s.mine === false && s.open)) ? station.at : ahead ? Date.parse(p.received_at) : null
-    const answer = kept ?? s?.my_answer ?? own ?? null, latest = Math.max(s?.rev ?? 0, p?.rev ?? 0)
+    const answer = kept ?? theirs ?? own ?? null, latest = Math.max(s?.rev ?? 0, p?.rev ?? 0)
     // an alarm of another station or of a practice: its answer waits for ever
     const unknown = !s && !!p && !station.open.has(p.id) && station.at > Date.parse(p.received_at) + ON_ITS_WAY_MS
     // ⚠️ the station's own word: the phone may not have said yet that its answer still waits
-    const canPutAway = !!answer && (s?.my_answer === answer || unknown)
+    const canPutAway = !!answer && (theirs === answer || unknown)
     const seen = putAway[text.id]
     return {
       id: text.id,

@@ -67,6 +67,9 @@ STEP_LIMIT_S = 2
 SAVE_GATHER_S = 0.2
 # A push that Google did not take in SEND_LIMIT_S is tried again after this, until the alarm is TTL_S old.
 RETRY_S = 3
+#: A further try of a push reads the phones and the answers again, when the last read began longer ago than the first,
+#: and waits for it no longer than the second.
+AGAIN_FRESH_S, AGAIN_WAITS_S = 0.1, 0.5
 # How often an update looks whether another process still sends the alarm.
 OTHER_PROCESS_S = 0.5
 # How long the end of an alarm waits for the alarm on its way to the same phone. Then it goes all the same.
@@ -282,7 +285,9 @@ class Sender:
                 return all(p.refused for p in answered)
         return False
 
-    async def _phone(self, person_id: str, device_id: str | None, since: float | None = None) -> rules.Device | None:
+    async def _phone(
+        self, person_id: str, device_id: str | None, since: float | None = None, limit: float = STEP_LIMIT_S
+    ) -> rules.Device | None:
         """The phone as it is now – or by a read that began after `since` – and None when it is not this person's
         or must not ring any more. While the database does not answer: as it was last, without a wait."""
         since = time.monotonic() - FRESH_S if since is None else since
@@ -291,7 +296,7 @@ class Sender:
                 break
             if self._reading is None or self._reading.done():
                 self._reading = self.spawn("phones", self._read())
-            await asyncio.wait({self._reading}, timeout=STEP_LIMIT_S)
+            await asyncio.wait({self._reading}, timeout=limit)
         return self._phones.get((person_id, device_id or ""))
 
     # -- one step -----------------------------------------------------------------------
@@ -729,7 +734,7 @@ class Sender:
             logger.error("Push for %s failed: %s", push.alarm_id, type(e).__name__)
             result = rules.FAILED, None
         if result[0] != rules.PENDING and (tried.times or not planned):
-            self._ended(push, *result, rev=order.rev, tries=tried.times)
+            self._ended(push, *result, rev=tried.rev or order.rev, tries=tried.times)
         elif result[0] == rules.TIMEOUT:
             push.until = time.time() + RETRY_S
 
@@ -810,16 +815,14 @@ class Sender:
             # A phone whose alarm failed must not ring, and has no alarm to end.
             return rules.SUPERSEDED, None
         # Nothing of them is there when the database refused the text (`_apart`): it rings all the same.
-        full = {k: order.content.get(k, "") for k in ("title", "address", "text")}
-        full |= {k: order.content.get(k) for k in ("lat", "lng")}
-        if page := order.content.get("page"):  # what a tap on a message opens
-            full["page"] = page
-        full["group"] = order.groups[push.person_id]
+        group = order.groups[push.person_id]
         used: rules.Device | None = None
         stopped = ""
 
         async def message() -> dict[str, Any] | None:
             nonlocal used, stopped
+            if tried.times:  # its member can have answered since the last try
+                await self._phone(*phone, since=time.monotonic() - AGAIN_FRESH_S, limit=AGAIN_WAITS_S)
             used = await self._phone(*phone)
             mine = await self._is_mine(push, planned, tried.times > 0)
             now = self.book.open.get(push.alarm_id)
@@ -829,6 +832,8 @@ class Sender:
                 stopped = rules.EXPIRED
             elif now and self.directory and not now.wants(push, self.directory, tried.times > 0):
                 stopped = rules.SUPERSEDED
+            elif now and now.held(push, tried.times > 0):
+                stopped = rules.PENDING if push.again else rules.FAILED  # it waits (`Incident.take`)
             elif used is None:
                 stopped = rules.FAILED
             elif used.proto < rules.R_PROTO and (push.again or push.kind == rules.ENDED):
@@ -836,10 +841,15 @@ class Sender:
             if stopped or used is None:
                 return None
             tried.times += 1
+            # ⚠️ The words of now: the alarm can have been corrected since the order, or since the last try.
+            newer = now and now.rev >= order.rev and push.kind in (now.kind, rules.UPDATE) and not self._is_aside(push)
+            tried.rev, content = (now.rev, now.content) if now and newer else (order.rev, order.content)
             if self._is_waiting(push):  # all that stays of the plan: this ring can be on its way
-                push.rev = order.rev
+                push.rev = tried.rev
                 self._results[push.key] = push
-            data = rules.payload(used, order.alarm_id, order.rev, push.kind, int(push.at), full, push.r)
+            data = rules.payload(
+                used, order.alarm_id, tried.rev, push.kind, int(push.at), _words(content, group), push.r
+            )
             return rules.fcm_message(used, data, push.at + rules.TTL_S, time.time())
 
         while True:
@@ -944,9 +954,19 @@ class _Places:
 
 @dataclass
 class _Tried:
-    """How often Google was asked to send a push."""
+    """How often Google was asked to send a push, and the revision of the words that went out last."""
 
     times: int = 0
+    rev: int = 0
+
+
+def _words(content: dict[str, Any], group: str) -> dict[str, Any]:
+    """What a push says."""
+    full = {k: content.get(k, "") for k in ("title", "address", "text")}
+    full |= {k: content.get(k) for k in ("lat", "lng")}
+    if page := content.get("page"):  # what a tap on a message opens
+        full["page"] = page
+    return full | {"group": group}
 
 
 def _event(name: str, **args: Any) -> Event:

@@ -238,6 +238,7 @@ class Incident:
     content: dict[str, Any] = field(default_factory=dict)
     origin: str = ""  # the source that first told of it, or by hand
     placed_by: str = ""  # the source whose address and pin count
+    addresses: list[str] = field(default_factory=list)  # each one that a source ever said for it
     worded_by: dict[str, str] = field(default_factory=dict)  # title, text -> the source that gave it
     called: list[str] = field(default_factory=list)  # codes
     everybody: bool = False  # a code that rang everybody
@@ -265,14 +266,16 @@ class Incident:
     opened_rev: int = 0  # the revision with which it opened again; an end by the word of an earlier one is late
     real_rev: int = 0  # the revision with which the test became real; an answer to an earlier one is none to this alarm
     words_rev: int = 0  # the revision since which it says what it says now, 0 = from the first on
-    called_off: bool = False  # its source said that nobody is needed any more (book.py · `_call_off`)
+    called_off: str = ""  # the message by which its source said that nobody is needed any more (book.py · `_call_off`)
+    written_rev: int = 0  # `rev` when this version last wrote it (book.py · `from_state`)
     rings: int = 1  # how often an iPhone rings while its owner does not answer
     look_at: float | None = None  # when to look for phones that registered after the alarm (`late`)
     pushes: dict[PushKey, Push] = field(default_factory=dict)
     other: dict[str, Any] = field(default_factory=dict)  # what a newer version wrote; it is handed on
 
     def state(self) -> dict[str, Any]:
-        return self.other | {k: v for k, v in vars(self).items() if k not in ("pushes", "other")}
+        mine = {k: v for k, v in vars(self).items() if k not in ("pushes", "other")}
+        return self.other | mine | {"written_rev": self.rev}
 
     def _next_rev(self, now: float) -> None:
         """Always higher than any earlier one, also after a restart: at least the time in seconds."""
@@ -493,6 +496,8 @@ class Incident:
         """People with a phone whose push failed, and when they were called: the next word of the source tries them again,
         in the time of that call. Not who answered, unless that word brings `news`: then also the phones whose ring was
         held back for the answer."""
+        if self.called_off:
+            return {}
         newest = self.newest()
         called: dict[str, float] = {}
         for p in self.pushes.values():
@@ -549,6 +554,8 @@ class Incident:
             free = push.outcome == PENDING and push.until <= now and (not owner or push.owner == owner)
             if free and push.again and not self.wants(push, directory):
                 push.outcome, push.unsure = SUPERSEDED, True
+            elif free and push.again and self.held(push, tried=True):
+                push.until = now + UPDATE_WAITS_S
         newest, holders = self.newest(), self.holders()
         followed: dict[Phone, int] = {}  # the newest word after the alarm
         for push in self.pushes.values():
@@ -571,13 +578,15 @@ class Incident:
                 has = phone in holders if push.kind == ENDED else last is push
             counts = has and followed.get(phone, 0) <= push.rev if push.kind in FOLLOWS else has
             counts = counts and self.wants(push, directory, tried=not owner)
+            held = counts and self.held(push, tried=not owner)
             push.unsure = push.unsure or push.key not in back  # its process can have sent it before it went
             if now - push.at > TTL_S:
                 push.outcome = EXPIRED
             elif not counts:
                 push.outcome = SUPERSEDED
-            elif phone not in phones:
+            elif held or phone not in phones:
                 push.outcome = FAILED
+                push.until = now + PHONE_WAITS_S if held else push.until
             else:
                 push.rev = self.rev
                 taken.append(push)
@@ -607,6 +616,7 @@ class Incident:
                 continue
             # A correction is for a phone that has the alarm; whether it still says something new is for `take`.
             wanted = push.kind == UPDATE or (phone not in newest and self._wanted(push, directory))
+            wanted = wanted and not self.held(push, tried=True)
             if wanted and phone in phones and now - push.at <= TTL_S:
                 push.outcome = PENDING
                 back.add(push.key)
@@ -628,7 +638,7 @@ class Incident:
                     calls[p.person_id] = p
         open_ = {person: p for person, p in calls.items() if now - p.at <= TTL_S}
         self.look_at = now + PHONE_WAITS_S if open_ and self.closed_at is None else None
-        if self.look_at is None:
+        if self.look_at is None or self.called_off:
             return []
         new: list[Push] = []
         for d in directory.devices:
@@ -650,6 +660,20 @@ class Incident:
             return self._wanted(push, directory)
         return True
 
+    def was_at(self, address: str) -> bool:
+        """Whether this is its address, or was it by the word of any source."""
+        return address in (self.content.get("address"), *self.addresses)
+
+    def held(self, push: Push, tried: bool) -> bool:
+        """Whether the stand-down keeps this push back: a late or a further ring, and a correction for a phone that is not
+        sure to have rung, for it sounds there. It waits, and goes out when the alarm goes on in time. `tried` as in `wants`."""
+        if not self.called_off or push.kind in (TEST, ENDED):
+            return False
+        if push.kind != UPDATE:
+            return push.again or tried
+        rang = (p for p in self.pushes.values() if p.kind not in FOLLOWS and p.outcome in _GOT)
+        return (push.person_id, push.device_id) not in {(p.person_id, p.device_id) for p in rang}
+
     def _wanted(self, push: Push, directory: Directory) -> bool:
         """A member can test a phone all the same. A phone that rang hears news without a tone, so its next ring brings
         none; the first ring of another one does."""
@@ -659,16 +683,16 @@ class Incident:
 
     def _waits_for(self, person_id: str, directory: Directory, since: int) -> bool:
         """Whether a late or a further ring still has a sense for them: they did not answer what the alarm says `since`
-        that revision, and nobody called it off. ⚠️ An answer from before says nothing about what came after it."""
+        that revision. ⚠️ An answer from before says nothing about what came after it."""
         answered = directory.answered.get(self.alarm_id, {}).get(person_id)
-        return directory.rings(person_id) and not self.called_off and (answered is None or answered < since)
+        return directory.rings(person_id) and (answered is None or answered < since)
 
     # -- iPhones that ring again --------------------------------------------------------
 
     def next_rings(self) -> list[tuple[float, Push]]:
         """When each iPhone that rang rings once more, and that push. The number of rings and the TTL_S are those of the
-        call that rang it: a test that becomes real, or a group called later, has its own."""
-        if self.rings < 2 or self.kind != ALARM or self.closed_at is not None:
+        call that rang it: a test that becomes real, or a group called later, has its own. None while it is called off."""
+        if self.rings < 2 or self.kind != ALARM or self.closed_at is not None or self.called_off:
             return []
         of: dict[Phone, list[Push]] = {}
         for p in self.pushes.values():

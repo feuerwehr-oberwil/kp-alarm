@@ -262,9 +262,14 @@ class Book:
             one.kind = rules.TEST if tests and (not one.called or was == rules.TEST) else rules.ALARM
         real = was == rules.TEST and one.kind == rules.ALARM
         goes_on = bool(new) or edited or event["source"] != one.origin
-        news = edited or real or (goes_on and one.called_off)
+        news = edited or real or (goes_on and bool(one.called_off))
         if goes_on:
-            one.called_off = False
+            one.called_off = ""
+        address = event["content"].get("address") or ""
+        if address and address not in one.addresses:
+            one.addresses.append(address)
+        if one.kind != rules.MESSAGE and (new or edited):
+            self._one_more_at(address, one)
         opened_again = bool(new) and one.closed_at is not None
         if opened_again:
             one.closed_at, one.closed_by = None, ""
@@ -335,15 +340,27 @@ class Book:
 
     def _call_off(self, address: str, said: Incident) -> None:
         """The message `said` calls off the alarm at `address`: nobody rings late or again for it. It stays open, and
-        whoever it has not reached gets the message. ⚠️ Only when it is sure which alarm is meant: exactly one open alarm
-        of the same source, with the same groups and the same address. In doubt it rings on."""
-        alarms = [
-            o for o in self.open.values() if o.kind == rules.ALARM and o.closed_at is None and o.mode == self.mode
-        ]
-        meant = [o for o in alarms if o.origin == said.origin and o.content.get("address") == address]
-        meant = [o for o in meant if set(o.called) == set(said.called)]
-        if len(meant) == 1:
-            meant[0].called_off = True
+        whoever it has not reached gets the message. ⚠️ Only when it is sure which alarm is meant: just one was ever at this
+        address, also among those that are over or a test, and it is there, open, of the same source and with exactly the same
+        groups. In doubt it rings on. The message can name its groups one after the other: each time it lets go of the
+        alarm that it called off, so it never holds two."""
+        for one in self.open.values():
+            if one.called_off == said.alarm_id:
+                one.called_off = ""
+        there = [o for o in self.open.values() if o.kind != rules.MESSAGE and o.was_at(address)]
+        if len(there) != 1:
+            return
+        (one,) = there
+        fits = one.kind == rules.ALARM and one.closed_at is None and one.mode == self.mode
+        fits = fits and one.content.get("address") == address
+        if fits and one.origin == said.origin and set(one.called) == set(said.called):
+            one.called_off = said.alarm_id
+
+    def _one_more_at(self, address: str, new: Incident) -> None:
+        """A further alarm at this address, or new words of it: nobody knows any more which one was called off."""
+        for one in self.open.values():
+            if one is not new and one.called_off and one.was_at(address):
+                one.called_off = ""
 
     def _tell(self, one: Incident, notes: int, decided: bool, now: float) -> list[Tell]:
         """Whether IT must hear of this alarm now: a further note since there were `notes`, or nobody was rung."""
@@ -613,10 +630,14 @@ def due_at(one: Incident) -> float | None:
 
 
 def from_state(state: dict[str, Any]) -> Incident:
-    """A row of `send_alarms`. During a deploy it can have fields of a newer version: they stay in it."""
+    """A row of `send_alarms`. During a deploy it can have fields of a newer version: they stay in it. ⚠️ A server that
+    knows no `words_rev` can have changed it since: then no answer of before is one to what it says now."""
     known = {f.name for f in fields(Incident)} - {"pushes", "other"}
     one = Incident(**{k: v for k, v in state.items() if k in known})
     one.other = {k: v for k, v in state.items() if k not in known}
+    if one.written_rev != one.rev:
+        one.words_rev, one.real_rev = one.rev, one.rev if one.kind == rules.ALARM else 0
+        one.called_off, one.written_rev = "", one.rev
     return one
 
 

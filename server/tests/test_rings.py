@@ -14,7 +14,17 @@ from app.sending import book, rules
 from app.sending import sender as sending
 from app.sending.tables import SendPush
 from tests.google import GONE, decrypt
-from tests.support import SOURCE_KEY, admin_browser, bearer, configure, group, set_groups, sign_in, until
+from tests.support import (
+    OTHER_SOURCE_KEY,
+    SOURCE_KEY,
+    admin_browser,
+    bearer,
+    configure,
+    group,
+    set_groups,
+    sign_in,
+    until,
+)
 from tests.test_intake import BOTH, fire, later
 from tests.test_sending import CONTENT, no_database
 
@@ -265,6 +275,36 @@ async def test_who_need_not_hear_it_again_does_not(client, google, iphone, villa
         await take(google)
     assert google.rings() == []
     assert not await ringing.sender().store.is_due("live")  # nobody looks at it again
+
+
+@pytest.mark.parametrize("held", ["planned", "on its way"])
+async def test_a_repeat_that_a_stand_down_kept_back_is_not_used_up(client, google, iphone, monkeypatch, held):
+    """Another source then tells of the same alarm."""
+    configure(monkeypatch, iphone_rings=2)
+    monkeypatch.setattr(iphone, "_plan_rings", lambda: None)
+    iphone.book.rings = 2
+    start = time.time()
+    await put(client, address="Weg 1")
+    await google.settled()
+    off = fire("RIC-1", title="Abbruch", address="", kind="message", calls_off="Weg 1")
+    if held == "on its way":
+        google.answers = {"anna": [(503, {})] * 2}
+        monkeypatch.setattr("time.time", lambda: start + 36)
+        await iphone.take()
+        await until(lambda: len(google.answers["anna"]) == 1)
+    await client.put("/api/intake/alarms/news-1", json=off, headers=bearer(SOURCE_KEY))
+    google.answers.clear()
+    await google.settled()
+    google.messages.clear()
+    for seconds in (40, 50):
+        monkeypatch.setattr("time.time", lambda s=seconds: start + s)
+        await take(google)
+    assert google.rings() == []
+    await client.put("/api/intake/alarms/A-1", json=fire("RIC-1", address="Weg 1"), headers=bearer(OTHER_SOURCE_KEY))
+    for seconds in (60, 66, 70):
+        monkeypatch.setattr("time.time", lambda s=seconds: start + s)
+        await take(google)
+    assert google.rings() == TWO
 
 
 async def test_an_answer_stops_a_ring_that_waits_for_google(client, google, iphone, village, db, monkeypatch):

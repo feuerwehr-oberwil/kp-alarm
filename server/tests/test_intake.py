@@ -296,6 +296,12 @@ async def test_an_empty_test_group_is_still_a_test(send, google, db):
     assert len(google.took()) == 4
 
 
+@pytest.mark.parametrize("said", [None, 7, ["Weg 1"], {"address": "Weg 1"}, "x" * 400])
+async def test_an_alarm_is_taken_whatever_its_calls_off_says(send, google, said):
+    await send(fire("RIC-1", calls_off=said))
+    assert google.rings() == [("anna", 1), ("beat", 1)]
+
+
 async def test_a_long_text_does_not_stop_an_alarm(send, google):
     await send(fire(title="T" * 500, address="A" * 900, text="x" * 30_000))
     assert google.took() == BOTH
