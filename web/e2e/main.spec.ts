@@ -18,7 +18,7 @@ test('from the first admin to an alarm that is answered', async ({ page: admin, 
   const link = adminLink('Muster Anna')
   await admin.goto('about:blank')
   await admin.goto(link)
-  expect(new URL(admin.url()).hash).toBe('')
+  await expect(admin).toHaveURL((url) => url.hash === '')
   await admin.getByRole('button', { name: 'Anmelden' }).click()
   await expect(step(admin, 'people')).toContainText('8in der Liste')
   await expect(step(admin, 'phones')).toHaveAttribute('data-weak', 'true')
