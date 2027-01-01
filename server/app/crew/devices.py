@@ -160,6 +160,8 @@ async def register(db: AsyncSession, member: Member, device_id: str, body: Devic
     device.person_id, device.session_id = member.person.id, member.session.id
     device.platform, device.app_version = body.platform, body.app_version
     device.model = body.model or device.model
+    if body.push_token and body.push_token != device.push_token:
+        device.refused_at = None
     device.build, device.proto = body.build, body.proto
     device.push_token, device.payload_key = body.push_token or device.push_token, body.payload_key
     device.checks = body.checks.model_dump()
@@ -180,6 +182,6 @@ async def forget_token(db: AsyncSession, device_id: str, push_token: str) -> Non
         db,
         update(Device)
         .where(Device.id == device_id, Device.push_token == push_token)
-        .values(push_token=None)
+        .values(push_token=None, refused_at=func.coalesce(Device.refused_at, func.now()))
         .execution_options(synchronize_session=False),
     )

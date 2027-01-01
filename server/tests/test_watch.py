@@ -5,9 +5,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import select
 
-from app import mail
+from app import mail, ringing
 from app.crew import devices, people, watch
 from app.models import Device, Notice, Person, Receipt
+from tests.google import GONE
 from tests.support import (
     SOURCE_KEY,
     admin_browser,
@@ -264,3 +265,129 @@ async def test_admins_hear_once_a_week_how_many_stay_silent(db, mails):
     (one,) = mails
     assert (one.purpose, one.to, one.count) == ("silent_phones", "p1@example.org", 1)
     assert "Beat" not in str(one.body())
+
+
+# --- what IT hears -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def told(monkeypatch) -> list[str]:
+    got: list[str] = []
+
+    async def tell(_self, text: str) -> bool:
+        got.append(text)
+        return True
+
+    monkeypatch.setattr(ringing.ThisStation, "tell", tell)
+    return got
+
+
+async def _look(db) -> None:
+    await watch.ask(db)
+    await watch.tell_it(db)
+    await db.commit()
+    db.expire_all()
+
+
+REFUSED = "Google nimmt zurzeit keine Alarme an für {}. Die App ist gelöscht oder muss geöffnet werden."
+ADMIN = " https://alarm.example.org/admin"
+
+
+@pytest.mark.parametrize("answer", [GONE, (403, {}), (400, {})])
+async def test_it_hears_at_once_and_once_of_a_phone_that_google_refuses(db, google, village, told, answer):
+    google.answers = {"beat": [answer] * 9}
+    for _ in range(3):
+        await _look(db)
+    assert told == [REFUSED.format("1 Telefon") + ADMIN]
+    assert "Beat" not in told[0]
+    # an hour later the next one: one notice with the number of now
+    for row in await db.scalars(select(Notice)):
+        row.sent_at = ago(hours=2)
+    (await db.get_one(Device, "phone-carla")).last_check_at = ago(days=2)
+    await db.commit()
+    google.answers["carla"] = [answer]
+    await _look(db)
+    assert told[1:] == [REFUSED.format("2 Telefonen") + ADMIN]
+
+
+async def test_a_refusal_is_asked_again_in_an_hour_and_ends(db, google, village, told):
+    google.answers = {"beat": [(403, {})]}
+    await _look(db)
+    phone = await db.get_one(Device, "phone-beat")
+    assert phone.refused_at and timedelta(0) < phone.last_check_at + watch.CHECK_EVERY - datetime.now(UTC) < timedelta(
+        hours=1, minutes=1
+    )
+    phone.last_check_at = ago(hours=24)
+    await db.commit()
+    await _look(db)
+    assert (await db.get_one(Device, "phone-beat")).refused_at is None
+    assert (await db.scalar(select(Notice))).ended_at is not None
+    assert len(told) == 1
+
+
+async def test_a_phone_with_a_new_address_is_not_refused_any_more(db, google, village, told):
+    google.answers = {"beat": [GONE]}
+    await watch.ask(db)
+    beat = await sign_in(db, village["beat"])
+    await beat.put("/api/crew/devices/phone-beat", json=device(push_token="token-new", proto=2))
+    await _look(db)
+    assert told == []
+
+
+@pytest.mark.parametrize("why", ["second phone", "off", "muted", "shadow"])
+async def test_it_hears_nothing_of_a_phone_that_nobody_misses(db, google, village, told, monkeypatch, why):
+    google.answers = {"beat": [GONE]}
+    await watch.ask(db)
+    beat = village["beat"]
+    if why == "second phone":
+        await give_phone(db, beat, "second", proto=2)
+    beat.rings = why != "off"
+    (await db.get_one(Device, "phone-beat", populate_existing=True)).muted = why == "muted"
+    await db.commit()
+    if why == "shadow":
+        configure(monkeypatch, push_mode="shadow")
+    await watch.tell_it(db)
+    assert told == []
+
+
+async def _crew(db, answered: int, quiet: int, **over) -> list[Device]:
+    """Phones that were asked yesterday and again today."""
+    phones = []
+    for n in range(answered + quiet):
+        spoke = ago(hours=24) if n < answered else ago(hours=40)
+        since = {"asked_since": ago(hours=25), "last_check_at": ago(hours=2), "last_seen_at": spoke, "proto": 2}
+        who = await person(db, f"Muster {n}", str(n), rings=True)
+        phones.append(await give_phone(db, who, str(n), **{**since, **over}))
+    return phones
+
+
+async def test_it_hears_once_when_many_phones_do_not_answer(db, google, told):
+    phones = await _crew(db, 6, 3)
+    for _ in range(2):
+        await watch.tell_it(db)
+        await db.commit()
+    said = "Nur 6 von 9 Telefonen haben auf die tägliche Frage geantwortet. Ein Alarm erreicht vielleicht nicht alle."
+    assert told == [said + ADMIN]
+    # one more answers, and is silent again: still the same fault
+    for spoke in (ago(hours=1), ago(hours=40)):
+        phones[-1].last_seen_at = spoke
+        await db.commit()
+        await watch.tell_it(db)
+        await db.commit()
+    assert len(told) == 1
+
+
+@pytest.mark.parametrize(
+    ("answered", "quiet", "over"),
+    [
+        (7, 3, {}),  # as many as the station allows
+        (1, 2, {}),  # two are not many
+        (0, 5, {"asked_since": ago(hours=23)}),  # a day to answer
+        (0, 5, {"last_check_at": ago(minutes=30)}),  # the server stood still, and has just asked again
+        (0, 5, {"muted": True}),
+    ],
+)
+async def test_few_silent_phones_or_ones_that_still_have_time_are_no_notice(db, google, told, answered, quiet, over):
+    await _crew(db, answered, quiet, **over)
+    await watch.tell_it(db)
+    assert told == []

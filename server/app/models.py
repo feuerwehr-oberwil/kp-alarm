@@ -233,6 +233,9 @@ class Device(Base):
     #: the last silent question of the server, and the first one since the phone's last word (crew/watch.py)
     last_check_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     asked_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    #: Since when Google takes no push for it: its token is dead, or the silent question failed. None = it took the last
+    #: question, or the phone has a new token since
+    refused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     #: since when the server looks whether this person's phone goes silent
     watched_since: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 

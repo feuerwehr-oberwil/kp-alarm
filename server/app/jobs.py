@@ -83,7 +83,14 @@ async def _files_notice(db: AsyncSession) -> None:
 
 async def tick(number: int) -> None:
     """One failed job stops no other. Two processes at once do the same twice, which harms nothing."""
-    for job in (_files, agenda.remind, _files_notice, watch.ask, *(EACH_HOUR if number % HOURLY == 0 else ())):
+    for job in (
+        _files,
+        agenda.remind,
+        _files_notice,
+        watch.ask,
+        watch.tell_it,
+        *(EACH_HOUR if number % HOURLY == 0 else ()),
+    ):
         try:
             async with sessions() as db:
                 await job(db)

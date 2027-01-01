@@ -1,5 +1,6 @@
 """The phones between alarms. Once a day each one gets a silent question, and it answers by registering again. Who
-hears nothing from their phone for some days gets a mail; admins get one a week about those that stay silent.
+hears nothing from their phone for some days gets a mail; admins get one a week about those that stay silent. IT hears
+at once when Google takes no push for a phone, and after a day when many do not answer.
 
 ⚠️ This only finds out and tells. It takes nobody off any list: an alarm still goes to every phone.
 """
@@ -9,13 +10,13 @@ from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import mail, notices
 from ..db import execute_dml
-from ..models import Device, Person
-from ..ringing import send_check
+from ..models import Device, Notice, Person
+from ..ringing import ThisStation, send_check
 from ..settings import settings
 from . import people
 
@@ -29,6 +30,15 @@ MEMBER_AGAIN = timedelta(days=14)
 ADMINS_AFTER = people.SILENT_AFTER + timedelta(days=7)
 #: a little less than a week, so that the hour of the day does not move
 ADMINS_AGAIN = timedelta(days=6, hours=20)
+#: How soon a phone whose question Google did not take is asked again.
+REFUSED_AGAIN = timedelta(hours=1)
+#: IT hears of refused phones at most so often, and again of one that stays refused.
+REFUSED_EVERY = timedelta(hours=1)
+IT_AGAIN = timedelta(days=7)
+#: so many phones that do not answer are «many», when they are also more than ``NOTICE_BELOW_PERCENT`` allows
+MANY = 3
+#: how long after a question nobody counts its missing answer, when the server stood still before
+JUST_ASKED = timedelta(hours=1)
 #: hours of the station in which mails go out; the job runs about once an hour
 MAIL_HOURS = (9, 10)
 
@@ -50,10 +60,74 @@ async def ask(db: AsyncSession) -> None:
     await db.commit()
     if not phones:
         return
-    asked = [device_id for device_id, outcome in (await send_check(phones)).items() if outcome == "sent"]
+    outcomes = await send_check(phones)
+    asked = [device_id for device_id, outcome in outcomes.items() if outcome == "sent"]
+    # a dead token is written down where it is forgotten (devices.py)
+    refused = [device_id for device_id, outcome in outcomes.items() if outcome in ("failed", "timeout")]
     first = or_(Device.asked_since.is_(None), Device.asked_since <= Device.last_seen_at)
-    stmt = update(Device).where(Device.id.in_(asked), first).values(asked_since=now)
-    await execute_dml(db, stmt.execution_options(synchronize_session=False))
+    for stmt in (
+        update(Device).where(Device.id.in_(asked), first).values(asked_since=now),
+        update(Device).where(Device.id.in_(asked)).values(refused_at=None),
+        update(Device)
+        .where(Device.id.in_(refused))
+        .values(refused_at=func.coalesce(Device.refused_at, now), last_check_at=now - CHECK_EVERY + REFUSED_AGAIN),
+    ):
+        await execute_dml(db, stmt.execution_options(synchronize_session=False))
+
+
+async def tell_it(db: AsyncSession) -> None:
+    """The phones that an alarm would not reach although nobody switched them off. Numbers only, no name."""
+    if settings.push_mode != "live":
+        return
+    now = datetime.now(UTC)
+    await notices.lock(db)
+    stmt = people.live_phones().join(Person, Person.id == Device.person_id)
+    stmt = stmt.where(Person.is_active.is_(True), Person.rings.is_(True)).execution_options(populate_existing=True)
+    phones = [d for d in await db.scalars(stmt) if not d.off]
+    # an old phone beside one that rings is no fault
+    reached = {d.person_id for d in phones if people.phone_rings(d) and d.refused_at is None}
+    refused = {f"push_refused:{d.id}" for d in phones if d.refused_at and d.person_id not in reached}
+    told: dict[str, list[str]] = {}
+    if refs := await _refused(db, refused, now):
+        many = f"{len(refused)} Telefone" if len(refused) > 1 else "1 Telefon"
+        told[f"Google nimmt zurzeit keine Alarme an für {many}. Die App ist gelöscht oder muss geöffnet werden."] = refs
+    asked = [d for d in phones if d.push_token and d.asked_since and d.refused_at is None]
+    answers = sum(1 for d in asked if d.asked_since and d.last_seen_at >= d.asked_since)
+    quiet = sum(1 for d in asked if _no_answer(d, now))
+    if ref := await _unanswered(db, answers, quiet):
+        said = f"Nur {answers} von {answers + quiet} Telefonen haben auf die tägliche Frage geantwortet."
+        told[f"{said} Ein Alarm erreicht vielleicht nicht alle."] = [ref]
+    await db.commit()  # each claim is stored before its notice goes, and no transaction waits for the channel
+    for text, refs in told.items():
+        logger.warning("%s", text)
+        if await ThisStation().tell(f"{text} {settings.public_url}/admin"):
+            await notices.done(db, refs)
+
+
+async def _refused(db: AsyncSession, keys: set[str], now: datetime) -> list[str]:
+    """What to tell of these phones now: nothing while all of them were told, or some of them a moment ago."""
+    await notices.over(db, "push_refused", keys)
+    lately = select(Notice.ref).where(Notice.key.startswith("push_refused:"), Notice.sent_at > now - REFUSED_EVERY)
+    if not keys or await db.scalar(lately.limit(1)):
+        return []
+    claims = [await notices.claim(db, key, IT_AGAIN) for key in sorted(keys)]
+    return [ref for ref in claims if ref]
+
+
+def _no_answer(phone: Device, now: datetime) -> bool:
+    asked, last = phone.asked_since, phone.last_check_at
+    waits = asked is not None and phone.last_seen_at < asked < now - people.ASKED_FOR
+    return waits and last is not None and last < now - JUST_ASKED
+
+
+async def _unanswered(db: AsyncSession, answers: int, quiet: int) -> str | None:
+    """Over only when half of what is missing to all came back: a number at the limit would be told again and again."""
+    limit, of = settings.notice_below_percent, answers + quiet
+    if answers * 200 >= (limit + 100) * of:
+        await notices.over(db, "phones_quiet", ())
+    if quiet < MANY or answers * 100 >= limit * of:
+        return None
+    return await notices.claim(db, "phones_quiet:all", IT_AGAIN)
 
 
 async def _silent(db: AsyncSession, now: datetime, after: timedelta) -> list[Person]:

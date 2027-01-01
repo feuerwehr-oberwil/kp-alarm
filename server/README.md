@@ -121,6 +121,14 @@ confirmed it, by a phone that rang or an answer; who has no phone counts as not 
 once per alarm, when their member heard of it on no other one; a phone that never had an address is none of them. A notice about an alarm has the
 address of its page for admins, and never a name. The station's files have a notice of their own.
 
+Between alarms, in `live` and only about people whom the station rings:
+
+- Google takes no push for a phone: its token is dead, or the silent question of the day failed. At once, with the number
+  of these phones, at most once an hour, and again after a week. Not when its member has another phone that rings. A
+  question that failed goes again after an hour.
+- Three phones or more did not answer the question for a day, and fewer than `NOTICE_BELOW_PERCENT` did. Again after a
+  week; it is over when half of the missing answers are there.
+
 ### The station's files
 
 `docs/station-files/` has a JSON Schema for each file the server reads, made from its own models (`just station-files`).
