@@ -1,7 +1,7 @@
 // What the phone keeps of the crew alarm: one folder in the app group, one small file per thing. The
 // notification extension and the app run at the same time, so each file has one writer: the extension
-// writes alarms and receipts, the app everything else. Only an answer changes in both, for the extension throws the one to a
-// test away: there both take the `lock`. Every write is one atomic replacement, and a stopped process leaves no lock behind.
+// writes alarms and receipts, the app everything else. Every write is one atomic replacement; there is
+// no lock that a stopped process could leave behind.
 //
 // What belongs to a member lies in a folder of its sign-in (`of/…`, one device id each). Work of an older sign-in
 // that is still under way writes there, where nobody looks any more.
@@ -39,9 +39,10 @@ struct CrewBox {
         }
     }
     /// `refused`: the station will never take it. `exact`: `at` is the station's time, not only the phone's.
-    /// `after`: the last exact time of an earlier press. `press`: its own for ever, also after the answer to a test was thrown away
+    /// `after`: the last exact time of an earlier press. `press`: its own for ever, also after the answer to a test was thrown away.
+    /// `id`: the name of the press at the station, which counts it once. It stays when the time gets better.
     /// `rev`: the words that the member had before them, `test`: and whether as a test. Nil = not known here.
-    struct Answer: Codable { var alarmId: String, answer: String, at: Date, rev: Int? = nil, test: Bool? = nil, exact = false, after: Date?, press: String? = nil, sent = false, refused = false }
+    struct Answer: Codable { var alarmId: String, answer: String, at: Date, rev: Int? = nil, test: Bool? = nil, exact = false, after: Date?, press: String? = nil, id: String? = nil, sent = false, refused = false }
     struct Status: Codable { var available: Bool, at: Date, press: String? = nil, sent = false }
     /// `areas`: polygons as in GeoJSON; `inside`: the last sure answer; `version`: of the station's
     /// boundary, nil = the member drew them
@@ -119,13 +120,6 @@ struct CrewBox {
         return file
     }
     static func unlock(_ file: Int32) { close(file) }
-    /// For what the app reads and then writes: the extension can be at the same answer, and throw it away. It is there for a moment only,
-    /// and an answer never gets lost for the lock.
-    private func alone<T>(_ work: () -> T) -> T {
-        let held = lock(wait: 2)
-        defer { held.map(Self.unlock) }
-        return work()
-    }
 
     /// The member looked at this alarm: a repeat of it makes no tone.
     func opened(_ id: String) -> Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent(place("opened/\(Self.name(id)).json")).path) }
@@ -154,28 +148,17 @@ struct CrewBox {
     /// one before it. `rev`, `test`: what the page or the notice showed, nil = what this phone has. False when the phone could not keep it.
     @discardableResult
     func answer(_ alarm: String, _ answer: String, at: Date, rev: Int? = nil, test: Bool? = nil, clock: CrewClock?) -> Bool {
-        let known = self.alarm(alarm), before = self.answer(alarm), exact = clock?.time(at), floor = before.flatMap { $0.exact ? $0.at : $0.after }
+        let id = UUID().uuidString, known = self.alarm(alarm), before = self.answer(alarm), exact = clock?.time(at), floor = before.flatMap { $0.exact ? $0.at : $0.after }
         return write(Answer(alarmId: alarm, answer: answer, at: Self.after(exact == nil ? before?.at : floor, exact ?? at), rev: rev ?? known?.rev, test: test ?? known.map { $0.kind == .test },
-                            exact: exact != nil, after: floor, press: UUID().uuidString), place("answers/\(Self.name(alarm)).json"))
-    }
-    /// The member's word from the app. `heard`: the button said «Gehört», which is no word about an alarm that is no test any more.
-    /// False when nothing was kept.
-    func press(_ alarm: String, _ answer: String, at: Date, rev: Int?, heard: Bool?) -> Bool {
-        alone {
-            guard heard != true || self.alarm(alarm).map({ $0.kind == .test }) ?? true else { return false }
-            return self.answer(alarm, answer, at: at, rev: rev, test: heard, clock: clock)
-        }
+                            exact: exact != nil, after: floor, press: id, id: id), place("answers/\(Self.name(alarm)).json"))
     }
     /// Presses from before the station's time was known get it now.
     func correct(_ clock: CrewClock?) {
-        guard unsent().contains(where: { !$0.exact }) else { return }
-        alone {
-            for var answer in unsent() where !answer.exact {
-                guard let at = clock?.time(answer.at) else { return }
-                // as a press of its own: what iOS still holds of this one has the wrong time
-                (answer.at, answer.exact, answer.press) = (Self.after(answer.after, at), true, UUID().uuidString)
-                write(answer, place("answers/\(Self.name(answer.alarmId)).json"))
-            }
+        for var answer in unsent() where !answer.exact {
+            guard let at = clock?.time(answer.at) else { return }
+            // as a press of its own: what iOS still holds of this one has the wrong time
+            (answer.at, answer.exact, answer.press) = (Self.after(answer.after, at), true, UUID().uuidString)
+            write(answer, place("answers/\(Self.name(answer.alarmId)).json"))
         }
     }
     var status: Status? { read(place("status.json")) }
@@ -209,6 +192,7 @@ struct CrewBox {
             var body: [String: Any] = ["answer": answer.answer, "at": CrewTime.text(answer.at)]
             body["rev"] = answer.rev
             body["test"] = answer.test
+            body["press"] = answer.id
             out.append(Waiting(name: "answers/\(Self.name(answer.alarmId)).json", member: member, press: answer.press ?? "-", method: "PUT", path: path, body: Self.json(body), at: answer.at))
         }
         if let status, !status.sent {
@@ -233,12 +217,9 @@ struct CrewBox {
             guard var now = status, now.press ?? "-" == press else { return }
             now.sent = true
             write(now, place(name))
-        } else {
-            alone {
-                guard var now = read(place(name)) as Answer?, now.press ?? "-" == press else { return }
-                if refused { now.refused = true } else { now.sent = true; now.answer = holds ?? now.answer }
-                write(now, place(name))
-            }
+        } else if var now = read(place(name)) as Answer?, now.press ?? "-" == press {
+            if refused { now.refused = true } else { now.sent = true; now.answer = holds ?? now.answer }
+            write(now, place(name))
         }
     }
 

@@ -24,7 +24,7 @@ from app.models import Alarm, AlarmPerson, Device, Receipt
 from app.sending import book, fcm, rules
 from app.sending import sender as sending
 from app.sending.rules import TTL_S
-from app.sending.store import Store, away
+from app.sending.store import MOST, Store, away
 from app.sending.tables import SendAlarm, SendPush
 from tests.google import GONE, decrypt
 from tests.support import (
@@ -312,6 +312,36 @@ async def test_a_dead_token_goes_and_a_new_one_rings_at_once(client, google, db,
     assert google.took() == [("new", "alarm")]
     tokens = await db.execute(select(Device.id, Device.push_token).order_by(Device.id))
     assert dict(tokens.all()[:2]) == {"phone-anna": None, "phone-beat": "token-new"}
+
+
+async def test_the_new_address_of_a_phone_gets_an_alarm_that_is_nearly_over(client, google, db, monkeypatch):
+    """Google refuses the old one in the last second of the alarm, another push reads the new one, and the own read hangs."""
+    clock, shift = time.time, [0.0]
+    monkeypatch.setattr("time.time", lambda: clock() + shift[0])
+    process, phone, ask = ringing.sender(), (str(await _owner(db, "phone-beat")), "phone-beat"), google._handle
+    google.answers = {"beat": [GONE]}
+    start = clock()
+
+    async def hangs(*_: Any) -> None:
+        await asyncio.sleep(9)
+
+    async def refuses(request):
+        answer = await ask(request)
+        if answer.status_code == 404:
+            shift[0] = start + TTL_S - 1 - clock()
+            monkeypatch.setattr(process.store, "directory", hangs)
+            new = replace(process._phones[phone], push_token="token-new")
+            asyncio.get_running_loop().call_later(0.1, lambda: process._phones.update({phone: new}))
+        return answer
+
+    process._client._transport.handler = refuses
+    await put(client)
+    await google.settled()
+    assert ("new", "alarm") in google.took()
+
+
+async def _owner(db, device_id: str) -> uuid.UUID:
+    return await db.scalar(select(Device.person_id).where(Device.id == device_id))
 
 
 async def test_a_phone_that_registers_after_its_push_failed_rings_then(client, google, db, monkeypatch):
@@ -956,6 +986,29 @@ async def test_an_alarm_that_an_older_server_made_real_is_never_skipped(client, 
     assert google.took() == [("dora", "alarm")]
 
 
+async def test_an_alarm_that_an_older_server_made_real_without_a_call_is_as_old_as_that(
+    client, google, village, db, monkeypatch
+):
+    """Nobody had a phone for the test, and it called nobody when that became real 11 minutes later. Dora registers then."""
+    for name in village:
+        await _registers(db, name, None)
+    start, real = time.time(), 11 * 60
+    test = (await put(client, "RIC-T")).json()
+    await google.settled()
+    await check(google)
+    rev = max(test["rev"] + 100, int(start + real))
+    row = await db.scalar(select(SendAlarm).execution_options(populate_existing=True))
+    row.seen_at, row.due_at = start + real, None
+    await _as_the_server_before_wrote_it(db, kind="alarm", rev=rev, seen_at=start + real)
+    google.messages.clear()
+    await _registers(db, "dora", "token-dora")
+    ringing.use(process := google.process())
+    await process._fcm.warm()
+    for seconds in (real + 1, real + 7):
+        await _take_at(google, monkeypatch, start, seconds)
+    assert google.took() == [("dora", "alarm")]
+
+
 @pytest.mark.parametrize("answer", ["coming", "not_coming"])
 async def test_an_answer_of_an_older_app_goes_by_its_time(client, google, village, db, answer):
     """It does not say what it showed, and the test asks for «Gehört» alone. Its receipts go by the phone's clock, and its
@@ -992,7 +1045,8 @@ async def test_an_older_app_says_not_coming_only_to_a_real_alarm(client, google,
     assert await _says(db, who, test["alarm_id"], at=at, answer="not_coming") == 200
 
 
-def test_a_source_that_repeats_an_old_alarm_rings_nobody():
+@pytest.mark.parametrize("calls", ["one call", "no call"])
+def test_a_source_that_repeats_an_old_alarm_rings_nobody(calls):
     """Dora had no phone for the test, and the older server that made it real did not call her again. A day later it heard of the
     alarm once more, and now this one starts."""
     groups = tuple(
@@ -1008,7 +1062,9 @@ def test_a_source_that_repeats_an_old_alarm_rings_nobody():
     assert one.kind == "alarm"
     day = now + 86_400
     left = book.from_state(one.state() | {"seen_at": day, "written_rev": 0})
-    left.pushes = {k: p for k, p in one.pushes.items() if not (p.person_id == "dora" and p.kind == "alarm")}
+    left.pushes = {
+        k: p for k, p in one.pushes.items() if p.kind == "test" or (calls == "one call" and p.person_id != "dora")
+    }
     phone = rules.Device("phone-dora", "dora", "android", "token", "", True, {}, 2)
     assert left.late(rules.Directory(groups, people, (phone,)), day + 10) == []
 
@@ -1922,3 +1978,72 @@ async def test_a_message_of_a_program_reaches_the_phones_once(client, google, mo
         assert r.status_code == 201
         await google.quiet()
     assert google.took() == [("anna", "message"), ("beat", "message")]
+
+
+async def _others(db, many: int, waits_for: str = "") -> None:
+    """So many newer alarms. `waits_for`: a person without a phone whom all of them call, so each is due again after every
+    step. Else there is nothing to do for them."""
+    row = await db.scalar(select(SendAlarm).limit(1))
+    now = time.time()
+    for n in range(many):
+        seen, name = now + 1 + n / 1000, f"voll-{n}"
+        one = book.Incident(name, name, "live", "alarm", seen, seen, seen)
+        if waits_for:
+            one.look_at = seen
+            call = {
+                "alarm_id": name,
+                "mode": "live",
+                "rev": 1,
+                "kind": "alarm",
+                "person_id": waits_for,
+                "owner": "",
+                "until": 0,
+            }
+            db.add(SendPush(at=datetime.fromtimestamp(seen, UTC), event=name, outcome="no_phone", **call))
+        db.add(SendAlarm(alarm_id=name, number=name, mode=row.mode, seen_at=seen, due_at=one.look_at, data=one.state()))
+    await db.commit()
+
+
+async def test_a_step_reads_a_bounded_number_of_alarms(client, google, db):
+    await put(client)
+    await google.settled()
+    await _others(db, 3 * MOST)
+    await ringing.sender()._write([])
+    assert len(ringing.sender().book.open) <= 2 * MOST
+
+
+@pytest.mark.parametrize("older", [False, True])
+@pytest.mark.parametrize("others", ["idle", "due"])
+async def test_no_alarm_that_owes_a_ring_hides_behind_others(client, google, village, db, monkeypatch, others, older):
+    """More of them than one step reads, all newer, and each due again after every step."""
+    start = time.time()
+    await _registers(db, "anna", None)
+    await put(client)
+    await google.settled()
+    google.messages.clear()
+    await _registers(db, "dora", None)
+    await _others(db, MOST + 20, str(village["dora"].id) if others == "due" else "")
+    if older:  # it plans no look for phones that come late
+        row = await db.scalar(select(SendAlarm).where(SendAlarm.number == "A-1"))
+        row.due_at = None
+        await db.commit()
+    await _registers(db, "anna", "token-anna")
+    ringing.use(process := google.process())
+    await process._fcm.warm()
+    for seconds in (10, 20, 30):
+        await _take_at(google, monkeypatch, start, seconds)
+    assert google.took() == [("anna", "alarm")]
+
+
+async def test_a_repeat_of_an_alarm_that_no_step_reads_rings_nobody(client, google, db, monkeypatch):
+    await put(client)
+    await google.settled()
+    assert google.took() == BOTH
+    await db.execute(update(SendAlarm).values(due_at=None, seen_at=time.time() - 2 * TTL_S))
+    await _others(db, MOST + 20)
+    ringing.use(process := google.process())
+    await process._fcm.warm()
+    later(monkeypatch, 60)
+    await put(client)
+    await google.settled()
+    assert google.took() == []

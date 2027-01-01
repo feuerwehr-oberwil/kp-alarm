@@ -842,8 +842,7 @@ class Sender:
 
         async def message() -> dict[str, Any] | None:
             nonlocal used, stopped
-            # ⚠️ All reads together have half of the time that is left: the other half is for Google.
-            end = time.monotonic() + min(deadline - time.monotonic(), push.at + rules.TTL_S - time.time()) / 2
+            end = _reads_until(push, deadline)
             if tried.times:
                 await self._look_again(end)
                 used = self._phones.get((push.person_id, push.device_id or ""))
@@ -883,7 +882,7 @@ class Sender:
                 return outcome, status
             dead = used
             self.spawn("dead token", self.store.forget_token(dead.device_id, dead.push_token), alarm=True)
-            new = await self._phone(*phone, (time.monotonic() + deadline) / 2, since=time.monotonic())
+            new = await self._phone(*phone, _reads_until(push, deadline), since=time.monotonic())
             if new is None or new.push_token == dead.push_token:
                 return outcome, status
             # The phone got a new token meanwhile: that one is still to try.
@@ -941,6 +940,12 @@ class Sender:
     async def _tell(self, text: str, alarm_id: str = "") -> bool:
         logger.error("%s", text)
         return await self._station.tell(text, alarm_id)
+
+
+def _reads_until(push: rules.Push, deadline: float) -> float:
+    """Until when (time.monotonic) all reads before a try of this push may last together: half of the time that it has
+    left. ⚠️ The other half is for Google."""
+    return time.monotonic() + min(deadline - time.monotonic(), push.at + rules.TTL_S - time.time()) / 2
 
 
 class _Places:

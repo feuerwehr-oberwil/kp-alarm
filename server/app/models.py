@@ -322,6 +322,8 @@ class AlarmPerson(Base):
     answered_rev: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default="0")
     #: crew/press.py · Early
     early: Mapped[list[Any]] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
+    #: the last presses that became an answer (crew/press.py · name)
+    presses: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list, server_default="[]")
 
 
 class Receipt(Base):

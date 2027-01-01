@@ -642,8 +642,10 @@ class Incident:
                     calls[p.person_id] = p
         if self.kind == ALARM:
             # ⚠️ An older server calls nobody again who had no phone for the test, when that becomes real. They have the time
-            # of the newest real call, also of one that rang nobody. ⚠️ Never of a word that came later.
-            at = max((p.at for p in self.pushes.values() if p.first and p.kind == ALARM), default=self.opened_at)
+            # of the newest real call, also of one that rang nobody. Without one it is the moment when the alarm became real:
+            # its revision is at least that time in seconds. ⚠️ Never the last word of the source, which can come days later.
+            real = min(self.real_rev or self.seen_at, self.seen_at)
+            at = max((p.at for p in self.pushes.values() if p.first and p.kind == ALARM), default=real)
             tested = (p for p in self.pushes.values() if p.kind == TEST)
             calls = {p.person_id: replace(p, at=at) for p in tested} | calls
         open_ = {person: p for person, p in calls.items() if now - p.at <= TTL_S}

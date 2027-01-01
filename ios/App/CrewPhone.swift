@@ -129,7 +129,8 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
     /// False when it is not kept; else `kept` follows.
     static func keep(_ alarm: String, _ answer: String, r: Int, at: Date, member: String, heard: Bool? = nil, rev: Int? = nil) -> Bool {
         let box = CrewBox(Self.box.folder, member: member)
-        guard box.active, box.press(alarm, answer, at: at, rev: rev, heard: heard) else { return false }
+        guard box.active, heard != true || box.alarm(alarm).map({ $0.kind == .test }) ?? true,
+              box.answer(alarm, answer, at: at, rev: rev, test: heard, clock: box.clock) else { return false }
         CrewNotices.say(alarm, r, box)
         return true
     }

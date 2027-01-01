@@ -299,6 +299,8 @@ class AnswerIn(BaseModel):
     rev: int | None = Field(default=None, ge=0, lt=2**63)
     #: Whether the phone showed a test. ⚠️ `rev` cannot say it: a correction can reach a phone before the real call does.
     test: bool | None = None
+    #: The press, the same each time that the phone sends it. An older app leaves it out.
+    press: str | None = Field(default=None, max_length=100)
 
 
 class ReceiptIn(BaseModel):

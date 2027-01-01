@@ -551,9 +551,8 @@ async def test_an_officer_ends_an_alarm(client, google, officer, village, db):
     await google.settled()
     assert google.took() == []
     assert (await officer.get(f"/api/crew/alarms/{alarm_id}")).json()["closed_at"]
-    # late is not lost
-    assert await says(db, village["beat"], alarm_id) == 200
-    assert (await officer.get(f"/api/crew/alarms/{alarm_id}")).json()["counts"]["coming"] == 1
+    assert await says(db, village["beat"], alarm_id) == 409
+    assert (await officer.get(f"/api/crew/alarms/{alarm_id}")).json()["counts"]["coming"] == 0
 
 
 async def test_a_further_code_opens_it_again(client, google, officer, village, db):

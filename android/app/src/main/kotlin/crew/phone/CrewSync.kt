@@ -176,7 +176,7 @@ object CrewSync {
             return ask("PUT", path, body.put("at", at).toString())
         }
         fun press(word: CrewWord): CrewReply {
-            val reply = timed(word, "alarms/${URLEncoder.encode(word.alarm, "UTF-8").replace("+", "%20")}/answer", JSONObject().put("answer", word.body.getString("answer")).put("rev", word.body.opt("rev")).put("test", word.body.opt("test")))
+            val reply = timed(word, "alarms/${URLEncoder.encode(word.alarm, "UTF-8").replace("+", "%20")}/answer", JSONObject().put("answer", word.body.getString("answer")).put("rev", word.body.opt("rev")).put("test", word.body.opt("test")).put("press", word.body.opt("press")))
             return if (reply.status in 200..299 && holds(reply) == null) CrewReply(0) else reply
         }
         // Somebody presses a button and waits: the answers first. The phone itself last: it may wait for Google.

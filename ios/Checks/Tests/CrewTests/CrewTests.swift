@@ -233,14 +233,14 @@ final class CrewBoxTests: XCTestCase {
         XCTAssertTrue(box.answer("../x/1", "coming", at: now, clock: nil))
         let first = try XCTUnwrap(box.waiting(now: now).first)
         XCTAssertEqual([first.method, first.path], ["PUT", "/api/crew/alarms/%2E%2E%2Fx%2F1/answer"])
-        XCTAssertEqual(String(decoding: first.body, as: UTF8.self), #"{"answer":"coming","at":"2026-12-29T11:00:00.125Z"}"#)
+        XCTAssertEqual(String(decoding: first.body, as: UTF8.self), #"{"answer":"coming","at":"2026-12-29T11:00:00.125Z","press":"\#(first.press)"}"#)
 
         // changed while the first one is on its way: the late word about it does not settle the new one
         // …also when the clock went back an hour, and the station still gets a later time
         box.answer("../x/1", "not_coming", at: now.addingTimeInterval(-3600), clock: nil)
         box.settle(first.name, press: first.press)
         let second = try XCTUnwrap(box.waiting(now: now).first)
-        XCTAssertEqual(String(decoding: second.body, as: UTF8.self), #"{"answer":"not_coming","at":"2026-12-29T11:00:00.126Z"}"#)
+        XCTAssertEqual(String(decoding: second.body, as: UTF8.self), #"{"answer":"not_coming","at":"2026-12-29T11:00:00.126Z","press":"\#(second.press)"}"#)
         XCTAssertEqual(box.answer("../x/1")?.sent, false)
         box.settle(second.name, press: second.press)
         XCTAssertEqual(box.answer("../x/1")?.sent, true)
@@ -293,20 +293,24 @@ final class CrewBoxTests: XCTestCase {
 
     func testPressGetsTheStationsTimeOnceItIsKnown() throws {
         let start = Date(), ahead = CrewClock(station: start.addingTimeInterval(-3600), phone: start)
+        /// The name that the station knows the press by.
+        func name() throws -> String? { (try JSONSerialization.jsonObject(with: try XCTUnwrap(box.waiting().first).body) as? [String: Any])?["press"] as? String }
         box.answer("a", "coming", at: start, clock: nil)
-        let raw = try XCTUnwrap(box.answer("a"))
+        let raw = try XCTUnwrap(box.answer("a")), named = try XCTUnwrap(try name())
         box.correct(nil)
         XCTAssertEqual(box.answer("a")?.at, raw.at, "still unknown")
         box.correct(ahead)
         let exact = try XCTUnwrap(box.answer("a"))
         XCTAssertEqual(exact.at.timeIntervalSince(start), -3600, accuracy: 1)
         XCTAssertNotEqual(exact.press, raw.press, "what iOS holds with the old time is stale")
+        XCTAssertEqual(try name(), named, "for the station it is the same press")
         box.correct(ahead)
         XCTAssertEqual(box.answer("a")?.at, exact.at, "once")
         // a later press, made after a restart of the phone: not known again, and still newer when it is
         box.answer("a", "not_coming", at: start.addingTimeInterval(-9000), clock: nil)
         box.correct(ahead)
         XCTAssertGreaterThan(try XCTUnwrap(box.answer("a")).at, exact.at)
+        XCTAssertNotEqual(try name(), named)
         XCTAssertLessThan(try XCTUnwrap(box.answer("a")).at.timeIntervalSince(start), -3590)
     }
 
@@ -329,36 +333,6 @@ final class CrewBoxTests: XCTestCase {
         XCTAssertEqual(box.answer("a")?.answer, "not_coming")
         XCTAssertEqual(box.answer("a")?.sent, false)
         XCTAssertTrue(CrewBox.Waiting.stale(test.mark, box.waiting(now: now)))
-    }
-
-    /// Between the look at an old answer and its end, the extension must not meet a new one under the same name.
-    func testAnAnswerWaitsForTheExtension() throws {
-        let box = self.box, held = try XCTUnwrap(box.lock()), pressed = expectation(description: "pressed")
-        DispatchQueue.global().async {
-            XCTAssertTrue(box.press("a", "coming", at: Date(), rev: 2, heard: false))
-            pressed.fulfill()
-        }
-        usleep(200_000)
-        XCTAssertNil(box.answer("a"), "the extension is still at it")
-        CrewBox.unlock(held)
-        wait(for: [pressed], timeout: 5)
-        XCTAssertEqual(box.answer("a")?.test, false)
-    }
-
-    /// The alarm turned real while the press for the test waited for the extension.
-    func testAHeardThatWaitedIsNoWordAboutTheRealAlarm() throws {
-        let box = self.box, held = try XCTUnwrap(box.lock()), pressed = expectation(description: "pressed")
-        box.save(CrewAlarm(id: "a", rev: 1, kind: .test, text: .init(title: "Test"), receivedAt: now))
-        DispatchQueue.global().async {
-            XCTAssertFalse(box.press("a", "coming", at: Date(), rev: 1, heard: true))
-            pressed.fulfill()
-        }
-        usleep(200_000)
-        box.save(CrewAlarm(id: "a", rev: 2, kind: .alarm, text: .init(title: "Brand"), receivedAt: now))
-        box.forgetOpened("a", answer: true)
-        CrewBox.unlock(held)
-        wait(for: [pressed], timeout: 5)
-        XCTAssertNil(box.answer("a"))
     }
 
     func testAnAnswerTakesNoNoticeOfANewerRing() throws {

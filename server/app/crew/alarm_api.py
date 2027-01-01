@@ -56,7 +56,8 @@ async def my_alarm(alarm_id: AlarmId, member: CurrentMember, db: Db) -> AlarmOut
 @router.put("/alarms/{alarm_id}/answer", response_model=AlarmOut)
 async def put_answer(alarm_id: AlarmId, body: AnswerIn, member: CurrentMember, db: Db) -> AlarmOut:
     """The answer of a phone, also late. 404 can mean «not yet»: the push may arrive before the
-    server knows the alarm, so the phone keeps its answer and tries again."""
+    server knows the alarm, so the phone keeps its answer and tries again. 409 ``alarm_is_over`` after the end, unless the
+    server has this press already."""
     await alarms.answer(db, member, alarm_id, body)
     return await alarms.one_of_member(db, member, alarm_id)
 
@@ -64,7 +65,7 @@ async def put_answer(alarm_id: AlarmId, body: AnswerIn, member: CurrentMember, d
 @router.post("/alarms/{alarm_id}/end", response_model=AlarmOut)
 async def end_alarm(alarm_id: AlarmId, body: EndIn, officer: Officer, db: Db) -> AlarmOut:
     """An officer ends an alarm that they got or ordered: phones say so without a tone, and nobody rings for it any more. A
-    further group opens it again: then a repeat of this call answers 409 ``alarm_reopened``. An answer that comes later still counts."""
+    further group opens it again: then a repeat of this call answers 409 ``alarm_reopened``. An answer that comes later is refused."""
     await alarms.require_seen(db, officer, alarm_id)
     await ringing.end(alarm_id, officer.person.id, body.rev)
     return await alarms.one_of_member(db, officer, alarm_id)

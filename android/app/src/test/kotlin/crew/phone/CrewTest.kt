@@ -36,6 +36,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -303,10 +304,10 @@ class CrewTest {
         fun goesOut(count: Int): JSONObject { CrewSync.now(context); waitFor { answers("a").size == count }; return answers("a").last() }
         receive(push("test"))
         CrewAlarms.answer(context, "a", CrewStore.COMING)
-        goesOut(1).let { assertEquals(100L to true, it.getLong("rev") to it.getBoolean("test")) }
+        val first = goesOut(1).also { assertEquals(100L to true, it.getLong("rev") to it.getBoolean("test")) }.getString("press")
         receive(push(rev = 201, r = 11))
         CrewAlarms.answer(context, "a", CrewStore.COMING)
-        goesOut(2).let { assertEquals(201L to false, it.getLong("rev") to it.getBoolean("test")) }
+        goesOut(2).let { assertEquals(201L to false, it.getLong("rev") to it.getBoolean("test")); assertNotEquals(first, it.getString("press")) }
         // the page can be ahead of this phone
         CrewAlarms.answer(context, "a", CrewStore.NOT_COMING, rev = 305)
         assertEquals(305L, goesOut(3).getLong("rev"))
@@ -318,7 +319,7 @@ class CrewTest {
         assertEquals(201L, goesOut(4).getLong("rev"))
         // one that an earlier version of the app kept says nothing
         CrewStore.say(context, "answer:a", JSONObject().put("answer", "coming").put("at", CrewStore.iso(now)))
-        goesOut(5).let { assertFalse(it.has("rev") || it.has("test")) }
+        goesOut(5).let { assertFalse(it.has("rev") || it.has("test") || it.has("press")) }
     }
 
     @Test fun `«Gehört» for a test with corrected words is still an answer to the test`() {
@@ -1495,9 +1496,9 @@ class CrewTest {
         assertFalse(CrewSync.round(context))
         reply = { fine() }
         assertTrue(CrewSync.round(context))
-        assertEquals("sent again it is the same press", 1, answers("a").map { it.getString("at") }.distinct().size)
+        assertEquals("sent again it is the same press", 1, answers("a").map { it.getString("at") to it.getString("press") }.distinct().size)
         assertTrue(answers("a").last().getString("at") < CrewStore.iso(now - 3500_000))
-        assertEquals(setOf("answer", "at"), answers("a").last().keys().asSequence().toSet())
+        assertEquals(setOf("answer", "at", "press"), answers("a").last().keys().asSequence().toSet())
         // the time goes back by a minute: only the same alarm has to be later than its press before
         CrewStore.serverTime(context, now - 3660_000)
         clock = { now - 3660_000 }
