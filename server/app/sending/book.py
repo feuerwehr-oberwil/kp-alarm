@@ -41,6 +41,7 @@ BY_HAND = "by_hand"
 BURST = 5
 BURST_S = 600
 BURST_QUIET_S = 3600
+NO_PHONE_REACHED = "kein Telefon erreicht"
 TOO_LATE = "zu spät gespeichert, nicht mehr gesendet"
 
 
@@ -511,6 +512,7 @@ class Book:
         check."""
         if one := self.open.get(event["alarm_id"]):
             one.told = event["text"] or one.told
+            one.missed = max(one.missed, event.get("missed", 0))
             if event["until"] is not None and one.check_at == event["until"]:
                 one.check_at = None
         return []
@@ -594,6 +596,9 @@ def notice(one: Incident, rang: dict[str, int] | None, below: int | None = None)
     which a phone rang, None when that cannot be read. `below`: say it when less than so many percent of the people
     confirmed; None while it is too early for that."""
     parts = list(one.notes)
+    missed = max(one.missed, 0 if below is None else one.got_nothing(rang or {}))
+    if missed and not any(NO_PHONE_REACHED in note for note in one.notes):
+        parts.append(f"{f'{missed} Telefone haben' if missed > 1 else '1 Telefon hat'} den Alarm nicht bekommen")
     if one.kind == rules.ALARM and not one.with_phone():
         parts.append("niemand wurde alarmiert")
     elif below is not None and one.kind != rules.MESSAGE:

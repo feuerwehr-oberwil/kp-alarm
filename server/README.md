@@ -29,7 +29,8 @@ curl -X PUT https://alarm.example.org/api/intake/alarms/2041 -H "Authorization: 
 ```
 
 - `number` is the source's own number of the incident. The same number again is the same alarm, also from another
-  source: further codes ring only people who did not ring yet, a better address or a pin is silent.
+  source: further codes ring only people who did not ring yet, a better address or a pin is silent. So is another title or
+  text of the source that gave the present one; another source changes neither.
 - 200 means stored. Send it again after anything else, with the same number. Without its database the server still
   rings from memory and answers 503. Corrections, the end and further rings wait for the database.
 - A code that no group has, no code, or a group without a phone rings everybody. A group in which the station rings
@@ -114,7 +115,8 @@ At once: codes that no group has (how many; the admin page has the words), a gro
 or reached, a phone that Google refuses, an alarm that the database refuses, more
 than 5 new alarms in 10 minutes from one source, key or admin (once an hour; nothing is refused), and Google not taking
 our sign-in for 5 minutes. After 3 minutes: fewer than `NOTICE_BELOW_PERCENT` of the people whom the alarm should ring
-confirmed it, by a phone that rang or an answer. Who has no phone counts as not confirmed. A notice about an alarm has the
+confirmed it, by a phone that rang or an answer; who has no phone counts as not confirmed. And how many phones got nothing,
+once per alarm, when their member heard of it on no other one; a phone that never had an address is none of them. A notice about an alarm has the
 address of its page for admins, and never a name. The station's files have a notice of their own.
 
 ### The station's files
@@ -202,8 +204,9 @@ it, it is a new one. So each alarm also has an `alarm_id`, which phones, answers
 for the answers by the number and get those of its last alarm. An alarm keeps the mode it began with: one of a trial
 never rings after the switch to `live`.
 
-A phone that the push service did not take is tried again until the alarm is 10 minutes old. So is one whose address is
-gone, when it registers a new one in this time.
+A phone that the push service did not take is tried again until the alarm is 10 minutes old, every half minute after a
+refusal (HTTP 400, 403). In this time an alarm also rings a phone that registers late: one whose address was gone, and a
+new one of somebody whom the alarm called. Not when its member answered or the alarm is over.
 
 ## Refusals
 

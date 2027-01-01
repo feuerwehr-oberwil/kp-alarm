@@ -246,6 +246,7 @@ class Incident:
     ringing: list[str] = field(default_factory=list)  # people of this alarm who may see it
     notes: list[str] = field(default_factory=list)  # for the notice
     told: str = ""  # the notice that went out
+    missed: int = 0  # phones that got nothing, as that notice said: a phone that comes back is no news
     check_at: float | None = None  # when to look who confirmed
     result: dict[str, Any] = field(default_factory=dict)  # what the caller of an alarm by hand got
     target: list[list[str]] = field(default_factory=list)  # whom an alarm by hand names
@@ -673,6 +674,15 @@ class Incident:
             else:
                 found[person] = NOT_SENT
         return found
+
+    def got_nothing(self, rang: dict[str, int]) -> int:
+        """Phones that this alarm called and that Google took no push for, when their owner heard of it on no other one.
+        `rang` as in `results`. One whose first push is on its way now counts as called later."""
+        calls = [p for p in self.pushes.values() if p.device_id and p.kind == self.kind == ALARM and p.first]
+        fine = {(p.person_id, p.device_id) for p in calls if p.outcome in _GOT or rang.get(p.person_id, 0) >= p.r}
+        ended = (FAILED, TIMEOUT, DEAD_TOKEN, EXPIRED)
+        lost = {(p.person_id, p.device_id) for p in calls if p.outcome in ended or p.duration_ms is not None}
+        return len(lost - fine)
 
     def with_phone(self) -> set[str]:
         """People with a phone that this alarm rings, or would ring."""

@@ -27,6 +27,7 @@ from . import rules
 from .book import (
     HOLD_S,
     INCIDENT_TTL_S,
+    NO_PHONE_REACHED,
     SEND_LIMIT_S,
     Book,
     Check,
@@ -661,7 +662,7 @@ class Sender:
         if late and self._fcm and not self._fcm.token_valid:
             parts.append("Google nimmt die Anmeldung nicht an")
         if one and one.kind == rules.ALARM and one.closed_at is None and not one.holders():
-            parts.append("kein Telefon erreicht")
+            parts.append(NO_PHONE_REACHED)
         text = " · ".join(parts)
         if (
             one and text and not any(text in note for note in one.notes)
@@ -841,16 +842,17 @@ class Sender:
     async def _check(self, check: Check) -> None:
         """Some minutes after an alarm: one notice with everything that is wrong with it. One that did not go
         out is tried again by the next check."""
-        one, text = self.book.open.get(check.alarm_id), ""
+        one, text, missed = self.book.open.get(check.alarm_id), "", 0
         if one and self.mode == "live":
-            text = notice(one, await self._rang(one), self._notice_below)
+            rang = await self._rang(one)
+            text, missed = notice(one, rang, self._notice_below), one.got_nothing(rang or {})
         if text and one and text != one.told:
             self._notices[check.alarm_id] = text
             if not await self._tell(text, check.alarm_id):
                 return
             self._notices.pop(check.alarm_id, None)
         self._checks.discard(check.until)
-        await self._step(_event("checked", alarm_id=check.alarm_id, until=check.until, text=text))
+        await self._step(_event("checked", alarm_id=check.alarm_id, until=check.until, text=text, missed=missed))
 
     async def _tell_now(self, alarm_id: str) -> None:
         """What is wrong already. One that does not go out comes with the check."""

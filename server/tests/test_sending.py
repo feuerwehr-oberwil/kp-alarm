@@ -112,7 +112,41 @@ async def test_who_was_not_reached_is_told_once_without_a_name(client, google, v
     await google.settled()
     await check(google)
     told = "Alarm A-1: Google lehnt Pushes ab (HTTP 400)"
-    assert google.told == [told, f"{told} · nur 1 von 2 Personen bestätigt"]
+    nothing = "1 Telefon hat den Alarm nicht bekommen"
+    assert google.told == [told, f"{told} · {nothing} · nur 1 von 2 Personen bestätigt"]
+
+
+async def test_one_phone_that_got_nothing_is_one_notice_although_enough_confirmed(
+    client, google, village, db, monkeypatch
+):
+    start = time.time()
+    google.answers = {"dora": [GONE], "carla": [GONE]}
+    rev = (await put(client, "RIC-9")).json()["rev"]
+    await google.settled()
+    await notices()
+    google.told.clear()
+    ringing.sender()._notice_below = 50
+    await confirm(db, village, "anna", "beat", rev=rev)
+    told = "Alarm A-1: 1 unbekannter Code – alle alarmiert (4 Telefone) · 2 Telefone haben den Alarm nicht bekommen"
+    await check(google)
+    assert google.told == [told]
+    # one comes back and rings: that is no news for IT
+    await _registers(db, "dora", "token-new")
+    await _take_at(google, monkeypatch, start, 200)
+    assert ("new", "alarm") in google.took()
+    await check(google)
+    assert google.told == [told]
+
+
+async def test_a_phone_that_got_nothing_is_no_notice_when_its_member_is_reached(client, google, village, db):
+    """By another phone, or they answered."""
+    await give_phone(db, village["beat"], "old", proto=2)
+    google.answers = {"old": [GONE]}
+    rev = (await put(client)).json()["rev"]
+    await google.settled()
+    await confirm(db, village, "anna", "beat", rev=rev)
+    await check(google)
+    assert google.told == []
 
 
 async def test_a_phone_that_google_took_but_that_did_not_ring_is_told(client, google, village, db):
