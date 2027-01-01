@@ -320,6 +320,8 @@ copies with its own. Two servers never have the same one.
 - During the first deploy of this version the old process still runs for up to 30 seconds and drops the new fields of open
   alarms. Deploy it while no alarm is open.
 - A server that starts while the database is down rings nobody until it is back. The source has to repeat its alarm.
+- A server that starts while the database answers only now and then can know the phones and not the open alarm. A repeat of
+  that alarm is then a new one, and the phones ring twice.
 - An app from before `r` can ring twice when the server dies while it sends. In doubt it rings.
 - When a process is killed, another one takes up what it had to send within about 15 seconds.
 - Without the database only first rings go out. The alarm is decided again when that is back, by what other processes
