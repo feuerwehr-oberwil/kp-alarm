@@ -57,6 +57,8 @@ export interface CrewPhoneAlarm {
   rang: boolean
   /** absent = nothing answered on this phone */
   answer?: CrewAnswer
+  /** false = given to the real alarm, whatever `kind` this phone has; absent in an older app */
+  answer_test?: boolean
   /** the station does not take that answer, and nobody tries again */
   refused?: boolean
 }

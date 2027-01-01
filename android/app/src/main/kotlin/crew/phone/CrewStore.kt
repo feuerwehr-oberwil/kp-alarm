@@ -30,15 +30,18 @@ import org.json.JSONObject
 /** An alarm as this phone got it. [rev]: the newest whose text it took. [call]: the `r` that said whether it is a test.
  *  [rung]: the highest `r` that sounded here, 0 = one without
  *  `r`, -1 = none. [opened]: the member looked at it. [refused]: the station will never take [answer].
- *  [unsent]: it never got it, and nobody tries any more. */
+ *  [unsent]: it never got it, and nobody tries any more. [real]: [answer] was given to the real alarm, for the page can know that it
+ *  is real before the push comes. */
 data class CrewAlarm(
     val id: String, val rev: Long, val kind: String, val title: String, val address: String = "", val text: String = "",
     val group: String = "", val lat: Double? = null, val lng: Double? = null,
     val receivedAt: Long, val answer: String? = null, val rung: Long = -1, val opened: Boolean = false, val refused: Boolean = false,
-    val call: Long? = null, val unsent: Boolean = false,
+    val call: Long? = null, val unsent: Boolean = false, val real: Boolean = false,
 ) {
     /** The answer that counts. */
     val given get() = answer.takeUnless { refused && !test }
+    /** The answer holds when the push comes that says the alarm is real. One that the station refused does not: the phone asks again. */
+    val stays get() = real && !refused
     /** Rings like an alarm and asks for nothing but «Gehört»: that the station refuses a late one is no matter. */
     val test get() = kind == "test"
     /** Over, by the station's word: nobody has to come any more. */
@@ -46,7 +49,7 @@ data class CrewAlarm(
     val rang get() = rung >= 0
 
     fun json(): JSONObject = JSONObject().put("id", id).put("rev", rev).put("kind", kind).put("title", title).put("address", address)
-        .put("text", text).put("group", group).put("lat", lat).put("lng", lng).put("receivedAt", receivedAt).put("answer", answer).put("rung", rung).put("opened", opened).put("refused", refused).put("call", call).put("unsent", unsent)
+        .put("text", text).put("group", group).put("lat", lat).put("lng", lng).put("receivedAt", receivedAt).put("answer", answer).put("rung", rung).put("opened", opened).put("refused", refused).put("call", call).put("unsent", unsent).put("real", real)
 
     companion object {
         /** ⚠️ Throws for a record without `opened`: its `rung` counts something else. Without the record the alarm rings again. */
@@ -54,7 +57,7 @@ data class CrewAlarm(
             json.getString("id"), json.getLong("rev"), json.getString("kind"), json.getString("title"), json.optString("address"),
             json.optString("text"), json.optString("group"), json.number("lat"), json.number("lng"),
             json.getLong("receivedAt"), if (json.isNull("answer")) null else json.getString("answer"), json.getLong("rung"), json.getBoolean("opened"), json.optBoolean("refused"),
-            json.optLong("call", -1).takeIf { it > 0 }, json.optBoolean("unsent"))
+            json.optLong("call", -1).takeIf { it > 0 }, json.optBoolean("unsent"), json.optBoolean("real"))
         fun JSONObject.number(key: String) = optDouble(key).takeUnless { it.isNaN() }
     }
 }

@@ -17,13 +17,13 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 
 import asyncpg  # type: ignore[import-untyped]
-from sqlalchemy import and_, delete, func, insert, or_, select, text, update
+from sqlalchemy import Float, and_, delete, func, insert, or_, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.exc import TimeoutError as NoConnection
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from .book import INCIDENT_TTL_S, Book, Copy, Done, Event, Order, due_at, from_state
-from .rules import FOLLOWS, MESSAGE, PENDING, Directory, Incident, Push, PushKey
+from .book import DUE, INCIDENT_TTL_S, Book, Copy, Done, Event, Order, due_at, from_state
+from .rules import FOLLOWS, MESSAGE, PENDING, TTL_S, Directory, Incident, Push, PushKey
 from .tables import SendAlarm, SendPush
 
 CONNECTIONS = 2
@@ -154,7 +154,8 @@ class Store:
             new: list[dict[str, Any]] = []
             changed: list[dict[str, Any]] = []
             for alarm_id, one in book.open.items():
-                fields = {"seen_at": one.seen_at, "due_at": due_at(one), "data": one.state()}
+                due = due_at(one)
+                fields = {"seen_at": one.seen_at, "due_at": due, "data": one.state() | {DUE: due}}
                 if row_ := alarms.get(alarm_id):
                     _update(row_, fields)
                 else:
@@ -190,9 +191,12 @@ class Store:
             return await decided(session, name)
 
     async def is_due(self, mode: str) -> bool:
-        """Whether `take` has something to do."""
+        """Whether `take` has something to do. ⚠️ Also for an alarm that can still ring and that an older server wrote
+        last: it leaves out of `due_at` what it does not know."""
+        now, planned = time.time(), SendAlarm.data[DUE].astext.cast(Float)
+        left = and_(SendAlarm.seen_at > now - TTL_S, or_(~SendAlarm.data.has_key(DUE), planned <= now))
         async with self.session() as session:
-            due = select(SendAlarm.alarm_id).where(SendAlarm.mode == mode, SendAlarm.due_at <= time.time())
+            due = select(SendAlarm.alarm_id).where(SendAlarm.mode == mode, or_(SendAlarm.due_at <= now, left))
             return bool(await session.scalar(due.limit(1)))
 
     async def rang(self, alarm_id: str) -> dict[str, int]:

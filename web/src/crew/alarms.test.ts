@@ -47,6 +47,13 @@ describe('an alarm out of phone and station', () => {
     expect(now({ kind: 'test', my_answer: null }, { kind: 'test', answer: 'coming' })).toMatchObject({ test: true, answer: 'coming' })
   })
 
+  it('keeps an answer to the real alarm that waits in the phone, also while the phone still has the test', () => {
+    const now = (p: Partial<CrewPhoneAlarm>, waiting: boolean) => mergeAlarms(says(server({ rev: 9 })), [phone({ kind: 'test', answer: 'not_coming', ...p })], [], waiting)[0]
+    expect(now({ answer_test: false }, true)).toMatchObject({ test: false, answer: 'not_coming', unsent: true })
+    expect(now({ answer_test: false }, false)).toMatchObject({ answer: 'not_coming' })
+    expect(now({ answer_test: true }, true)).toMatchObject({ answer: null, unsent: false })
+  })
+
   it('is over when the newest word says so, and stays open against an older stand-down', () => {
     expect(mergeAlarms(says(server()), [phone({ rev: 6, kind: 'ended' })], [], false)[0].closed).toBe(true)
     expect(mergeAlarms(says(server({ rev: 7 })), [phone({ rev: 6, kind: 'ended' })], [], false)[0].closed).toBe(false)

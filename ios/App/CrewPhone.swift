@@ -364,7 +364,7 @@ class CrewPhone: CAPPlugin, CAPBridgedPlugin {
             ]
             out["lat"] = alarm.text.lat.map { $0 as Any } ?? NSNull()
             out["lng"] = alarm.text.lng.map { $0 as Any } ?? NSNull()
-            if let answer = Self.box.answer(alarm.id) { out["answer"] = answer.answer; out["refused"] = answer.refused }
+            if let answer = Self.box.answer(alarm.id) { out["answer"] = answer.answer; out["refused"] = answer.refused; out["answer_test"] = answer.test }
             return out
         }])
     }

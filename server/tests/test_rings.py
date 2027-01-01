@@ -12,7 +12,7 @@ from app import ringing
 from app.models import Alarm, AlarmPerson, Device, Receipt
 from app.sending import book, rules
 from app.sending import sender as sending
-from app.sending.tables import SendPush
+from app.sending.tables import SendAlarm, SendPush
 from tests.google import GONE, decrypt
 from tests.support import (
     OTHER_SOURCE_KEY,
@@ -438,6 +438,39 @@ async def test_who_heard_a_test_is_asked_again_once_it_is_real(client, google, i
     monkeypatch.setattr("time.time", lambda: now + rules.TTL_S + 36)
     await take(google)
     assert ("anna", 12) in google.rings()
+
+
+@pytest.mark.parametrize("how", ["made", "taken up"])
+@pytest.mark.parametrize("heard", ["the test", "the alarm"])
+async def test_a_ring_that_an_older_server_wrote_off_comes_all_the_same(
+    client, google, iphone, village, db, monkeypatch, heard, how
+):
+    """For that one any answer is enough, also a late «Gehört» for the test. Who answered the alarm stays in peace."""
+    await set_groups(db, [group("t1", "1", codes=["RIC-T"], kind="test"), group("g1", "2", codes=["RIC-1"])])
+    await put(client, "RIC-T")
+    await google.settled()
+    now = time.time()
+    real = (await put(client, "RIC-1")).json()
+    await google.settled()
+    first = await db.scalar(select(SendPush).where(SendPush.kind == "alarm", SendPush.device_id == "phone-anna"))
+    row = {c.name: getattr(first, c.name) for c in SendPush.__table__.columns if c.name != "id"}
+    row |= {"event": f"{first.event[: rules.EVENT_ID]}+1", "r": 12, "outcome": "superseded", "http_status": None}
+    db.add(SendPush(**row | {"duration_ms": None, "unsure": how == "taken up"}))
+    rev = real["rev"] if heard == "the alarm" else 0
+    who = AlarmPerson.person_id == village["anna"].id
+    said = {"answer": "coming", "answered_at": datetime.now(UTC), "answered_rev": rev}
+    await db.execute(update(AlarmPerson).where(who).values(**said))
+    await db.execute(update(SendAlarm).values(due_at=None))
+    await db.commit()
+    google.messages.clear()
+    ringing.use(process := google.process())
+    await process._fcm.warm()
+    rings = []
+    for seconds in (36, 41, 72, 77, 110):
+        monkeypatch.setattr("time.time", lambda s=seconds: now + s)
+        await take(google)
+        rings += [(seconds, *ring) for ring in google.rings()]
+    assert rings == ([(36, "anna", 12), (72, "anna", 13)] if heard == "the test" else [])
 
 
 async def test_a_phone_that_went_back_to_an_older_app_hears_no_end(client, google, officer, village, db, monkeypatch):

@@ -67,8 +67,8 @@ STEP_LIMIT_S = 2
 SAVE_GATHER_S = 0.2
 # A push that Google did not take in SEND_LIMIT_S is tried again after this, until the alarm is TTL_S old.
 RETRY_S = 3
-#: A further try of a push reads the phones and the answers again, when the last read began longer ago than the first,
-#: and waits for it no longer than the second.
+#: A further try of a push looks again at the phones, the answers and the alarm, when the last look began longer ago than
+#: the first, and waits for it no longer than the second.
 AGAIN_FRESH_S, AGAIN_WAITS_S = 0.1, 0.5
 # How often an update looks whether another process still sends the alarm.
 OTHER_PROCESS_S = 0.5
@@ -126,6 +126,8 @@ class Sender:
         self._station = station
         self._read_at = float("-inf")  # when `directory` was read
         self._reading: asyncio.Task[None] | None = None
+        self._looked_at = float("-inf")  # when the last `_look` that ended began
+        self._looking: asyncio.Task[None] | None = None
         self._store_error = ""
         self._turn = asyncio.Lock()  # one step at a time
         self._unwritten: list[Event] = []  # events that the database did not take
@@ -286,18 +288,38 @@ class Sender:
         return False
 
     async def _phone(
-        self, person_id: str, device_id: str | None, since: float | None = None, limit: float = STEP_LIMIT_S
+        self, person_id: str, device_id: str | None, left: float, since: float | None = None
     ) -> rules.Device | None:
         """The phone as it is now – or by a read that began after `since` – and None when it is not this person's
-        or must not ring any more. While the database does not answer: as it was last, without a wait."""
+        or must not ring any more. While the database does not answer: as it was last, without a wait. `left`: the
+        seconds in which the push can still go out; at most half of them are for this."""
         since = time.monotonic() - FRESH_S if since is None else since
+        end = time.monotonic() + min(STEP_LIMIT_S, left / 2)
         for _ in range(2):  # the read that runs can have begun too early
-            if self._read_at >= since or self._store_error:
+            if self._read_at >= since or self._store_error or (wait := end - time.monotonic()) <= 0:
                 break
             if self._reading is None or self._reading.done():
                 self._reading = self.spawn("phones", self._read())
-            await asyncio.wait({self._reading}, timeout=limit)
+            await asyncio.wait({self._reading}, timeout=wait)
         return self._phones.get((person_id, device_id or ""))
+
+    async def _look_again(self, left: float) -> None:
+        """Before a further try: the phones, who answered, and what another process took meanwhile. All pushes share one
+        look. It waits AGAIN_WAITS_S at most, and then goes on with what is here. `left` as in `_phone`."""
+        since = time.monotonic() - AGAIN_FRESH_S
+        end = time.monotonic() + min(AGAIN_WAITS_S, left / 2)
+        for _ in range(2):  # as in `_phone`
+            if self._looked_at >= since or self._store_error or (wait := end - time.monotonic()) <= 0:
+                break
+            if self._looking is None or self._looking.done():
+                self._looking = self.spawn("look", self._look())
+            await asyncio.wait({self._looking}, timeout=wait)
+
+    async def _look(self) -> None:
+        started = time.monotonic()
+        _, done = await asyncio.gather(self._read(), self._write([]))
+        self._do(done or [], started)
+        self._looked_at = started
 
     # -- one step -----------------------------------------------------------------------
 
@@ -762,6 +784,8 @@ class Sender:
         now.unsure = now.unsure or tries > 1 or (tries == 1 and status is None)
         if tries:
             now.duration_ms = int((at - push.at) * 1000)
+        if outcome == rules.SUPERSEDED:
+            now.write_off()
         if self._is_aside(push):
             return
         self._results[push.key] = now
@@ -821,10 +845,13 @@ class Sender:
 
         async def message() -> dict[str, Any] | None:
             nonlocal used, stopped
-            if tried.times:  # its member can have answered since the last try
-                await self._phone(*phone, since=time.monotonic() - AGAIN_FRESH_S, limit=AGAIN_WAITS_S)
-            used = await self._phone(*phone)
-            mine = await self._is_mine(push, planned, tried.times > 0)
+            left = min(deadline - time.monotonic(), push.at + rules.TTL_S - time.time())
+            if tried.times:
+                await self._look_again(left)
+                used = self._phones.get((push.person_id, push.device_id or ""))
+            else:
+                used = await self._phone(*phone, left)
+            mine = await self._is_mine(push, planned, tried.times > 0, left)
             now = self.book.open.get(push.alarm_id)
             if not mine:
                 stopped = rules.PENDING
@@ -860,20 +887,21 @@ class Sender:
                 return outcome, status
             dead = used
             self.spawn("dead token", self.store.forget_token(dead.device_id, dead.push_token), alarm=True)
-            new = await self._phone(*phone, since=time.monotonic())
+            new = await self._phone(*phone, deadline - time.monotonic(), since=time.monotonic())
             if new is None or new.push_token == dead.push_token:
                 return outcome, status
             # The phone got a new token meanwhile: that one is still to try.
 
-    async def _is_mine(self, push: rules.Push, planned: bool, tried: bool) -> bool:
+    async def _is_mine(self, push: rules.Push, planned: bool, tried: bool, left: float) -> bool:
         """Whether this process still has to send it, looked up right before it does. `planned` without the database:
-        when that has the event now, it sent anew what had not begun."""
+        when that has the event now, it sent anew what had not begun. `left` as in `_phone`: a ring too many is better
+        than none."""
         if self._is_aside(push):
             return True
         if self._now(push).until <= time.time():  # another process can have it
             if self._renewing is None or self._renewing.done():
                 self._renewing = self.spawn("lease", self._step(self._take_event()))
-            await asyncio.wait({self._renewing})
+            await asyncio.wait({self._renewing}, timeout=max(left / 2, 0))
         now = self._now(push)
         if planned and not self._is_waiting(push) and (not tried or now is push or now.r != push.r):
             return False

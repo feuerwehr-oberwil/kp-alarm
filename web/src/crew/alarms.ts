@@ -93,7 +93,7 @@ export function mergeAlarms(station: StationWord, phone: readonly CrewPhoneAlarm
     // ⚠️ «Gehört» for the test is no answer to the real alarm, whoever still has it
     const given = pending.find((a) => a.alarmId === text.id && (test || !a.test))?.answer
     const no = !given && (!!p?.refused || refused.includes(text.id))
-    const own = no || (!test && p?.kind === 'test') ? undefined : p?.answer
+    const own = no || (!test && p?.kind === 'test' && p.answer_test !== false) ? undefined : p?.answer
     const theirs = !test && s?.kind === 'test' ? null : s?.my_answer
     const kept = given ?? (waiting && own !== theirs ? own : undefined)
     // the last word counts so long when the station is out of reach since

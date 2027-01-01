@@ -149,6 +149,16 @@ final class NotifyTests: XCTestCase {
         XCTAssertEqual(box.answer("h")?.test, false)
     }
 
+    /// The page knew from the station that it is real, and the push comes after the answer: it waits for a network.
+    func testAnAnswerToTheRealAlarmOutlivesItsPush() async {
+        _ = await shown("test", "q", rev: 1)
+        XCTAssertTrue(CrewPhone.keep("q", "not_coming", r: 1, at: Date(), member: box.member, heard: false, rev: 2))
+        let real = await shown("alarm", "q", rev: 2, r: "11")
+        XCTAssertNotNil(real.sound, "it rings all the same")
+        XCTAssertEqual(box.answer("q")?.answer, "not_coming")
+        XCTAssertEqual(box.unsent().map(\.alarmId).filter { $0 == "q" }, ["q"])
+    }
+
     /// The alarm goes on by a newer word: a late «ended» of before is no end.
     func testAnOldEndBehindANewerAlarm() async {
         _ = await shown("ended", "o", rev: 12)

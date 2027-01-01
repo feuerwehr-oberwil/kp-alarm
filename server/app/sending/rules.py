@@ -208,6 +208,18 @@ class Push:
         return self.outcome == DEAD_TOKEN or (self.outcome == FAILED and self.http_status is None)
 
     @property
+    def used(self) -> bool:
+        """It counts as one of the rings that the phone gets. ⚠️ A server from before `real_rev` writes off a ring for any
+        answer, also for a late «Gehört» for the test, and leaves no `duration_ms`. Then this one decides again."""
+        return self.outcome != SUPERSEDED or self.duration_ms is not None
+
+    def write_off(self) -> None:
+        """Nobody needs it any more."""
+        self.outcome = SUPERSEDED
+        if self.again:
+            self.duration_ms = self.duration_ms or 0
+
+    @property
     def maybe_there(self) -> bool:
         """The phone has it, or can have it."""
         return self.outcome in _GOT or self.unsure
@@ -553,7 +565,8 @@ class Incident:
             # Before all others: an update that waits for this ring has to go out instead of it.
             free = push.outcome == PENDING and push.until <= now and (not owner or push.owner == owner)
             if free and push.again and not self.wants(push, directory):
-                push.outcome, push.unsure = SUPERSEDED, True
+                push.write_off()
+                push.unsure = True
             elif free and push.again and now - push.at <= TTL_S and self.held(push, tried=True):
                 push.until = now + UPDATE_WAITS_S
         newest, holders = self.newest(), self.holders()
@@ -583,7 +596,7 @@ class Incident:
             if now - push.at > TTL_S:
                 push.outcome = EXPIRED
             elif not counts:
-                push.outcome = SUPERSEDED
+                push.write_off()
             elif held or phone not in phones:
                 push.outcome = FAILED
                 push.until = now + PHONE_WAITS_S if held else push.until
@@ -636,6 +649,11 @@ class Incident:
                 called.add((p.person_id, p.device_id))
                 if p.person_id not in calls or p.at > calls[p.person_id].at:
                     calls[p.person_id] = p
+        if self.kind == ALARM:
+            # ⚠️ An older server calls nobody again who had no phone for the test, when that becomes real.
+            at = max((p.at for p in calls.values()), default=self.seen_at)
+            tested = (p for p in self.pushes.values() if p.kind == TEST)
+            calls = {p.person_id: replace(p, at=at) for p in tested} | calls
         open_ = {person: p for person, p in calls.items() if now - p.at <= TTL_S}
         self.look_at = now + PHONE_WAITS_S if open_ and self.closed_at is None else None
         if self.look_at is None or self.called_off:
@@ -701,7 +719,7 @@ class Incident:
         due = []
         for theirs in of.values():
             taken = [p.at + (p.duration_ms or 0) / 1000 for p in theirs if p.outcome == SENT]
-            more = sum(p.again for p in theirs) + 1
+            more = sum(p.again and p.used for p in theirs) + 1
             if not taken or more >= self.rings or any(p.outcome == PENDING for p in theirs):
                 continue
             first = next(p for p in theirs if not p.again and p.outcome == SENT)
@@ -726,7 +744,7 @@ class Incident:
             if now - push.at > TTL_S:
                 push.outcome = EXPIRED
             elif phone is None or not self._wanted(push, directory):
-                push.outcome = SUPERSEDED
+                push.write_off()
             else:
                 push.phone = phone.kept
             new.append(push)

@@ -124,10 +124,11 @@ struct CrewBox {
     func opened(_ id: String) -> Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent(place("opened/\(Self.name(id)).json")).path) }
     func markOpened(_ id: String) { write(true, place("opened/\(Self.name(id)).json")) }
 
-    /// A new call wants its own look; `answer`: the answer goes too.
+    /// A new call wants its own look; `answer`: the answer to the test goes too. ⚠️ One to the real alarm stays, unless the
+    /// station refused it: the page can know that it is real before the push comes.
     func forgetOpened(_ id: String, answer: Bool) {
         remove(place("opened/\(Self.name(id)).json"))
-        if answer { remove(place("answers/\(Self.name(id)).json")) }
+        if answer, self.answer(id).map({ $0.test != false || $0.refused }) ?? true { remove(place("answers/\(Self.name(id)).json")) }
     }
 
     /// The body is one receipt in a list, as the station takes it. Its file, for the transfer.

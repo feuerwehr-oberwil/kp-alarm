@@ -253,6 +253,27 @@ class CrewTest {
         assertNull("it does not say that it is a test", CrewAlarms.ringNote(context, CrewStore.ringing(context)!!).extras.getString(Notification.EXTRA_SUB_TEXT))
     }
 
+    @Test fun `an answer to the real alarm outlives the push that says it is real`() {
+        reply = { CrewReply(0) }
+        receive(push("test"))
+        // the page knows it from the station, and there is no network since
+        CrewAlarms.answer(context, "a", CrewStore.NOT_COMING, heard = false, rev = 99)
+        receive(push(rev = 99, r = 11))
+        assertEquals("it rings all the same", "a", ringing())
+        assertEquals(CrewStore.NOT_COMING, alarm()!!.answer)
+        val kept = CrewStore.words(context).single { it.key == "answer:a" }.body
+        assertEquals(99L to false, kept.getLong("rev") to kept.getBoolean("test"))
+    }
+
+    @Test fun `an answer that the station refused holds back no repeat of the real alarm`() {
+        reply = { CrewReply(0) }
+        receive(push("test"))
+        CrewAlarms.answer(context, "a", CrewStore.NOT_COMING, heard = false, rev = 99)
+        CrewAlarms.settled(context, "a", CrewStore.NOT_COMING, true)
+        receive(push(rev = 99, r = 11))
+        assertNull(alarm()!!.answer)
+    }
+
     @Test fun `an answer names the words it was given to`() {
         fun goesOut(count: Int): JSONObject { CrewSync.now(context); waitFor { answers("a").size == count }; return answers("a").last() }
         receive(push("test"))

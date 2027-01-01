@@ -120,7 +120,7 @@ object CrewAlarms {
         // each call wants its own look
         val alarm = push.alarm(context, known, now).let { if (move == CrewPush.Move.RING && push.calls) it.copy(opened = false) else it }
         // «Gehört» for the test must not reach the station as «Ich komme»
-        if (push.turnsReal(known)) CrewStore.words(context).filter { it.key == "answer:${push.id}" }.forEach { CrewStore.done(context, it) }
+        if (push.turnsReal(known) && known?.stays != true) CrewStore.words(context).filter { it.key == "answer:${push.id}" }.forEach { CrewStore.done(context, it) }
         // new words for the alarm that rings, whose sound and receipt stay its own
         val words = rings != null && move == CrewPush.Move.SHOW && !alarm.ended
         if (rings != null && !words) quiet(context, rings.token)
@@ -288,7 +288,7 @@ object CrewAlarms {
         val press = CrewStore.press(context, answer, rev ?: known?.rev, heard ?: known?.test)
         // ⚠️ on the disk before anything else: this start of the app may be over at any moment
         CrewStore.say(context, "answer:$id", press)
-        val alarm = CrewStore.alarm(context, id)?.copy(answer = answer, refused = false, unsent = false)
+        val alarm = CrewStore.alarm(context, id)?.copy(answer = answer, refused = false, unsent = false, real = !press.optBoolean("test", true))
         alarm?.let { CrewStore.keep(context, it) }
         val rings = CrewStore.ringing(context)?.takeIf { it.id == id }
         if (rings != null) quiet(context, rings.token) else alarm?.let { show(context, it) }

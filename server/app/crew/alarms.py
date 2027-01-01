@@ -331,7 +331,7 @@ async def answer(db: AsyncSession, member: Member, alarm_id: str, body: AnswerIn
     alarm = await db.get_one(Alarm, alarm_id, populate_existing=True)
     if alarm.kind == "test" and (body.test is False or (body.rev or 0) > max(alarm.revs)):
         raise not_found  # it rang from memory, and can be real there
-    if alarm.kind == "alarm" and await _of_the_test(db, alarm, body):
+    if alarm.kind == "alarm" and await _of_the_test(db, alarm, member.person.id, body):
         raise Refusal(
             status.HTTP_409_CONFLICT, "alarm_is_real", "Das war die Antwort auf den Test. Der Alarm ist jetzt echt."
         )
@@ -341,15 +341,28 @@ async def answer(db: AsyncSession, member: Member, alarm_id: str, body: AnswerIn
     await db.flush()
 
 
-async def _of_the_test(db: AsyncSession, alarm: Alarm, body: AnswerIn) -> bool:
-    """Whether this was pressed for the test that the alarm was. An older app does not say what it showed, so only its time
-    speaks. ⚠️ That can be wrong, and «Gehört» pressed before the real push came counts as «Ich komme»: such an answer is
-    shown, and holds back no ring. It is not refused, for the page of that app can show the real alarm before the push."""
+async def _of_the_test(db: AsyncSession, alarm: Alarm, person_id: uuid.UUID, body: AnswerIn) -> bool:
+    """Whether this was pressed for the test that the alarm was. An older app does not say what it showed, so its time
+    speaks: a test asks for «Gehört» alone, and that is `coming`. ⚠️ It can be wrong, and «Gehört» pressed before the real
+    push came counts as «Ich komme»: such an answer is shown, and holds back no ring. It is not refused, for the page of that
+    app can show the real alarm before the push."""
     if body.test is not None:
         return body.test
+    if body.answer != "coming":
+        return False
     first = select(SendPush.kind, func.min(SendPush.at)).where(SendPush.alarm_id == alarm.id).group_by(SendPush.kind)
     began = dict((await db.execute(first)).all())
-    return "test" in began and "alarm" in began and body.at < began["alarm"]
+    if "test" not in began or "alarm" not in began:
+        return False
+    # The phone had a push before it went out: so much at least its clock is behind.
+    same = (SendPush.alarm_id == Receipt.alarm_id) & (SendPush.device_id == Receipt.device_id)
+    times = await db.execute(
+        select(SendPush.at, Receipt.received_at)
+        .join(Receipt, same & (SendPush.rev == Receipt.rev))
+        .where(Receipt.alarm_id == alarm.id, Receipt.person_id == person_id)
+    )
+    behind = max((sent - got for sent, got in times), default=timedelta())
+    return bool(body.at + max(behind, timedelta()) < began["alarm"])
 
 
 async def receive(db: AsyncSession, member: Member, receipts: Sequence[ReceiptIn]) -> ReceiptsOut:
