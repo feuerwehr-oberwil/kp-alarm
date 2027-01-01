@@ -663,7 +663,9 @@ class Sender:
         if one and one.kind == rules.ALARM and one.closed_at is None and not one.holders():
             parts.append("kein Telefon erreicht")
         text = " · ".join(parts)
-        if one and text and text not in one.notes:
+        if (
+            one and text and not any(text in note for note in one.notes)
+        ):  # a second try can find less wrong than the first
             await self._step(_event("note", alarm_id=alarm_id, text=text))
 
     async def _retry(self) -> None:
@@ -705,6 +707,8 @@ class Sender:
             now.until = at + RETRY_S  # still pending: this process tries again, or any other one
         else:
             now.outcome = outcome
+            if outcome == rules.FAILED and status is not None:
+                now.until = at + rules.REFUSED_WAITS_S
         if outcome == rules.SENT:
             now.rev = rev
         now.http_status = status

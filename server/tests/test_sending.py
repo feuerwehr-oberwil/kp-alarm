@@ -20,7 +20,7 @@ from sqlalchemy.exc import DBAPIError
 from app import main, ringing
 from app.admin import auth as admin_auth
 from app.models import Alarm, Device, Receipt
-from app.sending import book
+from app.sending import book, rules
 from app.sending import sender as sending
 from app.sending.rules import TTL_S
 from app.sending.store import Store, away
@@ -375,6 +375,69 @@ async def test_nobody_looks_for_late_phones_after_ten_minutes(client, google, db
     await check(google)
     await _take_at(google, monkeypatch, start, TTL_S + 1)
     assert not await ringing.sender().store.is_due("live")
+
+
+@pytest.mark.parametrize("status", [400, 403])
+async def test_a_refused_push_is_tried_again_every_half_minute_for_ten_minutes(client, google, db, monkeypatch, status):
+    """A refusal that ends costs nobody the alarm. IT hears of it once."""
+    start = time.time()
+    google.answers = {"beat": [(status, {})] * 99}
+    await put(client)
+    await google.settled()
+    google.messages.clear()
+    await _take_at(google, monkeypatch, start, rules.REFUSED_WAITS_S - 2)
+    assert len(google.answers["beat"]) == 98
+    for seconds in range(35, TTL_S + 120, 35):
+        await _take_at(google, monkeypatch, start, seconds)
+    assert len(google.answers["beat"]) == 98 - TTL_S // 35
+    assert google.took() == [] and await outcomes(db) == {"anna": "sent", "beat": "failed"}
+    assert [t for t in google.told if "lehnt" in t and "bestätigt" not in t] == [
+        f"Alarm A-1: Google lehnt Pushes ab (HTTP {status})"
+    ]
+
+
+async def test_a_refusal_of_a_minute_costs_nobody_the_alarm(client, google, db, monkeypatch):
+    start = time.time()
+    google.answers = {"anna": [(403, {})] * 2, "beat": [(403, {})]}
+    await put(client)
+    await google.settled()
+    await _take_at(google, monkeypatch, start, 35)
+    assert google.rings() == [("beat", 1)]
+    await _take_at(google, monkeypatch, start, 70)
+    assert google.rings() == [("anna", 1)]
+    await notices()
+    assert google.told == ["Alarm A-1: Google lehnt Pushes ab (HTTP 403) · kein Telefon erreicht"]
+
+
+async def test_a_refused_correction_reaches_the_phone_later(client, google, db, monkeypatch):
+    start = time.time()
+    await put(client)
+    await google.settled()
+    google.messages.clear()
+    google.answers = {"beat": [(400, {})]}
+    await put(client, address="Weg 2")
+    await google.settled()
+    assert google.took() == [("anna", "update")]
+    await _take_at(google, monkeypatch, start, 40)
+    assert google.took() == [("beat", "update")]
+
+
+@pytest.mark.parametrize("why", ["ended", "answered"])
+async def test_a_refused_push_is_not_tried_again_for_nothing(client, google, village, db, monkeypatch, why):
+    start = time.time()
+    google.answers = {"beat": [(400, {})]}
+    alarm = (await put(client)).json()
+    await google.settled()
+    if why == "ended":
+        await ringing.sender().end(alarm["alarm_id"], "person:x", alarm["rev"])
+    else:
+        phone = await sign_in(db, village["beat"])
+        said = {"answer": "coming", "at": datetime.now(UTC).isoformat()}
+        await phone.put(f"/api/crew/alarms/{alarm['alarm_id']}/answer", json=said)
+    await google.settled()
+    google.messages.clear()
+    await _take_at(google, monkeypatch, start, 40)
+    assert google.took() == []
 
 
 async def test_a_phone_that_changes_hands_gets_nothing_for_its_old_owner(client, google, village, db, monkeypatch):

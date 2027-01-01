@@ -47,6 +47,8 @@ UPDATE_WAITS_S = 3
 # How often a phone that Google does not know any more is looked up again: it can bring a new address. So are the phones
 # that had none when the alarm came.
 PHONE_WAITS_S = 5
+# How long after Google refused a push it is tried again.
+REFUSED_WAITS_S = 30
 
 # A stored change moves `rev` at least this far, a ring without the database by one: so stored words and an end always
 # win on a phone, whichever comes first.
@@ -235,9 +237,9 @@ class Incident:
     content: dict[str, Any] = field(default_factory=dict)
     origin: str = ""  # the source that first told of it, or by hand
     placed_by: str = ""  # the source whose address and pin count
+    worded_by: dict[str, str] = field(default_factory=dict)  # title, text -> the source that gave it
     called: list[str] = field(default_factory=list)  # codes
     everybody: bool = False  # a code that rang everybody
-    worded_by: dict[str, str] = field(default_factory=dict)  # title, text -> the source that gave it
     unknown_codes: list[str] = field(default_factory=list)
     group_keys: dict[str, str] = field(default_factory=dict)  # group key -> name
     groups: dict[str, list[str]] = field(default_factory=dict)  # person -> group names
@@ -536,23 +538,33 @@ class Incident:
                 taken.append(push)
         return taken
 
-    def waiting_for_phones(self) -> list[Push]:
-        """The rings that still go out when their phone registers again (`Push.awaits_phone`)."""
+    def second_tries(self) -> list[Push]:
+        """What goes out again at its `until`: the rings whose phone can register again (`Push.awaits_phone`), and the
+        rings and corrections that Google refused, for a refusal can end."""
         if self.closed_at is not None:
             return []
-        rings = [p for p in self.pushes.values() if p.first and p.kind == self.kind and p.device_id]
-        return [p for p in rings if p.awaits_phone and p.until <= p.at + TTL_S]
+        return [
+            p
+            for p in self.pushes.values()
+            if p.device_id
+            and p.until <= p.at + TTL_S
+            and (
+                (p.first and p.kind == self.kind and (p.awaits_phone or p.refused)) or (p.kind == UPDATE and p.refused)
+            )
+        ]
 
     def _back(self, directory: Directory, phones: set[Phone], now: float, owner: str) -> set[PushKey]:
-        """Make those pending again whose phone is one of `phones` now. The others wait on. Nobody rings who answered
-        meanwhile, or whom the station does not ring any more; a member can test a phone all the same."""
+        """Make those `second_tries` pending again whose phone is one of `phones` now. The others wait on. Nobody rings
+        who answered meanwhile, or whom the station does not ring any more; a member can test a phone all the same."""
         newest, back = self.newest(), set()
-        for push in self.waiting_for_phones():
+        for push in self.second_tries():
             phone = (push.person_id, push.device_id)
             if push.until > now or (owner and push.owner != owner):
                 continue
             wanted = self.kind == TEST or self._waits_for(push.person_id, directory)
-            if wanted and phone in phones and phone not in newest and now - push.at <= TTL_S:
+            # A correction is for a phone that has the alarm; whether it still says something new is for `take`.
+            wanted = push.kind == UPDATE or (wanted and phone not in newest)
+            if wanted and phone in phones and now - push.at <= TTL_S:
                 push.outcome = PENDING
                 back.add(push.key)
             else:
