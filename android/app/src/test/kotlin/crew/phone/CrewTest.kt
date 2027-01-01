@@ -257,16 +257,22 @@ class CrewTest {
         fun goesOut(count: Int): JSONObject { CrewSync.now(context); waitFor { answers("a").size == count }; return answers("a").last() }
         receive(push("test"))
         CrewAlarms.answer(context, "a", CrewStore.COMING)
-        assertEquals(100L, goesOut(1).getLong("rev"))
+        goesOut(1).let { assertEquals(100L to true, it.getLong("rev") to it.getBoolean("test")) }
         receive(push(rev = 201, r = 11))
         CrewAlarms.answer(context, "a", CrewStore.COMING)
-        assertEquals(201L, goesOut(2).getLong("rev"))
+        goesOut(2).let { assertEquals(201L to false, it.getLong("rev") to it.getBoolean("test")) }
         // the page can be ahead of this phone
         CrewAlarms.answer(context, "a", CrewStore.NOT_COMING, rev = 305)
         assertEquals(305L, goesOut(3).getLong("rev"))
+        // the newer words are there, and the notice still showed the older ones
+        val old = CrewAlarms.ringNote(context, CrewStore.ringing(context) ?: CrewRinging("t", "a", 201, 11, now, now + 60_000, 0))
+        val pressed = shadowOf(old.actions.single { it.title == "Komme" }.actionIntent).savedIntent
+        CrewStore.keep(context, alarm()!!.copy(rev = 401))
+        CrewReceiver().onReceive(context, pressed)
+        assertEquals(201L, goesOut(4).getLong("rev"))
         // one that an earlier version of the app kept says nothing
         CrewStore.say(context, "answer:a", JSONObject().put("answer", "coming").put("at", CrewStore.iso(now)))
-        assertFalse(goesOut(4).has("rev"))
+        goesOut(5).let { assertFalse(it.has("rev") || it.has("test")) }
     }
 
     @Test fun `«Gehört» pressed when the test became real says nothing, and the ring goes on`() {

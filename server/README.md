@@ -227,11 +227,11 @@ refusal (HTTP 400, 403). In this time an alarm also rings a phone that registers
 new one of somebody whom the alarm called. Not when its member answered, the alarm is over or its source called it off. A repeat of the source gives no
 more time; a further code that calls the same person does. A message is sent late in the same way.
 
-An answer holds back only a ring that says nothing new. Each answer names the `rev` that the member had before them
-(`PUT /api/crew/alarms/{id}/answer`). «Gehört» for a test that is real meanwhile is refused (`alarm_is_real`), whenever it
+An answer holds back only a ring that says nothing new. Each answer names the `rev` that the member had before them, and
+whether as a `test` (`PUT /api/crew/alarms/{id}/answer`). «Gehört» for a test that is real meanwhile is refused (`alarm_is_real`), whenever it
 arrives. After a new address, pin, title or text another phone of the member that never rang rings with it, although they
 answered before. A phone that rang hears it without a tone, also when it had no address for some minutes. An app that
-does not name the `rev` can hold back less: its member is rung once more, never less.
+does not name them can hold back less: its member is rung once more, never less.
 
 ## Refusals
 

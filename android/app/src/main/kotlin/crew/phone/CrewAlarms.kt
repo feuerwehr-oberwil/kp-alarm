@@ -278,13 +278,14 @@ object CrewAlarms {
 
     /**
      * The member's word, from the page or the lock screen. It ends the ring and goes to the station. [member]: the sign-in that
-     * the button was made for. [heard]: it said «Gehört», which is no word about an alarm that is no test any more. [rev]: what the page
-     * showed, null = what this phone has. The `at` it is known by here, null = nothing happened.
+     * the button was made for. [heard]: it said «Gehört», which is no word about an alarm that is no test any more. [rev]: the words that
+     * the page or the notice showed. Null for both = what this phone has. The `at` it is known by here, null = nothing happened.
      */
-    @Synchronized fun answer(context: Context, id: String, answer: String, member: String = CrewStore.device(context), heard: Boolean = false, rev: Long? = null): String? {
+    @Synchronized fun answer(context: Context, id: String, answer: String, member: String = CrewStore.device(context), heard: Boolean? = null, rev: Long? = null): String? {
         if (!CrewStore.active(context) || member != CrewStore.device(context)) return null
-        if (heard && CrewStore.alarm(context, id)?.test == false) return null
-        val press = CrewStore.press(context, answer, rev ?: CrewStore.alarm(context, id)?.rev)
+        val known = CrewStore.alarm(context, id)
+        if (heard == true && known?.test == false) return null
+        val press = CrewStore.press(context, answer, rev ?: known?.rev, heard ?: known?.test)
         // ⚠️ on the disk before anything else: this start of the app may be over at any moment
         CrewStore.say(context, "answer:$id", press)
         val alarm = CrewStore.alarm(context, id)?.copy(answer = answer, refused = false, unsent = false)
@@ -337,9 +338,9 @@ object CrewAlarms {
      *  [short]: there is a third button. */
     private fun NotificationCompat.Builder.answers(context: Context, alarm: CrewAlarm, short: Boolean = false) = apply {
         if (alarm.id.isEmpty() || alarm.ended) return@apply
-        if (alarm.test) { addAction(0, context.getString(R.string.crew_heard), act(context, HEARD, alarm.id)); return@apply }
-        addAction(0, context.getString(if (short) R.string.crew_coming_short else R.string.crew_coming), act(context, CrewStore.COMING, alarm.id))
-        addAction(0, context.getString(if (short) R.string.crew_not_coming_short else R.string.crew_not_coming), act(context, CrewStore.NOT_COMING, alarm.id))
+        if (alarm.test) { addAction(0, context.getString(R.string.crew_heard), act(context, HEARD, alarm)); return@apply }
+        addAction(0, context.getString(if (short) R.string.crew_coming_short else R.string.crew_coming), act(context, CrewStore.COMING, alarm))
+        addAction(0, context.getString(if (short) R.string.crew_not_coming_short else R.string.crew_not_coming), act(context, CrewStore.NOT_COMING, alarm))
     }
 
     fun ringNote(context: Context, ring: CrewRinging, again: Boolean = false): Notification {
@@ -408,8 +409,8 @@ object CrewAlarms {
         return if (id.isEmpty()) app else OwnTap.sign(context, app.putExtra(what, id))
     }
     /** ⚠️ The sign-in is part of the address: extras do not tell two of these apart, and an old button would answer for the next member. */
-    private fun act(context: Context, what: String, id: String) = PendingIntent.getBroadcast(context, 0, Intent(context, CrewReceiver::class.java)
-        .setAction(what).setData(Uri.fromParts("crew", id, CrewStore.device(context))), FIXED)
+    private fun act(context: Context, what: String, alarm: CrewAlarm) = PendingIntent.getBroadcast(context, 0, Intent(context, CrewReceiver::class.java)
+        .setAction(what).setData(Uri.fromParts("crew", alarm.id, CrewStore.device(context))).putExtra(REV, alarm.rev), FIXED)
     private fun quietIntent(context: Context, ring: CrewRinging) = PendingIntent.getBroadcast(context, 0,
         Intent(context, CrewReceiver::class.java).setAction(QUIET).setData(Uri.fromParts("ring", ring.token, null)).putExtra(TOKEN, ring.token), FIXED)
     private fun timerIntent(context: Context, ring: CrewRinging, n: Int) = PendingIntent.getBroadcast(context, 0,
@@ -421,6 +422,7 @@ object CrewAlarms {
     private val TIMERS = 0..2
     /** the button of a test */
     const val HEARD = "heard"
+    const val REV = "rev"
 
     // --- channels
 
@@ -467,7 +469,8 @@ class CrewReceiver : BroadcastReceiver() {
         when (intent.action) {
             CrewStore.COMING, CrewStore.NOT_COMING, CrewAlarms.HEARD -> {
                 val heard = intent.action == CrewAlarms.HEARD
-                CrewAlarms.answer(context, intent.data?.schemeSpecificPart ?: return, if (heard) CrewStore.COMING else intent.action!!, intent.data?.fragment.orEmpty(), heard) ?: return
+                CrewAlarms.answer(context, intent.data?.schemeSpecificPart ?: return, if (heard) CrewStore.COMING else intent.action!!, intent.data?.fragment.orEmpty(), heard,
+                    intent.getLongExtra(CrewAlarms.REV, -1).takeIf { it >= 0 }) ?: return
                 // Android lets the app live until this is done
                 val hold = goAsync()
                 CrewSync.now(context) { hold?.finish() }

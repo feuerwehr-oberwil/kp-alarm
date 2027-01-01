@@ -1,11 +1,11 @@
 // One alarm out of its two sources: what the phone received (there at once, without the station) and
 // what the station says (who comes, and what another phone of this member answered).
-import type { CrewAnswer, CrewPhoneAlarm } from '../lib/native/crewPhone'
+import type { AnswerTo, CrewAnswer, CrewPhoneAlarm } from '../lib/native/crewPhone'
 import type { AlarmGroup, ServerAlarm } from './types'
 
 /** An answer given in a browser that the station has not taken yet. The phone app has a queue of its own. */
-/** `rev`: the words that the member had before them; an entry of an older page has none */
-export interface PendingAnswer { alarmId: string; answer: CrewAnswer; at: string; rev?: number }
+/** What the member had before them: the words, and whether as a test. An entry of an older page has neither. */
+export interface PendingAnswer extends Partial<AnswerTo> { alarmId: string; answer: CrewAnswer; at: string }
 
 export interface CrewAlarm {
   id: string
@@ -28,8 +28,6 @@ export interface CrewAlarm {
   answer: CrewAnswer | null
   /** of the newest word about it, from the station or a push */
   latest: number
-  /** of what stands here, for an answer to it: while it says «Test», the newest word that says so */
-  shown: number
   /** the station has the answer that stands here, or does not know the alarm */
   canPutAway: boolean
   /** the member put it away from «Meine Seite», and it did not change since */
@@ -94,7 +92,8 @@ export function mergeAlarms(station: StationWord, phone: readonly CrewPhoneAlarm
     const no = !given && (!!p?.refused || refused.includes(text.id))
     const own = no ? undefined : p?.answer
     const kept = given ?? (waiting && own !== s?.my_answer ? own : undefined)
-    const test = s?.kind === 'test' || p?.kind === 'test'
+    // an alarm never turns into a test: whoever says it is real, the station or the phone, knows more
+    const test = s?.kind !== 'alarm' && p?.kind !== 'alarm' && (s ?? p)?.kind === 'test'
     // the last word counts so long when the station is out of reach since
     const from = s && (station.open.has(s.id) || (s.mine === false && s.open)) ? station.at : ahead ? Date.parse(p.received_at) : null
     const answer = kept ?? s?.my_answer ?? own ?? null, latest = Math.max(s?.rev ?? 0, p?.rev ?? 0)
@@ -116,7 +115,6 @@ export function mergeAlarms(station: StationWord, phone: readonly CrewPhoneAlarm
       mine: s?.mine ?? true,
       answer,
       latest,
-      shown: test ? Math.max(s?.kind === 'test' ? s.rev : 0, p?.kind === 'test' ? p.rev : 0) : latest,
       canPutAway,
       away: canPutAway && !!seen && seen.answer === answer && seen.latest >= latest,
       unsent: !!kept,

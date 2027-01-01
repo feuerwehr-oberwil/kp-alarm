@@ -40,8 +40,8 @@ struct CrewBox {
     }
     /// `refused`: the station will never take it. `exact`: `at` is the station's time, not only the phone's.
     /// `after`: the last exact time of an earlier press. `press`: its own for ever, also after the answer to a test was thrown away
-    /// `rev`: the words that the member had before them, nil = not known here.
-    struct Answer: Codable { var alarmId: String, answer: String, at: Date, rev: Int? = nil, exact = false, after: Date?, press: String? = nil, sent = false, refused = false }
+    /// `rev`: the words that the member had before them, `test`: and whether as a test. Nil = not known here.
+    struct Answer: Codable { var alarmId: String, answer: String, at: Date, rev: Int? = nil, test: Bool? = nil, exact = false, after: Date?, press: String? = nil, sent = false, refused = false }
     struct Status: Codable { var available: Bool, at: Date, press: String? = nil, sent = false }
     /// `areas`: polygons as in GeoJSON; `inside`: the last sure answer; `version`: of the station's
     /// boundary, nil = the member drew them
@@ -143,12 +143,12 @@ struct CrewBox {
 
     func answer(_ id: String) -> Answer? { read(place("answers/\(Self.name(id)).json")) }
     /// The last press wins. ⚠️ The station goes by the time, so a press gets the station's, and never looks older than the
-    /// one before it. `rev`: what the page showed, nil = what this phone has. False when the phone could not keep it.
+    /// one before it. `rev`, `test`: what the page or the notice showed, nil = what this phone has. False when the phone could not keep it.
     @discardableResult
-    func answer(_ alarm: String, _ answer: String, at: Date, rev: Int? = nil, clock: CrewClock?) -> Bool {
-        let before = self.answer(alarm), exact = clock?.time(at), floor = before.flatMap { $0.exact ? $0.at : $0.after }
-        return write(Answer(alarmId: alarm, answer: answer, at: Self.after(exact == nil ? before?.at : floor, exact ?? at), rev: rev ?? self.alarm(alarm)?.rev, exact: exact != nil, after: floor,
-                            press: UUID().uuidString), place("answers/\(Self.name(alarm)).json"))
+    func answer(_ alarm: String, _ answer: String, at: Date, rev: Int? = nil, test: Bool? = nil, clock: CrewClock?) -> Bool {
+        let known = self.alarm(alarm), before = self.answer(alarm), exact = clock?.time(at), floor = before.flatMap { $0.exact ? $0.at : $0.after }
+        return write(Answer(alarmId: alarm, answer: answer, at: Self.after(exact == nil ? before?.at : floor, exact ?? at), rev: rev ?? known?.rev, test: test ?? known.map { $0.kind == .test },
+                            exact: exact != nil, after: floor, press: UUID().uuidString), place("answers/\(Self.name(alarm)).json"))
     }
     /// Presses from before the station's time was known get it now.
     func correct(_ clock: CrewClock?) {
@@ -189,6 +189,7 @@ struct CrewBox {
             guard let path = CrewCall.answer(answer.alarmId) else { continue }
             var body: [String: Any] = ["answer": answer.answer, "at": CrewTime.text(answer.at)]
             body["rev"] = answer.rev
+            body["test"] = answer.test
             out.append(Waiting(name: "answers/\(Self.name(answer.alarmId)).json", member: member, press: answer.press ?? "-", method: "PUT", path: path, body: Self.json(body), at: answer.at))
         }
         if let status, !status.sent {

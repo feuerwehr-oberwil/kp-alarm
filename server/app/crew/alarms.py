@@ -329,7 +329,7 @@ async def answer(db: AsyncSession, member: Member, alarm_id: str, body: AnswerIn
         raise not_found
     # ⚠️ After the lock: the step that makes a test real can have held it, and changed both.
     alarm = await db.get_one(Alarm, alarm_id, populate_existing=True)
-    if alarm.kind == "test" and body.rev is not None and body.rev > max(alarm.revs):
+    if alarm.kind == "test" and (body.test is False or (body.rev or 0) > max(alarm.revs)):
         raise not_found  # it rang from memory, and can be real there
     if alarm.real_rev and await _of_the_test(db, alarm, body):
         raise Refusal(
@@ -344,8 +344,8 @@ async def answer(db: AsyncSession, member: Member, alarm_id: str, body: AnswerIn
 async def _of_the_test(db: AsyncSession, alarm: Alarm, body: AnswerIn) -> bool:
     """Whether this was pressed for the test that the alarm was. An older app does not say what it showed, so only its time
     speaks. ⚠️ That can be wrong: such an answer is shown, and holds back no ring."""
-    if body.rev is not None:
-        return body.rev < alarm.real_rev
+    if body.test is not None:
+        return body.test
     real = select(func.min(SendPush.at)).where(SendPush.alarm_id == alarm.id, SendPush.kind == "alarm")
     return (began := await db.scalar(real)) is not None and body.at < began
 

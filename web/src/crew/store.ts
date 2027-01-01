@@ -7,7 +7,7 @@
 import { ApiError, isRefusedStatus } from '../lib/api'
 import { idbDel, idbGet, idbKeys, idbSet } from '../lib/idb'
 import { newId } from '../lib/ids'
-import type { CrewAnswer, CrewPhoneAlarm, CrewPhonePlugin, CrewPhoneState } from '../lib/native/crewPhone'
+import type { AnswerTo, CrewAnswer, CrewPhoneAlarm, CrewPhonePlugin, CrewPhoneState } from '../lib/native/crewPhone'
 import { serverNow, serverNowIso } from '../lib/serverClock'
 import { withTimeout } from '../lib/withTimeout'
 import { asking, mergeAlarms, type CrewAlarm, type PendingAnswer, type PutAway, type Seen } from './alarms'
@@ -250,7 +250,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
   async function sendPending(person: string) {
     const mine = session
     for (const p of [...pending]) {
-      const done = await api.answer(p.alarmId, { answer: p.answer, at: p.at, rev: p.rev }).catch((e: unknown) => (isRefusal(e) ? null : undefined))
+      const done = await api.answer(p.alarmId, { answer: p.answer, at: p.at, rev: p.rev, test: p.test }).catch((e: unknown) => (isRefusal(e) ? null : undefined))
       if (mine !== session || !ours()) return
       if (done === undefined) continue
       unkept.delete(p)
@@ -445,9 +445,9 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
     },
     /** At once here, also without a network; the station hears it as soon as it can. */
     signOut: () => end(false),
-    /** Shown at once. It goes out through the phone's queue, in a browser through ours. `rev`: what stood on the page. */
-    async answer(alarmId: string, answer: CrewAnswer, rev?: number) {
-      const at = serverNowIso(), mine = session, given: PendingAnswer = { alarmId, answer, at, rev }
+    /** Shown at once. It goes out through the phone's queue, in a browser through ours. `to`: what stood on the page. */
+    async answer(alarmId: string, answer: CrewAnswer, to?: AnswerTo) {
+      const at = serverNowIso(), mine = session, given: PendingAnswer = { alarmId, answer, at, ...to }
       const older = pending.filter((p) => p.alarmId === alarmId && p.at !== at)
       pending = [...pending.filter((p) => p.alarmId !== alarmId), given]
       refusedAnswers = refusedAnswers.filter((id) => id !== alarmId)
@@ -459,7 +459,7 @@ export function createCrewStore(api: CrewApi, phone: CrewPhonePlugin | null) {
         if (await idbSet(entry(person, given), given)) unkept.delete(given)
         await Promise.all(older.map((p) => idbDel(entry(person, p))))
       } else {
-        const said = await phone.answer({ alarmId, answer, rev }).catch((e: unknown) => {
+        const said = await phone.answer({ alarmId, answer, ...to }).catch((e: unknown) => {
           // the phone did not even keep it: the question stands again
           if (mine === session) { pending = pending.filter((p) => p.at !== at); set({}) }
           throw e

@@ -133,8 +133,8 @@ object CrewStore {
     }
     fun boot(context: Context) = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
 
-    /** An answer as it waits. [rev]: the words that the member had before them, null = not known here. */
-    fun press(context: Context, answer: String, rev: Long? = null) = stamped(context, JSONObject().put("answer", answer).put("rev", rev))
+    /** An answer as it waits. [rev]: the words that the member had before them, [test]: and whether as a test. Null = not known here. */
+    fun press(context: Context, answer: String, rev: Long? = null, test: Boolean? = null) = stamped(context, JSONObject().put("answer", answer).put("rev", rev).put("test", test))
     /** A word that happens now. `up` and `boot` say when that was without the phone's clock. */
     fun stamped(context: Context, body: JSONObject): JSONObject = body.put("at", iso(System.currentTimeMillis()))
         .put("up", SystemClock.elapsedRealtime()).put("boot", boot(context))

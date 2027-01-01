@@ -352,11 +352,11 @@ async def test_a_phone_that_registers_too_late_stays_silent(client, google, db, 
     assert not await ringing.sender().store.is_due("live")  # and nothing waits any more
 
 
-async def _says(db, who, alarm_id: str, rev: int | None = None, at: float | None = None) -> int:
-    """`rev`: the words that the phone showed; an older app says none."""
+async def _says(db, who, alarm_id: str, rev: int | None = None, at: float | None = None, test: bool = False) -> int:
+    """`rev`: the words that the phone showed, `test`: and whether as a test; an older app says neither."""
     phone = await sign_in(db, who)
     said = {"answer": "coming", "at": datetime.fromtimestamp(at or time.time(), UTC).isoformat()}
-    said |= {} if rev is None else {"rev": rev}
+    said |= {} if rev is None else {"rev": rev, "test": test}
     return (await phone.put(f"/api/crew/alarms/{alarm_id}/answer", json=said)).status_code
 
 
@@ -472,7 +472,7 @@ async def test_a_heard_of_the_test_that_arrives_late_is_no_answer(client, google
         await until(lambda: len(google.answers["dora"]) == 1)
     else:
         await google.settled()
-    late = {"rev": test["rev"]} if app == "new" else {"at": pressed + (60 if "ahead" in app else 0)}
+    late = {"rev": test["rev"], "test": True} if app == "new" else {"at": pressed + (60 if "ahead" in app else 0)}
     assert await _says(db, village["dora"], test["alarm_id"], **late) == (200 if "ahead" in app else 409)
     if way == "duplicate":
         await put(client, "RIC-T", "RIC-1")
@@ -484,11 +484,28 @@ async def test_a_heard_of_the_test_that_arrives_late_is_no_answer(client, google
     assert ("dora", 11) in google.rings()
 
 
+async def test_a_heard_of_the_test_with_the_corrected_street_is_no_answer(client, google, village, db, monkeypatch):
+    """Google refuses each real call, and the correction came first: the phone shows the new words, and still a test."""
+    start = time.time()
+    test = (await put(client, "RIC-T")).json()
+    await google.settled()
+    google.answers = {"dora": [(403, {})] * 2}
+    await put(client, "RIC-T", "RIC-1")
+    await google.settled()
+    newer = (await put(client, "RIC-T", "RIC-1", address="Weg 2")).json()
+    assert await _says(db, village["dora"], test["alarm_id"], rev=newer["rev"], test=True) == 409
+    await google.settled()
+    google.messages.clear()
+    await _take_at(google, monkeypatch, start, 40)
+    assert ("dora", 11) in google.rings()
+
+
 async def test_an_answer_to_a_real_call_that_the_server_does_not_know_yet_waits(client, google, village, db):
     """It rang from memory. The phone asks again on a 404."""
     test = (await put(client, "RIC-T")).json()
     await google.settled()
     assert await _says(db, village["dora"], test["alarm_id"], rev=test["rev"] + 1) == 404
+    assert await _says(db, village["dora"], test["alarm_id"], rev=test["rev"], test=True) == 200
 
 
 async def test_a_retry_reads_the_answer_again(client, google, village, db, monkeypatch):
@@ -564,7 +581,27 @@ async def _anna_is_late(client, google, db, monkeypatch, start: float) -> list[t
     await _registers(db, "anna", "token-new")
     for seconds in (240, 250):
         await _take_at(google, monkeypatch, start, seconds)
-    return sorted(k for k in google.took() if k[0] == "new")
+    return google.took()
+
+
+async def test_a_phone_that_perhaps_has_the_alarm_hears_the_correction_when_it_is_back(
+    client, google, village, db, monkeypatch
+):
+    """Google did not say whether Beat's phone got it. Long after its tries the phone loses its address, and the street is corrected."""
+    start = time.time()
+    google.answers = {"beat": [(500, {}), (400, {})]}
+    await put(client)
+    await google.settled()
+    await _take_at(google, monkeypatch, start, TTL_S + 60)
+    await _registers(db, "beat", None)
+    google.answers.clear()
+    google.messages.clear()
+    await put(client, address="Weg 2")
+    await google.settled()
+    await _registers(db, "beat", "token-new")
+    for seconds in (TTL_S + 90, TTL_S + 100):
+        await _take_at(google, monkeypatch, start, seconds)
+    assert ("new", "update") in google.took()
 
 
 async def test_a_stand_down_holds_back_the_late_ring_and_closes_nothing(client, google, village, db, monkeypatch):
@@ -576,8 +613,7 @@ async def test_a_stand_down_holds_back_the_late_ring_and_closes_nothing(client, 
     monkeypatch.setattr("time.time", lambda: start + 20)
     assert (await called_off(client)).status_code == 200
     await google.settled()
-    assert await _anna_is_late(client, google, db, monkeypatch, start) == [("new", "message")]
-    assert ("beat", "alarm") not in google.took()
+    assert await _anna_is_late(client, google, db, monkeypatch, start) == [("new", "message")]  # and nothing for Beat
     await put(client, address="Weg 1")  # a repeat says nothing new
     await google.settled()
     assert ("beat", "alarm") not in google.took()

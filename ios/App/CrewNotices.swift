@@ -38,7 +38,7 @@ final class CrewNotices: NSObject, UNUserNotificationCenterDelegate {
         // tenths of a second after it hands this over, and may end it at any moment
         let answer = response.actionIdentifier, r = push.r ?? 0, notice = response.notification.request.content
         let heard = notice.categoryIdentifier == CrewAlarm.testCategory
-        guard CrewPhone.keep(push.id, answer, r: r, at: Date(), member: notice.userInfo[CrewAlarm.member] as? String ?? "", heard: heard) else {
+        guard CrewPhone.keep(push.id, answer, r: r, at: Date(), member: notice.userInfo[CrewAlarm.member] as? String ?? "", heard: heard, rev: push.rev) else {
             return heard ? done() : Self.sayLost(push.id, notice.userInfo, done)
         }
         // ⚠️ `done` only on the main thread: UIKit ends the app elsewhere

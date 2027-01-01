@@ -144,7 +144,9 @@ final class NotifyTests: XCTestCase {
         _ = await shown("alarm", "h", rev: 2, r: "11")
         XCTAssertFalse(CrewPhone.keep("h", "coming", r: 1, at: Date(), member: box.member, heard: true))
         XCTAssertNil(box.answer("h"))
-        XCTAssertTrue(CrewPhone.keep("h", "coming", r: 11, at: Date(), member: box.member))
+        XCTAssertTrue(CrewPhone.keep("h", "coming", r: 11, at: Date(), member: box.member, heard: false, rev: 1))
+        XCTAssertEqual([box.answer("h")?.rev], [1], "the notice says which words it showed, not what came since")
+        XCTAssertEqual(box.answer("h")?.test, false)
     }
 
     /// The alarm goes on by a newer word: a late «ended» of before is no end.

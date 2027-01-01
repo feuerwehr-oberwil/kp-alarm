@@ -247,8 +247,8 @@ final class CrewBoxTests: XCTestCase {
         XCTAssertEqual(box.unsent().count, 0)
         XCTAssertEqual(box.answer("../x/1")?.answer, "not_coming", "the page still shows it")
         // the words that it was given to, by the page's word; an earlier version kept none
-        box.answer("../x/1", "coming", at: now, rev: 7, clock: nil)
-        XCTAssertTrue(String(decoding: try XCTUnwrap(box.waiting(now: now).first).body, as: UTF8.self).hasSuffix(#""rev":7}"#))
+        box.answer("../x/1", "coming", at: now, rev: 7, test: true, clock: nil)
+        XCTAssertTrue(String(decoding: try XCTUnwrap(box.waiting(now: now).first).body, as: UTF8.self).hasSuffix(#""rev":7,"test":true}"#))
     }
 
     func testRefusedAnswerIsNotSentAndNotTriedAgain() throws {

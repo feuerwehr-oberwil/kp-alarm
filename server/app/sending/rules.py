@@ -405,7 +405,7 @@ class Incident:
         known = self._known(directory) if tell else {}
         updates = {phone: r for phone, r in known.items() if phone not in phones}
         here = {(d.person_id, d.device_id) for d in directory.devices}
-        gone = {phone: p.r for phone, p in newest.items() if phone[1] and phone not in here} if tell else {}
+        gone = {x: r for x, r in self._rung(but_test=True).items() if x[1] and x not in here} if tell else {}
         self.content = dict(content)
         if memory:
             self.rev += first  # a real call has to be newer than the test before it
@@ -518,13 +518,21 @@ class Incident:
     def _known(self, directory: Directory) -> dict[Phone, int]:
         """The phones of now that have the alarm or can have it, with their newest ring. Who is not sure to have it hears
         its corrections and its end too."""
-        rung: dict[Phone, int] = {}
-        for p in self.pushes.values():
-            if p.kind not in FOLLOWS and (p.outcome == PENDING or p.maybe_there):
-                phone = (p.person_id, p.device_id)
-                rung[phone] = max(p.r, rung.get(phone, 0))
+        rung = self._rung()
         phones = [(d.person_id, d.device_id) for d in directory.devices]
         return {phone: rung[phone] for phone in phones if phone in rung}
+
+    def _rung(self, but_test: bool = False) -> dict[Phone, int]:
+        """The same of any time, also of phones that are gone. `but_test`: without those that only had the test before the
+        real alarm, for they ring when they are back."""
+        rung: dict[Phone, int] = {}
+        for p in self.pushes.values():
+            if p.kind in FOLLOWS or (but_test and p.kind == TEST and self.kind == ALARM):
+                continue
+            if p.outcome == PENDING or p.maybe_there:
+                phone = (p.person_id, p.device_id)
+                rung[phone] = max(p.r, rung.get(phone, 0))
+        return rung
 
     def off_list(self, event: str, people: list[str], at: float) -> list[Push]:
         """Rows for the members of a group with nobody that the station rings."""

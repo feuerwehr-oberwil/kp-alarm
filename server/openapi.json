@@ -4075,6 +4075,17 @@
               }
             ],
             "title": "Rev"
+          },
+          "test": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test"
           }
         },
         "type": "object",

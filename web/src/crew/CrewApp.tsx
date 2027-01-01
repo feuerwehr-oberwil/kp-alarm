@@ -145,7 +145,7 @@ function Screens() {
       {alarm && (
         <AlarmScreen key={alarm.id} alarm={alarm} other={waiting.find((a) => a.id !== alarm.id)} onOther={look} onSeen={() => seen(alarm.id)} onBack={() => void leave()}
           // the answered alarm stays on the screen; a heard test has nothing more to say
-          onAnswer={(answer) => { if (alarm.test) void leave(); else setLooking(alarm.id); return store.answer(alarm.id, answer, alarm.shown) }} />
+          onAnswer={(answer) => { if (alarm.test) void leave(); else setLooking(alarm.id); return store.answer(alarm.id, answer, { rev: alarm.latest, test: alarm.test }) }} />
       )}
       {/* what somebody was doing waits under the alarm – the test alarm of the set-up comes this way */}
       <Covered value={!!alarm}><div hidden={!!alarm}>
