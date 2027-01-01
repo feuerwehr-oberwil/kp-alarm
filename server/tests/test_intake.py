@@ -479,3 +479,20 @@ async def test_a_later_group_changes_no_reason_of_who_was_called(send, village, 
     body = {"provider": "other", "ids": ["o-1", "o-2"]}
     r = await client.post("/api/intake/alarms/A-1/compare", json=body, headers=bearer(SOURCE_KEY))
     assert r.json()["ids"] == {"o-1": "rings", "o-2": "rings"}
+
+
+async def test_a_source_proves_its_way_without_an_alarm(client, google, village, db, monkeypatch):
+    async def state(key: str = SOURCE_KEY) -> tuple[int, Any]:
+        r = await client.get("/api/intake/state", headers=bearer(key))
+        return r.status_code, r.json().get("mode")
+
+    assert await state() == (503, None)  # a server that just started could ring nobody yet
+    await ringing.sender()._fcm.warm()
+    await ringing.sender()._read()
+    assert await state() == (200, "live")
+    assert await state("wrong") == (401, None)
+    assert google.took() == [] and await db.scalar(select(func.count()).select_from(SendAlarm)) == 0
+    assert await db.scalar(select(DoorState)) is None  # the page must not say that an alarm came
+    configure(monkeypatch, push_mode="off")
+    ringing.use(google.process())
+    assert await state() == (503, None)

@@ -93,6 +93,20 @@ _off = HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Sending is off. An ea
 _no_database = HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The database does not answer, send it again")
 
 
+class IntakeStateOut(BaseModel):
+    #: in ``shadow`` no phone rings
+    mode: Literal["shadow", "live"]
+
+
+@router.get("/state", response_model=IntakeStateOut)
+async def get_state(_source: Source, sending: Sending) -> IntakeStateOut:
+    """Does nothing. 200 = the address and the key are right, and an alarm of this source would ring now. So a source can
+    prove its way between two alarms."""
+    if sending.mode == "off" or not sending.ready():
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Sending is off or not ready")
+    return IntakeStateOut(mode=sending.mode)
+
+
 @router.put("/alarms/{number}", response_model=IntakeOut)
 async def put_alarm(
     number: Number, body: IntakeIn, source: Source, sending: Sending, later: BackgroundTasks

@@ -1755,6 +1755,56 @@
         }
       }
     },
+    "/api/intake/state": {
+      "get": {
+        "tags": [
+          "intake"
+        ],
+        "summary": "Get State",
+        "description": "Does nothing. 200 = the address and the key are right, and an alarm of this source would ring now. So a source can\nprove its way between two alarms.",
+        "operationId": "get_state_api_intake_state_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IntakeStateOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/intake/alarms/{number}": {
       "put": {
         "tags": [
@@ -5774,6 +5824,23 @@
           "unknown_codes"
         ],
         "title": "IntakeOut"
+      },
+      "IntakeStateOut": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "shadow",
+              "live"
+            ],
+            "title": "Mode"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "title": "IntakeStateOut"
       },
       "InviteIn": {
         "properties": {

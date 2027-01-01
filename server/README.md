@@ -8,7 +8,7 @@ database are fine, no phone rings twice for that.
 | Door | Who | Routes |
 | --- | --- | --- |
 | People in | the server reads the station's files itself | `STATION_INDEX_URL` |
-| Alarms in | a program with a key of `INTAKE_KEYS` | `PUT /api/intake/alarms/{number}`, `POST …/compare` |
+| Alarms in | a program with a key of `INTAKE_KEYS` | `PUT /api/intake/alarms/{number}`, `POST …/compare`, `GET /api/intake/state` |
 | Consumers | a program with a key of `CONSUMER_KEYS` | `/api/station/*` |
 | Members | a phone, by a personal link | `/api/crew/*` |
 | Admin page | a person with the mark `admin`, by a link that works once | `/api/admin/*` |
@@ -44,6 +44,8 @@ curl -X PUT https://alarm.example.org/api/intake/alarms/2041 -H "Authorization: 
 - Codes of test groups only make a `test`: it rings, and the pages say that it is no real one. Any other code makes the
   same alarm a real one, and the testers ring again.
 - Characters that Postgres does not take are removed.
+- `GET /api/intake/state` does nothing. 200 = the address and the key are right, and an alarm of this source would be
+  taken now. Ask it every few minutes: a wrong key then shows before the next alarm.
 
 An officer ends an alarm that they got or ordered with `POST /api/crew/alarms/{alarm_id}/end`, an admin any alarm with
 `POST /api/admin/alarms/{alarm_id}/end`. The body `{"rev"}` names the alarm as the person saw it, so a call that is sent
