@@ -307,7 +307,7 @@ async def test_it_hears_at_once_and_once_of_a_phone_that_google_refuses(db, goog
     await db.commit()
     google.answers["carla"] = [answer]
     await _look(db)
-    assert told[1:] == [REFUSED.format("2 Telefonen") + ADMIN]
+    assert told[1:] == [REFUSED.format("2 Telefone") + ADMIN]
 
 
 async def test_a_refusal_is_asked_again_in_an_hour_and_ends(db, google, village, told):
