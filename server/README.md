@@ -337,7 +337,8 @@ copies with its own. Two servers never have the same one.
 - A server that starts while the database answers only now and then can know the phones and not the open alarm. A repeat of
   that alarm is then a new one, and the phones ring twice.
 - An older app names no `rev` with an answer, so only the time of the press says whether it was for the test. «Gehört» in the
-  moment when the alarm turns real can stand as «Ich komme» then. It holds back no ring.
+  moment when the alarm turns real can stand as «Ich komme» then. It holds back no ring. An «Ich komme» from a phone whose clock is
+  behind can be refused (409 `alarm_is_real`): it is missing on the list, and holds back no ring.
 - An app from before `r` can ring twice when the server dies while it sends. In doubt it rings.
 - When a process is killed, another one takes up what it had to send within about 15 seconds.
 - Without the database only first rings go out. The alarm is decided again when that is back, by what other processes

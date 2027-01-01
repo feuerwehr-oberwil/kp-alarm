@@ -273,7 +273,7 @@ async def test_who_need_not_hear_it_again_does_not(client, google, iphone, villa
         monkeypatch.setattr("time.time", lambda s=seconds: now + s)
         await take(google)
     assert google.rings() == []
-    assert not await ringing.sender().store.is_due("live")  # nobody looks at it again
+    assert (await ringing.sender().decided(alarm_id)).next_rings() == []  # none is planned any more
 
 
 @pytest.mark.parametrize("case", ["planned", "on its way"])
@@ -445,6 +445,27 @@ async def test_a_ring_that_an_older_server_wrote_off_comes_all_the_same(
         await take(google)
         rings += [(seconds, *ring) for ring in google.rings()]
     assert rings == ([(36, "anna", 12), (72, "anna", 13)] if heard == "the test" else [])
+
+
+@pytest.mark.parametrize("third", [rules.SENT, rules.EXPIRED])
+def test_a_ring_that_is_done_is_not_taken_up_again(third):
+    """An older server wrote the second ring off, and the phone was back for the third. No later look rings that one again."""
+    start = time.time()
+    one = rules.Incident("A-1", "A-1", "live", rules.ALARM, start, start, rings=3)
+    phone = {"platform": "ios", "proto": rules.R_PROTO}
+    for event, outcome, r, took in (
+        ("e", rules.SENT, 11, 100),
+        ("e+1", rules.SUPERSEDED, 12, None),
+        ("e+2", third, 13, 70_000),
+    ):
+        push = rules.Push(
+            event, "A-1", 1, rules.ALARM, "anna", "phone-anna", start, outcome, duration_ms=took, r=r, phone=phone
+        )
+        one.pushes[push.key] = push
+    here = rules.Device("phone-anna", "anna", "ios", "token", "", True, {}, rules.R_PROTO)
+    for age in (120, 700, 800, 99_000):
+        assert one.ring_again(rules.Directory((), {"anna": True}, (here,)), start + age) == []
+    assert one.next_rings() == []
 
 
 async def test_a_phone_that_went_back_to_an_older_app_hears_no_end(client, google, officer, village, db, monkeypatch):

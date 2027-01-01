@@ -740,9 +740,8 @@ async def test_a_stand_down_with_an_old_street_silences_no_other_alarm(client, g
 
 
 async def test_a_correction_that_can_ring_goes_out_after_a_stand_down(client, google, village, db, monkeypatch):
-    """Nobody knows whether Beat's phone got the alarm. One that did not sounds for a correction."""
+    """Beat's phone has the alarm, and no address when the street is corrected."""
     start = time.time()
-    google.answers = {"beat": [(500, {}), (400, {})]}
     await put(client, address="Weg 1")
     await google.settled()
     await _registers(db, "beat", None)
@@ -755,7 +754,7 @@ async def test_a_correction_that_can_ring_goes_out_after_a_stand_down(client, go
     for seconds in (40, 50, 60):
         await _take_at(google, monkeypatch, start, seconds)
     theirs = [m["data"] for m in google.messages if m["token"] == "token-new" and m["data"]["k"] != "message"]
-    assert [decrypt(d)["address"] for d in theirs] == ["Weg 2"]
+    assert [(d["k"], decrypt(d)["address"]) for d in theirs] == [("update", "Weg 2")]
 
 
 @pytest.mark.parametrize("what", ["ring", "correction"])
@@ -796,9 +795,10 @@ async def test_a_further_try_says_the_words_that_another_process_took(client, go
     assert theirs and set(theirs) == {"Weg 3"}
 
 
-@pytest.mark.parametrize("left", ["first try", "further try"])
-async def test_a_list_of_phones_that_does_not_come_uses_up_no_ring(client, google, village, monkeypatch, left):
-    """The phones of a moment ago are there. Waiting for newer ones must not take the time in which the phone could ring."""
+@pytest.mark.parametrize("left", ["first try", "further try", "lease is over"])
+async def test_a_database_that_hangs_uses_up_no_ring(client, google, village, monkeypatch, left):
+    """The phones of a moment ago are there. Waiting for newer ones, and for the word that no other process has the push, must
+    not take the time in which the phone could ring."""
     monkeypatch.setattr(fcm, "RETRY_FIRST_S", 0.05)
     monkeypatch.setattr(sending, "SEND_LIMIT_S", 1.5)
     monkeypatch.setattr(sending, "FRESH_S", 0)
@@ -807,7 +807,14 @@ async def test_a_list_of_phones_that_does_not_come_uses_up_no_ring(client, googl
     async def never() -> Any:
         await asyncio.sleep(3600)
 
-    monkeypatch.setattr(ringing.sender().store, "directory", never)
+    store = ringing.sender().store
+    monkeypatch.setattr(store, "directory", never)
+    if left == "lease is over":
+        monkeypatch.setattr(book, "LEASE_S", 0)
+        step = store.step
+        monkeypatch.setattr(
+            store, "step", lambda events, *of: never() if events and events[0]["name"] == "take" else step(events, *of)
+        )
     await put(client)
     await google.settled()
     assert ("beat", "alarm") in google.took()
@@ -837,7 +844,6 @@ async def _as_the_server_before_wrote_it(db, **data: Any) -> None:
             "worded_by",
             "missed",
             "look_at",
-            "due",
         )
         row.data = {k: v for k, v in row.data.items() if k not in names} | data
     await db.execute(update(Alarm).values(real_rev=0))
@@ -906,19 +912,54 @@ async def test_what_an_older_server_takes_for_done_is_looked_at_again(client, go
     google.messages.clear()
     await _take_at(google, monkeypatch, start, 40)
     assert google.took() == [("anna", "alarm")]
-    # and when nothing is left it is not asked for again and again
-    await _take_at(google, monkeypatch, start, TTL_S - 1)
-    await db.execute(update(SendAlarm).values(data=SendAlarm.data.op("||")({"due": None}), due_at=None))
-    await db.commit()
+    # and when its time is over it is not asked for again and again
+    await check(google)
+    await _take_at(google, monkeypatch, start, TTL_S + 1)
     assert not await process.store.is_due("live")
 
 
-@pytest.mark.parametrize("clock", ["right", "behind"])
+async def test_an_alarm_that_an_older_server_made_real_is_never_skipped(client, google, village, db, monkeypatch):
+    """This one was through with the test. The older one calls the others, ends its check, and leaves nothing due. Dora had no
+    phone for the test, and registers then."""
+    await _registers(db, "dora", None)
+    start = time.time()
+    test = (await put(client, "RIC-T")).json()
+    await google.settled()
+    await check(google)
+    row = await db.scalar(select(SendAlarm).execution_options(populate_existing=True))
+    assert row.due_at is None
+    row.seen_at = start + 200
+    row.data = row.data | {"kind": "alarm", "rev": test["rev"] + 100, "seen_at": start + 200}
+    at, who = (
+        datetime.fromtimestamp(start + 200, UTC),
+        {"person_id": str(village["anna"].id), "device_id": "phone-anna", "owner": "older", "until": 0},
+    )
+    db.add(
+        SendPush(
+            event="older",
+            alarm_id=row.alarm_id,
+            rev=test["rev"] + 100,
+            kind="alarm",
+            at=at,
+            mode="live",
+            outcome="sent",
+            **who,
+        )
+    )
+    await db.commit()
+    google.messages.clear()
+    await _registers(db, "dora", "token-dora")
+    ringing.use(process := google.process())
+    await process._fcm.warm()
+    for seconds in (240, 250):
+        await _take_at(google, monkeypatch, start, seconds)
+    assert google.took() == [("dora", "alarm")]
+
+
 @pytest.mark.parametrize("answer", ["coming", "not_coming"])
-async def test_an_answer_of_an_older_app_to_the_real_alarm_is_taken(client, google, village, db, answer, clock):
-    """It does not say what it showed. The test asks for «Gehört» alone, and a receipt from before its push shows that the
-    clock of the phone is behind."""
-    behind = 300 if clock == "behind" else 0
+async def test_an_answer_of_an_older_app_goes_by_its_time(client, google, village, db, answer):
+    """It does not say what it showed, and the test asks for «Gehört» alone. Its receipts go by the phone's clock, and its
+    answers by the station's: a receipt says nothing about the time of an answer."""
     test = (await put(client, "RIC-T")).json()
     await google.settled()
     db.add(
@@ -927,30 +968,49 @@ async def test_an_answer_of_an_older_app_to_the_real_alarm_is_taken(client, goog
             device_id="phone-dora",
             rev=test["rev"],
             person_id=village["dora"].id,
-            received_at=datetime.fromtimestamp(time.time() - behind, UTC),
+            received_at=datetime.fromtimestamp(time.time() - 300, UTC),
             rang=True,
         )
     )
     await db.commit()
-    before = time.time()
+    pressed = time.time()
     await put(client, "RIC-T", "RIC-1")
     await google.settled()
-    now = time.time()
-    # for the test: «Gehört» from before, that comes only now
-    assert await _says(db, village["dora"], test["alarm_id"], at=before - behind - 0.01) == 409
-    assert await _says(db, village["dora"], test["alarm_id"], at=now - behind + 2, answer=answer) == 200
+    assert await _says(db, village["dora"], test["alarm_id"], at=pressed) == 409
+    assert await _says(db, village["dora"], test["alarm_id"], at=time.time(), answer=answer) == 200
     said = select(AlarmPerson.answer).where(AlarmPerson.person_id == village["dora"].id)
     assert await db.scalar(said) == answer
 
 
 async def test_an_older_app_says_not_coming_only_to_a_real_alarm(client, google, village, db):
-    """Also when its clock is behind and nothing shows that."""
+    """Also when its clock is behind."""
     test = (await put(client, "RIC-T")).json()
     await google.settled()
     await put(client, "RIC-T", "RIC-1")
     await google.settled()
     who, at = village["dora"], time.time() - 300
     assert await _says(db, who, test["alarm_id"], at=at, answer="not_coming") == 200
+
+
+def test_a_source_that_repeats_an_old_alarm_rings_nobody():
+    """Dora had no phone for the test, and the older server that made it real did not call her again. A day later it heard of the
+    alarm once more, and now this one starts."""
+    groups = tuple(
+        rules.Group(c, c, frozenset({c}), k, frozenset({who}))
+        for c, k, who in (("t", "test", "dora"), ("g", "alarm", "emil"))
+    )
+    people, now = {"dora": True, "emil": False}, time.time()
+    said = {"source": "s", "number": "A-1", "kind": "alarm", "content": CONTENT, "dispatched_at": now}
+    it = book.Book("older", "live")
+    for codes, at in ((["t"], now), (["t", "g"], now + 1)):
+        it.apply(sending._event("intake", codes=codes, **said) | {"at": at}, rules.Directory(groups, people, ()), at)
+    one = next(iter(it.open.values()))
+    assert one.kind == "alarm"
+    day = now + 86_400
+    left = book.from_state(one.state() | {"seen_at": day, "written_rev": 0})
+    left.pushes = {k: p for k, p in one.pushes.items() if not (p.person_id == "dora" and p.kind == "alarm")}
+    phone = rules.Device("phone-dora", "dora", "android", "token", "", True, {}, 2)
+    assert left.late(rules.Directory(groups, people, (phone,)), day + 10) == []
 
 
 async def test_an_alarm_that_an_older_server_changed_in_between_counts_as_new_words(client, google, village, db):

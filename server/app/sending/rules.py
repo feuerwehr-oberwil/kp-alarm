@@ -641,8 +641,9 @@ class Incident:
                 if p.person_id not in calls or p.at > calls[p.person_id].at:
                     calls[p.person_id] = p
         if self.kind == ALARM:
-            # ⚠️ An older server calls nobody again who had no phone for the test, when that becomes real.
-            at = max((p.at for p in calls.values()), default=self.seen_at)
+            # ⚠️ An older server calls nobody again who had no phone for the test, when that becomes real. They have the time
+            # of the newest real call, also of one that rang nobody. ⚠️ Never of a word that came later.
+            at = max((p.at for p in self.pushes.values() if p.first and p.kind == ALARM), default=self.opened_at)
             tested = (p for p in self.pushes.values() if p.kind == TEST)
             calls = {p.person_id: replace(p, at=at) for p in tested} | calls
         open_ = {person: p for person, p in calls.items() if now - p.at <= TTL_S}
@@ -696,7 +697,8 @@ class Incident:
         due = []
         for theirs in of.values():
             taken = [p.at + (p.duration_ms or 0) / 1000 for p in theirs if p.outcome == SENT]
-            more = sum(p.again and p.used for p in theirs) + 1
+            # the one after the last that is done: `+1`, `+2`
+            more = max((int(p.event.rpartition("+")[2]) for p in theirs if p.again and p.used), default=0) + 1
             if not taken or more >= self.rings or any(p.outcome == PENDING for p in theirs):
                 continue
             first = next(p for p in theirs if not p.again and p.outcome == SENT)

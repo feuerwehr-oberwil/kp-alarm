@@ -33,9 +33,6 @@ JOB_LEASE_S = 300
 # A source may give a number to a new alarm two hours after the old one. By then this module must have
 # forgotten the old one, or the new one would not ring.
 INCIDENT_TTL_S = 100 * 60
-# `due_at` once more, in the `data` of the row: an older server writes the column without what only this one plans, and
-# hands this on as it was (store.py · `is_due`).
-DUE = "due"
 
 # `Incident.origin` of an alarm by hand, and the code its groups are called with.
 BY_HAND = "by_hand"
@@ -603,7 +600,7 @@ def from_state(state: dict[str, Any]) -> Incident:
     plan to look for phones that come late."""
     known = {f.name for f in fields(Incident)} - {"pushes", "other"}
     one = Incident(**{k: v for k, v in state.items() if k in known})
-    one.other = {k: v for k, v in state.items() if k not in known and k != DUE}
+    one.other = {k: v for k, v in state.items() if k not in known}
     if one.written_rev != one.rev:
         one.words_rev, one.real_rev = one.rev, one.rev if one.kind == rules.ALARM else 0
         one.written_rev = one.rev

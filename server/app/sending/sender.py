@@ -288,13 +288,13 @@ class Sender:
         return False
 
     async def _phone(
-        self, person_id: str, device_id: str | None, left: float, since: float | None = None
+        self, person_id: str, device_id: str | None, end: float, since: float | None = None
     ) -> rules.Device | None:
         """The phone as it is now – or by a read that began after `since` – and None when it is not this person's
-        or must not ring any more. While the database does not answer: as it was last, without a wait. `left`: the
-        seconds in which the push can still go out; at most half of them are for this."""
+        or must not ring any more. While the database does not answer: as it was last, without a wait. It waits until
+        `end` (time.monotonic) at the latest."""
         since = time.monotonic() - FRESH_S if since is None else since
-        end = time.monotonic() + min(STEP_LIMIT_S, left / 2)
+        end = min(end, time.monotonic() + STEP_LIMIT_S)
         for _ in range(2):  # the read that runs can have begun too early
             if self._read_at >= since or self._store_error or (wait := end - time.monotonic()) <= 0:
                 break
@@ -303,11 +303,11 @@ class Sender:
             await asyncio.wait({self._reading}, timeout=wait)
         return self._phones.get((person_id, device_id or ""))
 
-    async def _look_again(self, left: float) -> None:
+    async def _look_again(self, end: float) -> None:
         """Before a further try: the phones, who answered, and what another process took meanwhile. All pushes share one
-        look. It waits AGAIN_WAITS_S at most, and then goes on with what is here. `left` as in `_phone`."""
+        look. It waits AGAIN_WAITS_S at most, and then goes on with what is here. `end` as in `_phone`."""
         since = time.monotonic() - AGAIN_FRESH_S
-        end = time.monotonic() + min(AGAIN_WAITS_S, left / 2)
+        end = min(end, time.monotonic() + AGAIN_WAITS_S)
         for _ in range(2):  # as in `_phone`
             if self._looked_at >= since or self._store_error or (wait := end - time.monotonic()) <= 0:
                 break
@@ -842,13 +842,14 @@ class Sender:
 
         async def message() -> dict[str, Any] | None:
             nonlocal used, stopped
-            left = min(deadline - time.monotonic(), push.at + rules.TTL_S - time.time())
+            # ⚠️ All reads together have half of the time that is left: the other half is for Google.
+            end = time.monotonic() + min(deadline - time.monotonic(), push.at + rules.TTL_S - time.time()) / 2
             if tried.times:
-                await self._look_again(left)
+                await self._look_again(end)
                 used = self._phones.get((push.person_id, push.device_id or ""))
             else:
-                used = await self._phone(*phone, left)
-            mine = await self._is_mine(push, planned, tried.times > 0, left)
+                used = await self._phone(*phone, end)
+            mine = await self._is_mine(push, planned, tried.times > 0, end)
             now = self.book.open.get(push.alarm_id)
             if not mine:
                 stopped = rules.PENDING
@@ -882,21 +883,21 @@ class Sender:
                 return outcome, status
             dead = used
             self.spawn("dead token", self.store.forget_token(dead.device_id, dead.push_token), alarm=True)
-            new = await self._phone(*phone, deadline - time.monotonic(), since=time.monotonic())
+            new = await self._phone(*phone, (time.monotonic() + deadline) / 2, since=time.monotonic())
             if new is None or new.push_token == dead.push_token:
                 return outcome, status
             # The phone got a new token meanwhile: that one is still to try.
 
-    async def _is_mine(self, push: rules.Push, planned: bool, tried: bool, left: float) -> bool:
+    async def _is_mine(self, push: rules.Push, planned: bool, tried: bool, end: float) -> bool:
         """Whether this process still has to send it, looked up right before it does. `planned` without the database:
-        when that has the event now, it sent anew what had not begun. `left` as in `_phone`: a ring too many is better
+        when that has the event now, it sent anew what had not begun. `end` as in `_phone`: a ring too many is better
         than none."""
         if self._is_aside(push):
             return True
         if self._now(push).until <= time.time():  # another process can have it
             if self._renewing is None or self._renewing.done():
                 self._renewing = self.spawn("lease", self._step(self._take_event()))
-            await asyncio.wait({self._renewing}, timeout=max(left / 2, 0))
+            await asyncio.wait({self._renewing}, timeout=max(end - time.monotonic(), 0))
         now = self._now(push)
         if planned and not self._is_waiting(push) and (not tried or now is push or now.r != push.r):
             return False

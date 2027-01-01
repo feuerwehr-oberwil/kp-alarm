@@ -331,6 +331,36 @@ final class CrewBoxTests: XCTestCase {
         XCTAssertTrue(CrewBox.Waiting.stale(test.mark, box.waiting(now: now)))
     }
 
+    /// Between the look at an old answer and its end, the extension must not meet a new one under the same name.
+    func testAnAnswerWaitsForTheExtension() throws {
+        let box = self.box, held = try XCTUnwrap(box.lock()), pressed = expectation(description: "pressed")
+        DispatchQueue.global().async {
+            XCTAssertTrue(box.press("a", "coming", at: Date(), rev: 2, heard: false))
+            pressed.fulfill()
+        }
+        usleep(200_000)
+        XCTAssertNil(box.answer("a"), "the extension is still at it")
+        CrewBox.unlock(held)
+        wait(for: [pressed], timeout: 5)
+        XCTAssertEqual(box.answer("a")?.test, false)
+    }
+
+    /// The alarm turned real while the press for the test waited for the extension.
+    func testAHeardThatWaitedIsNoWordAboutTheRealAlarm() throws {
+        let box = self.box, held = try XCTUnwrap(box.lock()), pressed = expectation(description: "pressed")
+        box.save(CrewAlarm(id: "a", rev: 1, kind: .test, text: .init(title: "Test"), receivedAt: now))
+        DispatchQueue.global().async {
+            XCTAssertFalse(box.press("a", "coming", at: Date(), rev: 1, heard: true))
+            pressed.fulfill()
+        }
+        usleep(200_000)
+        box.save(CrewAlarm(id: "a", rev: 2, kind: .alarm, text: .init(title: "Brand"), receivedAt: now))
+        box.forgetOpened("a", answer: true)
+        CrewBox.unlock(held)
+        wait(for: [pressed], timeout: 5)
+        XCTAssertNil(box.answer("a"))
+    }
+
     func testAnAnswerTakesNoNoticeOfANewerRing() throws {
         func push(_ r: String) throws -> CrewPush { try XCTUnwrap(CrewPush(["v": "1", "id": "a", "rev": "9", "k": "alarm", "r": r])) }
         XCTAssertEqual(try ["", "1", "3", "11"].map { try push($0).answered(3) }, [true, true, true, false])

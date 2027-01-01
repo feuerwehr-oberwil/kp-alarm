@@ -10,9 +10,11 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.os.UserManager
@@ -263,6 +265,29 @@ class CrewTest {
         assertEquals(CrewStore.NOT_COMING, alarm()!!.answer)
         val kept = CrewStore.words(context).single { it.key == "answer:a" }.body
         assertEquals(99L to false, kept.getLong("rev") to kept.getBoolean("test"))
+    }
+
+    @Test fun `an answer to the real alarm outlives both pushes that come after it`() {
+        reply = { CrewReply(0) }
+        // the page knows the alarm from the station before any push is here
+        CrewAlarms.answer(context, "a", CrewStore.NOT_COMING, heard = false, rev = 99)
+        receive(push("test"))
+        receive(push(rev = 99, r = 11))
+        assertEquals("it rings all the same", "a", ringing())
+        assertEquals(CrewStore.NOT_COMING, CrewStore.words(context).single { it.key == "answer:a" }.body.getString("answer"))
+    }
+
+    /** Android can end the app between two writes. */
+    @Test fun `an answer and what it was given to are kept in one step`() {
+        reply = { CrewReply(0) }
+        receive(push("test"))
+        val kept = mutableListOf<Pair<Boolean, Boolean>>()
+        val look = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> kept += CrewStore.waits(context, "a") to (alarm()!!.stays) }
+        prefs().registerOnSharedPreferenceChangeListener(look)
+        CrewAlarms.answer(context, "a", CrewStore.NOT_COMING, heard = false, rev = 99)
+        shadowOf(Looper.getMainLooper()).idle()
+        prefs().unregisterOnSharedPreferenceChangeListener(look)
+        assertEquals(true to true, kept.first())
     }
 
     @Test fun `an answer that the station refused holds back no repeat of the real alarm`() {

@@ -1,7 +1,7 @@
 // What the phone keeps of the crew alarm: one folder in the app group, one small file per thing. The
 // notification extension and the app run at the same time, so each file has one writer: the extension
-// writes alarms and receipts, the app everything else. Every write is one atomic replacement; there is
-// no lock that a stopped process could leave behind.
+// writes alarms and receipts, the app everything else. Only an answer changes in both, for the extension throws the one to a
+// test away: there both take the `lock`. Every write is one atomic replacement, and a stopped process leaves no lock behind.
 //
 // What belongs to a member lies in a folder of its sign-in (`of/…`, one device id each). Work of an older sign-in
 // that is still under way writes there, where nobody looks any more.
@@ -119,6 +119,13 @@ struct CrewBox {
         return file
     }
     static func unlock(_ file: Int32) { close(file) }
+    /// For what the app reads and then writes: the extension can be at the same answer, and throw it away. It is there for a moment only,
+    /// and an answer never gets lost for the lock.
+    private func alone<T>(_ work: () -> T) -> T {
+        let held = lock(wait: 2)
+        defer { held.map(Self.unlock) }
+        return work()
+    }
 
     /// The member looked at this alarm: a repeat of it makes no tone.
     func opened(_ id: String) -> Bool { FileManager.default.fileExists(atPath: folder.appendingPathComponent(place("opened/\(Self.name(id)).json")).path) }
@@ -151,13 +158,24 @@ struct CrewBox {
         return write(Answer(alarmId: alarm, answer: answer, at: Self.after(exact == nil ? before?.at : floor, exact ?? at), rev: rev ?? known?.rev, test: test ?? known.map { $0.kind == .test },
                             exact: exact != nil, after: floor, press: UUID().uuidString), place("answers/\(Self.name(alarm)).json"))
     }
+    /// The member's word from the app. `heard`: the button said «Gehört», which is no word about an alarm that is no test any more.
+    /// False when nothing was kept.
+    func press(_ alarm: String, _ answer: String, at: Date, rev: Int?, heard: Bool?) -> Bool {
+        alone {
+            guard heard != true || self.alarm(alarm).map({ $0.kind == .test }) ?? true else { return false }
+            return self.answer(alarm, answer, at: at, rev: rev, test: heard, clock: clock)
+        }
+    }
     /// Presses from before the station's time was known get it now.
     func correct(_ clock: CrewClock?) {
-        for var answer in unsent() where !answer.exact {
-            guard let at = clock?.time(answer.at) else { return }
-            // as a press of its own: what iOS still holds of this one has the wrong time
-            (answer.at, answer.exact, answer.press) = (Self.after(answer.after, at), true, UUID().uuidString)
-            write(answer, place("answers/\(Self.name(answer.alarmId)).json"))
+        guard unsent().contains(where: { !$0.exact }) else { return }
+        alone {
+            for var answer in unsent() where !answer.exact {
+                guard let at = clock?.time(answer.at) else { return }
+                // as a press of its own: what iOS still holds of this one has the wrong time
+                (answer.at, answer.exact, answer.press) = (Self.after(answer.after, at), true, UUID().uuidString)
+                write(answer, place("answers/\(Self.name(answer.alarmId)).json"))
+            }
         }
     }
     var status: Status? { read(place("status.json")) }
@@ -215,9 +233,12 @@ struct CrewBox {
             guard var now = status, now.press ?? "-" == press else { return }
             now.sent = true
             write(now, place(name))
-        } else if var now = read(place(name)) as Answer?, now.press ?? "-" == press {
-            if refused { now.refused = true } else { now.sent = true; now.answer = holds ?? now.answer }
-            write(now, place(name))
+        } else {
+            alone {
+                guard var now = read(place(name)) as Answer?, now.press ?? "-" == press else { return }
+                if refused { now.refused = true } else { now.sent = true; now.answer = holds ?? now.answer }
+                write(now, place(name))
+            }
         }
     }
 
