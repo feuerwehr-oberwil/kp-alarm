@@ -560,11 +560,9 @@ class Sender:
         dispatched_at: float,
         occurrence: str | None = None,
         seq: int | None = None,
-        calls_off: str = "",
     ) -> Reply:
         """What a source says about an alarm. `occurrence`: its own id for it that never comes again. `seq`: grows
-        with each change that this source makes to the alarm. `calls_off`: a message says that nobody is needed any more at
-        the alarm with this address. Returns when it is stored, before the pushes end. When the
+        with each change that this source makes to the alarm. Returns when it is stored, before the pushes end. When the
         database does not answer the reply is `refused="store"`, and the phones ring from memory all the same:
         the source says it again, and then the database learns who has rung."""
         event = _event(
@@ -577,7 +575,6 @@ class Sender:
             dispatched_at=dispatched_at,
             occurrence=rules.occurrence_id(kind, occurrence) if occurrence else "",
             seq=seq,
-            calls_off=calls_off,
         )
         done, stored = await self._step(event)
         return next(r for r in done if isinstance(r, Reply)) if stored else Reply(refused="store")
@@ -859,8 +856,6 @@ class Sender:
                 stopped = rules.EXPIRED
             elif now and self.directory and not now.wants(push, self.directory, tried.times > 0):
                 stopped = rules.SUPERSEDED
-            elif now and now.held(push, tried.times > 0):
-                stopped = rules.PENDING if push.again else rules.FAILED  # it waits (`Incident.take`)
             elif used is None:
                 stopped = rules.FAILED
             elif used.proto < rules.R_PROTO and (push.again or push.kind == rules.ENDED):

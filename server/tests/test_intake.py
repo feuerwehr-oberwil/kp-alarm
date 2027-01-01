@@ -296,9 +296,8 @@ async def test_an_empty_test_group_is_still_a_test(send, google, db):
     assert len(google.took()) == 4
 
 
-@pytest.mark.parametrize("said", [None, 7, ["Weg 1"], {"address": "Weg 1"}, "x" * 400])
-async def test_an_alarm_is_taken_whatever_its_calls_off_says(send, google, said):
-    await send(fire("RIC-1", calls_off=said))
+async def test_a_field_that_the_server_does_not_know_refuses_no_alarm(send, google):
+    await send(fire("RIC-1", newer={"field": 7}))
     assert google.rings() == [("anna", 1), ("beat", 1)]
 
 

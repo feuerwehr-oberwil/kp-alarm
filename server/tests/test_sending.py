@@ -573,7 +573,7 @@ OFF = "Einsatzabbruch"
 
 def called_off(client, *codes: str, number: str = "news-1", key: str = SOURCE_KEY, **over: Any):
     """What a source says when the crew is not needed any more: a message of its own."""
-    body = fire(*codes or ("RIC-1",), title=OFF, address="", kind="message", **{"calls_off": "Weg 1"} | over)
+    body = fire(*codes or ("RIC-1",), title=OFF, address="", kind="message", **over)
     return client.put(f"/api/intake/alarms/{number}", json=body, headers=bearer(key))
 
 
@@ -606,7 +606,8 @@ async def test_a_phone_that_perhaps_has_the_alarm_hears_the_correction_when_it_i
     assert ("new", "update") in google.took()
 
 
-async def test_a_stand_down_holds_back_the_late_ring_and_closes_nothing(client, google, village, db, monkeypatch):
+async def test_a_stand_down_is_a_message_and_holds_back_no_ring(client, google, village, db, monkeypatch):
+    """Its text does not say which alarm it means. Who rings late for one hears it too."""
     await _registers(db, "anna", None)
     start = time.time()
     google.answers = {"beat": [(403, {})]}
@@ -615,31 +616,27 @@ async def test_a_stand_down_holds_back_the_late_ring_and_closes_nothing(client, 
     monkeypatch.setattr("time.time", lambda: start + 20)
     assert (await called_off(client)).status_code == 200
     await google.settled()
-    assert await _anna_is_late(client, google, db, monkeypatch, start) == [("new", "message")]  # and nothing for Beat
-    await put(client, address="Weg 1")  # a repeat says nothing new
-    await google.settled()
-    assert ("beat", "alarm") not in google.took()
+    late = await _anna_is_late(client, google, db, monkeypatch, start)
+    assert late == [("beat", "alarm"), ("new", "alarm"), ("new", "message")]
     one = await ringing.sender().decided(alarm["alarm_id"])
     assert one.closed_at is None
 
 
-@pytest.mark.parametrize(
-    "doubt", ["other street", "no street", "other group", "one group of two", "two alarms", "other source"]
-)
-async def test_a_stand_down_in_doubt_holds_back_nothing(client, google, village, db, monkeypatch, doubt):
+@pytest.mark.parametrize("case", ["its group", "other group", "one group of two", "two alarms", "other source"])
+async def test_who_registers_late_rings_after_a_stand_down(client, google, village, db, monkeypatch, case):
     await _registers(db, "anna", None)
     start = time.time()
-    await put(client, *("RIC-1", "RIC-2") if doubt == "one group of two" else ("RIC-1",), address="Weg 1")
-    if doubt == "two alarms":
+    await put(client, *("RIC-1", "RIC-2") if case == "one group of two" else ("RIC-1",), address="Weg 1")
+    if case == "two alarms":
         body = fire("RIC-1", address="Weg 1")
         await client.put("/api/intake/alarms/A-2", json=body, headers=bearer(SOURCE_KEY))
     await google.settled()
     monkeypatch.setattr("time.time", lambda: start + 60)
-    street = {"other street": "Weg 11", "no street": ""}.get(doubt, "Weg 1")
-    key = OTHER_SOURCE_KEY if doubt == "other source" else SOURCE_KEY
-    await called_off(client, "RIC-2" if doubt == "other group" else "RIC-1", calls_off=street, key=key)
+    key = OTHER_SOURCE_KEY if case == "other source" else SOURCE_KEY
+    await called_off(client, "RIC-2" if case == "other group" else "RIC-1", key=key)
     await google.settled()
-    assert ("new", "alarm") in await _anna_is_late(client, google, db, monkeypatch, start)
+    late = await _anna_is_late(client, google, db, monkeypatch, start)
+    assert late.count(("new", "alarm")) == (2 if case == "two alarms" else 1)
 
 
 @pytest.mark.parametrize("news", ["address", "group", "another source"])
@@ -656,10 +653,6 @@ async def test_an_alarm_that_goes_on_after_the_stand_down_rings_again(client, go
     await client.put("/api/intake/alarms/A-1", json=body, headers=bearer(key))
     await google.settled()
     assert ("new", "alarm") in await _anna_is_late(client, google, db, monkeypatch, start)
-    # the same stand-down once more is no new one
-    await called_off(client)
-    one = await ringing.sender().decided("A-1")
-    assert not one.called_off
 
 
 def _rang(google, *names: str) -> list[tuple[str, str]]:
@@ -676,7 +669,7 @@ def other_alarm(client, *codes: str, number: str = "A-2", **over: Any):
 
 
 async def test_a_stand_down_that_grows_silences_no_second_alarm(client, google, village, db, monkeypatch):
-    """Two alarms at one address. Each SMS of the stand-down names one more group, so it fits first the one, then the other."""
+    """Two alarms at one address. Each SMS of the stand-down names one more group."""
     await _registers(db, "anna", None)
     start = time.time()
     await put(client, "RIC-1", "RIC-2", address="Weg 1")
@@ -691,9 +684,8 @@ async def test_a_stand_down_that_grows_silences_no_second_alarm(client, google, 
 
 
 @pytest.mark.parametrize("late", ["registers", "refused", "waits for Google"])
-@pytest.mark.parametrize("way", ["one more group", "one more alarm"])
-async def test_a_stand_down_that_fits_no_more_lets_the_alarm_ring(client, google, village, db, monkeypatch, late, way):
-    """It fitted this alarm, and then it does not, or not only this one. What it kept back goes out."""
+@pytest.mark.parametrize("way", ["nothing more", "one more group", "one more alarm"])
+async def test_who_was_not_reached_rings_after_a_stand_down(client, google, village, db, monkeypatch, late, way):
     monkeypatch.setattr(sending, "FRESH_S", 0)
     start = time.time()
     google.answers = {"registers": {}, "refused": {"anna": [(403, {})]}, "waits for Google": {"anna": [(503, {})] * 3}}[
@@ -707,17 +699,12 @@ async def test_a_stand_down_that_fits_no_more_lets_the_alarm_ring(client, google
     else:
         await google.settled()
     await called_off(client)
-    await google.settled()
-    google.messages.clear()
     google.answers.clear()
     if late == "registers":
         await _registers(db, "anna", "token-anna")
-    for seconds in (40, 50):
-        await _take_at(google, monkeypatch, start, seconds)
-    assert _rang(google, "anna") == []  # held back so far
     if way == "one more group":
         await called_off(client, "RIC-1", "RIC-2")
-    else:
+    elif way == "one more alarm":
         await other_alarm(client, "RIC-2")
     for seconds in (70, 80, 90):
         await _take_at(google, monkeypatch, start, seconds)
@@ -752,9 +739,7 @@ async def test_a_stand_down_with_an_old_street_silences_no_other_alarm(client, g
     assert late.count(("new", "alarm")) == 2
 
 
-async def test_a_correction_that_would_ring_waits_while_the_alarm_is_called_off(
-    client, google, village, db, monkeypatch
-):
+async def test_a_correction_that_can_ring_goes_out_after_a_stand_down(client, google, village, db, monkeypatch):
     """Nobody knows whether Beat's phone got the alarm. One that did not sounds for a correction."""
     start = time.time()
     google.answers = {"beat": [(500, {}), (400, {})]}
@@ -763,17 +748,14 @@ async def test_a_correction_that_would_ring_waits_while_the_alarm_is_called_off(
     await _registers(db, "beat", None)
     await put(client, address="Weg 2")
     await google.settled()
-    await called_off(client, calls_off="Weg 2")
+    await called_off(client)
     await google.settled()
     google.messages.clear()
     await _registers(db, "beat", "token-new")
     for seconds in (40, 50, 60):
         await _take_at(google, monkeypatch, start, seconds)
-    assert {kind for name, kind in google.took() if name == "new"} <= {"message"}
-    await put(client, "RIC-1", "RIC-2", address="Weg 2")  # it goes on
-    for seconds in (70, 80):
-        await _take_at(google, monkeypatch, start, seconds)
-    assert ("new", "Weg 2") in _rang(google, "new")
+    theirs = [m["data"] for m in google.messages if m["token"] == "token-new" and m["data"]["k"] != "message"]
+    assert [decrypt(d)["address"] for d in theirs] == ["Weg 2"]
 
 
 @pytest.mark.parametrize("what", ["ring", "correction"])
@@ -851,9 +833,7 @@ async def _as_the_server_before_wrote_it(db, **data: Any) -> None:
         names = (
             "real_rev",
             "words_rev",
-            "called_off",
             "written_rev",
-            "addresses",
             "worded_by",
             "missed",
             "look_at",

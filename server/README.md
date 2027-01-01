@@ -44,12 +44,8 @@ curl -X PUT https://alarm.example.org/api/intake/alarms/2041 -H "Authorization: 
 - Codes of test groups only make a `test`: it rings, and the pages say that it is no real one. Any other code makes the
   same alarm a real one, and the testers ring again.
 - Characters that Postgres does not take are removed.
-- A message can call an alarm off: `calls_off` is the address of that alarm, written exactly as the alarm had it. When it
-  is the only alarm that was ever at this address, and it is open, of the same source and with the same `codes`, no phone
-  rings late or again for it. Nothing is closed, and who was not reached gets the message. What was kept back goes out when
-  the alarm goes on within 10 minutes: a new address, another text, a further code, or the word of another source.
-  ⚠️ In doubt it rings: another alarm at this address, also one that is over or that a source tells of later, or only some of the groups. One
-  message never holds back two alarms. Any other value than a text counts as no `calls_off`, and refuses no alarm.
+- A message that nobody is needed any more closes no alarm and holds back no ring: it names none. Who rings late for the alarm gets
+  the message too.
 - `GET /api/intake/state` does nothing. 200 = the address and the key are right, and this is the `mode`: `live`, `shadow` or
   `off`. Ask it every few minutes: a wrong key then shows before the next alarm. `reason` says what this server knows to
   be wrong, `""` = nothing: `off`, `old_list` (the phones were not read for 3 minutes), `not_stored` (an alarm waits for the
@@ -363,7 +359,7 @@ The folder runs without the rest of the server: it imports nothing else of it an
   iPhone rings again for them too; and in `refused` the phones that Google took nothing for.
 - **`Device`:** `checks` (only kept) and `proto`. ⚠️ Pass the `proto` of the phone: below 2 it gets a push without `r`, no
   `ended`, and never rings again.
-- **`Sender`:** `iphone_rings=1`, `notice_below=70`; `intake(…, occurrence, seq, calls_off)`, `dispatch(…, by)`, and new `end` (with
+- **`Sender`:** `iphone_rings=1`, `notice_below=70`; `intake(…, occurrence, seq)`, `dispatch(…, by)`, and new `end` (with
   the `rev` that the person saw) and `send_check`.
 - **Ids:** opaque. The one of a message ends in `~news`, no longer begins with `news-`. Give `occurrence` to ring for the
   same alarm as another server.

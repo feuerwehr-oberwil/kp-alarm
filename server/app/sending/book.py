@@ -264,15 +264,6 @@ class Book:
             tests = all(gs and all(g.kind == "test" for g in gs) for gs in map(directory.groups_of, new))
             one.kind = rules.TEST if tests and (not one.called or was == rules.TEST) else rules.ALARM
         real = was == rules.TEST and one.kind == rules.ALARM
-        goes_on = bool(new) or edited or event["source"] != one.origin
-        news = edited or real or (goes_on and bool(one.called_off))
-        if goes_on:
-            one.called_off = ""
-        address = event["content"].get("address") or ""
-        if address and address not in one.addresses:
-            one.addresses.append(address)
-        if one.kind != rules.MESSAGE and (new or edited):
-            self._one_more_at(address, one)
         opened_again = bool(new) and one.closed_at is not None
         if opened_again:
             one.closed_at, one.closed_by = None, ""
@@ -319,7 +310,7 @@ class Book:
             now,
             opened_again=opened_again,
             memory=event.get("memory", False),
-            again=one.unreached(directory, now, news) if one.closed_at is None else {},
+            again=one.unreached(directory, now, edited or real) if one.closed_at is None else {},
         )
         if real:
             one.real_rev = one.rev
@@ -329,8 +320,6 @@ class Book:
             same = sent and rang and sent.rev > before and sent.content == one.content
             one.words_rev = sent.rev if sent and same else one.rev + (not new and event.get("memory", False))
         one.rang_real(rang)
-        if event.get("calls_off") and one.kind == rules.MESSAGE and new:
-            self._call_off(event["calls_off"], one)
         if off_list:
             pushes += one.off_list(event["id"], sorted(off_list - set(one.ringing)), event["at"])
         for text in why:
@@ -340,30 +329,6 @@ class Book:
             pushes = one.adopt(directory, event["id"], pushes, rang, sent.content, now)
         orders = self._order(one, pushes, rev, now, sent=sent.rev if sent and rang else 0)
         return [*orders, *self._tell(one, notes, bool(new), now), Reply(self._intake_result(one))]
-
-    def _call_off(self, address: str, said: Incident) -> None:
-        """The message `said` calls off the alarm at `address`: nobody rings late or again for it. It stays open, and
-        whoever it has not reached gets the message. ⚠️ Only when it is sure which alarm is meant: just one was ever at this
-        address, also among those that are over or a test, and it is there, open, of the same source and with exactly the same
-        groups. In doubt it rings on. The message can name its groups one after the other: each time it lets go of the
-        alarm that it called off, so it never holds two."""
-        for one in self.open.values():
-            if one.called_off == said.alarm_id:
-                one.called_off = ""
-        there = [o for o in self.open.values() if o.kind != rules.MESSAGE and o.was_at(address)]
-        if len(there) != 1:
-            return
-        (one,) = there
-        fits = one.kind == rules.ALARM and one.closed_at is None and one.mode == self.mode
-        fits = fits and one.content.get("address") == address
-        if fits and one.origin == said.origin and set(one.called) == set(said.called):
-            one.called_off = said.alarm_id
-
-    def _one_more_at(self, address: str, new: Incident) -> None:
-        """A further alarm at this address, or new words of it: nobody knows any more which one was called off."""
-        for one in self.open.values():
-            if one is not new and one.called_off and one.was_at(address):
-                one.called_off = ""
 
     def _tell(self, one: Incident, notes: int, decided: bool, now: float) -> list[Tell]:
         """Whether IT must hear of this alarm now: a further note since there were `notes`, or nobody was rung."""
@@ -641,7 +606,7 @@ def from_state(state: dict[str, Any]) -> Incident:
     one.other = {k: v for k, v in state.items() if k not in known and k != DUE}
     if one.written_rev != one.rev:
         one.words_rev, one.real_rev = one.rev, one.rev if one.kind == rules.ALARM else 0
-        one.called_off, one.written_rev = "", one.rev
+        one.written_rev = one.rev
         if one.kind != rules.TEST and one.closed_at is None:
             one.look_at = one.seen_at
     return one

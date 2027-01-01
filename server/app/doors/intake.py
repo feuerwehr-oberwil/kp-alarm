@@ -6,7 +6,7 @@ from dataclasses import asdict
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Path, status
-from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, Field, FiniteFloat, model_validator
+from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, FiniteFloat, model_validator
 from sqlalchemy.exc import SQLAlchemyError
 
 from .. import comparison, doors
@@ -61,11 +61,6 @@ class IntakeIn(CleanModel):
     #: Grows with each change that this source makes to the incident. Content with a lower one than before is late and
     #: changes nothing; its codes still ring.
     seq: int | None = Field(default=None, ge=0, lt=2**63)
-    #: Only of a ``message``: it says that nobody is needed any more at the alarm with this address, written exactly as
-    #: the alarm had it. When it is the only alarm at this address, of this source and with the same ``codes``, no phone rings
-    #: late or again for it. It stays open; in doubt it rings.
-    #: Whatever else stands here counts as nothing: it is no reason to refuse an alarm.
-    calls_off: Annotated[str, _cut(300), BeforeValidator(lambda said: said if isinstance(said, str) else "")] = ""
 
     @model_validator(mode="after")
     def _whole_pin(self) -> "IntakeIn":
@@ -144,7 +139,6 @@ async def put_alarm(
         body.dispatched_at.timestamp(),
         occurrence=body.occurrence,
         seq=body.seq,
-        calls_off=body.calls_off,
     )
     if reply.refused:
         raise _no_database

@@ -5790,11 +5790,6 @@
               }
             ],
             "title": "Seq"
-          },
-          "calls_off": {
-            "type": "string",
-            "title": "Calls Off",
-            "default": ""
           }
         },
         "type": "object",
