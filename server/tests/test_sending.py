@@ -452,6 +452,29 @@ async def test_an_answer_to_the_test_stops_no_retry_of_the_real_alarm(client, go
     assert ("dora", 11) in google.rings()
 
 
+def test_an_answer_to_the_test_is_over_in_the_step_that_makes_it_real():
+    """After an outage one step stores the real call and takes up its pushes. Its answers are from before."""
+    groups = tuple(
+        rules.Group(c, c, frozenset({c}), k, frozenset({"dora"})) for c, k in (("t", "test"), ("g", "alarm"))
+    )
+    phone = rules.Device("phone-dora", "dora", "android", "token", "", True, {}, 2)
+    directory = rules.Directory(groups, {"dora": True}, (phone,), answered={"A~1": frozenset({"dora"})})
+    one, now = book.Book("this", "live"), time.time()
+    said = {
+        "source": "s",
+        "number": "A-1",
+        "kind": "alarm",
+        "content": CONTENT,
+        "dispatched_at": now,
+        "occurrence": "A~1",
+    }
+    one.apply(sending._event("intake", codes=["t"], **said), directory, now)
+    one.apply(sending._event("intake", codes=["t", "g"], **said), directory, now)
+    later = now + book.LEASE_S + 1
+    (order,) = one.apply(sending._event("take", holds=[]), directory, later)
+    assert [(p.kind, p.outcome) for p in order.pushes] == [("alarm", "pending")]
+
+
 async def test_a_tester_without_an_address_rings_late_for_the_real_alarm(client, google, db, monkeypatch):
     await _registers(db, "dora", None)
     start = time.time()

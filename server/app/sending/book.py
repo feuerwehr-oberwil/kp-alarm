@@ -256,7 +256,11 @@ class Book:
         new, rev, notes = [c for c in codes if c not in one.called], before, len(one.notes)
         if one.kind != rules.MESSAGE and new:
             tests = all(gs and all(g.kind == "test" for g in gs) for gs in map(directory.groups_of, new))
-            one.kind = rules.TEST if tests and (not one.called or one.kind == rules.TEST) else rules.ALARM
+            was = one.kind
+            one.kind = rules.TEST if tests and (not one.called or was == rules.TEST) else rules.ALARM
+            if was == rules.TEST and one.kind == rules.ALARM:
+                # «Gehört» is no answer to the real one. The station forgets it too, but only after this step.
+                directory.answered.pop(one.alarm_id, None)
         opened_again = bool(new) and one.closed_at is not None
         if opened_again:
             one.closed_at, one.closed_by = None, ""
