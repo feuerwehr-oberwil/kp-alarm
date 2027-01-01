@@ -214,7 +214,7 @@ it, it is a new one. So each alarm also has an `alarm_id`, which phones, answers
 for the answers by the number and get those of its last alarm. An alarm keeps the mode it began with: one of a trial
 never rings after the switch to `live`.
 
-A phone that the push service did not take is tried again until the alarm is 10 minutes old, every half minute after a
+A phone that the push service did not take is tried again until its call or correction is 10 minutes old, every half minute after a
 refusal (HTTP 400, 403). In this time an alarm also rings a phone that registers late: one whose address was gone, and a
 new one of somebody whom the alarm called. Not when its member answered or the alarm is over.
 

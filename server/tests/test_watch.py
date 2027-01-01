@@ -3,10 +3,11 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app import mail, ringing
 from app.crew import devices, people, watch
+from app.db import execute_dml
 from app.models import Device, Notice, Person, Receipt
 from tests.google import GONE
 from tests.support import (
@@ -334,6 +335,22 @@ async def test_a_phone_with_a_new_address_is_not_refused_any_more(db, google, vi
     assert told == []
 
 
+@pytest.mark.parametrize("outcome", ["failed", "sent"])
+async def test_an_outcome_counts_only_for_the_address_that_was_asked(db, google, village, told, monkeypatch, outcome):
+    async def send(phones):
+        # the phone registers anew while Google is asked about its old address
+        await execute_dml(
+            db, update(Device).where(Device.id == "phone-beat").values(push_token="token-new", refused_at=was)
+        )
+        return {p.id: outcome if p.id == "phone-beat" else "sent" for p in phones}
+
+    was = None if outcome == "failed" else ago(hours=1)
+    monkeypatch.setattr(watch, "send_check", send)
+    await watch.ask(db)
+    await db.commit()
+    assert (await db.get_one(Device, "phone-beat", populate_existing=True)).refused_at == was
+
+
 @pytest.mark.parametrize("why", ["second phone", "off", "muted", "shadow"])
 async def test_it_hears_nothing_of_a_phone_that_nobody_misses(db, google, village, told, monkeypatch, why):
     google.answers = {"beat": [GONE]}
@@ -371,6 +388,13 @@ async def test_it_hears_once_when_many_phones_do_not_answer(db, google, told):
     # one more answers, and is silent again: still the same fault
     for spoke in (ago(hours=1), ago(hours=40)):
         phones[-1].last_seen_at = spoke
+        await db.commit()
+        await watch.tell_it(db)
+        await db.commit()
+    # the question of the next day went out a moment ago, and nobody had time for it
+    for asked_again in (ago(minutes=5), ago(hours=2)):
+        for phone in phones:
+            phone.last_check_at = asked_again
         await db.commit()
         await watch.tell_it(db)
         await db.commit()

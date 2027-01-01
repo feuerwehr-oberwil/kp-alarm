@@ -10,7 +10,7 @@ from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import ColumnElement, func, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import mail, notices
@@ -60,16 +60,23 @@ async def ask(db: AsyncSession) -> None:
     await db.commit()
     if not phones:
         return
+    tokens = {phone.id: phone.push_token for phone in phones}
     outcomes = await send_check(phones)
-    asked = [device_id for device_id, outcome in outcomes.items() if outcome == "sent"]
+
+    def with_outcome(*which: str) -> ColumnElement[bool]:
+        # a phone that registered anew meanwhile was not asked at its new address
+        found = [(device_id, tokens[device_id]) for device_id, outcome in outcomes.items() if outcome in which]
+        return tuple_(Device.id, Device.push_token).in_(found)
+
+    asked = with_outcome("sent")
     # a dead token is written down where it is forgotten (devices.py)
-    refused = [device_id for device_id, outcome in outcomes.items() if outcome in ("failed", "timeout")]
+    refused = with_outcome("failed", "timeout")
     first = or_(Device.asked_since.is_(None), Device.asked_since <= Device.last_seen_at)
     for stmt in (
-        update(Device).where(Device.id.in_(asked), first).values(asked_since=now),
-        update(Device).where(Device.id.in_(asked)).values(refused_at=None),
+        update(Device).where(asked, first).values(asked_since=now),
+        update(Device).where(asked).values(refused_at=None),
         update(Device)
-        .where(Device.id.in_(refused))
+        .where(refused)
         .values(refused_at=func.coalesce(Device.refused_at, now), last_check_at=now - CHECK_EVERY + REFUSED_AGAIN),
     ):
         await execute_dml(db, stmt.execution_options(synchronize_session=False))
@@ -93,8 +100,9 @@ async def tell_it(db: AsyncSession) -> None:
         told[f"Google nimmt zurzeit keine Alarme an für {many}. Die App ist gelöscht oder muss geöffnet werden."] = refs
     asked = [d for d in phones if d.push_token and d.asked_since and d.refused_at is None]
     answers = sum(1 for d in asked if d.asked_since and d.last_seen_at >= d.asked_since)
-    quiet = sum(1 for d in asked if _no_answer(d, now))
-    if ref := await _unanswered(db, answers, quiet):
+    silent = [d for d in asked if _no_answer(d, now)]
+    quiet = sum(1 for d in silent if d.last_check_at and d.last_check_at < now - JUST_ASKED)
+    if ref := await _unanswered(db, answers, quiet, len(silent)):
         said = f"Nur {answers} von {answers + quiet} Telefonen haben auf die tägliche Frage geantwortet."
         told[f"{said} Ein Alarm erreicht vielleicht nicht alle."] = [ref]
     await db.commit()  # each claim is stored before its notice goes, and no transaction waits for the channel
@@ -115,15 +123,15 @@ async def _refused(db: AsyncSession, keys: set[str], now: datetime) -> list[str]
 
 
 def _no_answer(phone: Device, now: datetime) -> bool:
-    asked, last = phone.asked_since, phone.last_check_at
-    waits = asked is not None and phone.last_seen_at < asked < now - people.ASKED_FOR
-    return waits and last is not None and last < now - JUST_ASKED
+    asked = phone.asked_since
+    return asked is not None and phone.last_seen_at < asked < now - people.ASKED_FOR
 
 
-async def _unanswered(db: AsyncSession, answers: int, quiet: int) -> str | None:
-    """Over only when half of what is missing to all came back: a number at the limit would be told again and again."""
+async def _unanswered(db: AsyncSession, answers: int, quiet: int, silent: int) -> str | None:
+    """`quiet`: those of the `silent` phones whose last question is not a moment old. Over only when half of what is
+    missing to all came back: a number at the limit would be told again and again."""
     limit, of = settings.notice_below_percent, answers + quiet
-    if answers * 200 >= (limit + 100) * of:
+    if answers * 200 >= (limit + 100) * (answers + silent):
         await notices.over(db, "phones_quiet", ())
     if quiet < MANY or answers * 100 >= limit * of:
         return None
